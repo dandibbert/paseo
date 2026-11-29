@@ -23,8 +23,12 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-api-context";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
-import { useInstalledPlugin, usePluginEvaluationError } from "@/plugins/registry";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import {
+  useInstalledPlugin,
+  usePluginCatalogStatus,
+  usePluginEvaluationError,
+} from "@/plugins/registry";
 import { pluginDisplayName } from "@/plugins/plugin-list";
 import { PluginSettingsContent } from "@/plugins/settings";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
@@ -289,8 +293,6 @@ interface PluginPageModel {
   error?: string;
   /** Why the last update failed, while the update is still offered. The installed version keeps running. */
   updateError?: string;
-  /** The plugin's own settings screen, shown inline. */
-  screenId?: string;
   overview?: string;
 }
 
@@ -314,12 +316,10 @@ function usePluginPageModel({
   const directory = usePluginDirectory(serverId);
   const meta = useListingMeta();
   const pluginId = plugin?.id ?? "";
-  const installedPlugin = useInstalledPlugin(serverId, pluginId);
   const evaluationError = usePluginEvaluationError(serverId, pluginId);
   const pluginOperation = usePluginOperation(serverId, pluginId);
   const updates = usePluginUpdates(serverId);
   const text = listing ? listingText(listing, i18n.language) : undefined;
-  const requestedScreen = subject.kind === "installed" ? subject.screenId : undefined;
   return {
     name: plugin ? pluginDisplayName(plugin) : (text?.name ?? subjectId(subject)),
     description: text?.description ?? plugin?.description,
@@ -329,9 +329,20 @@ function usePluginPageModel({
     authorAvatar: listing && listingAuthorAvatar(listing),
     error: plugin ? (evaluationError ?? plugin.error) : failedError(installOperation),
     updateError: failedUpdateError(pluginOperation, updates.data, pluginId),
-    screenId: plugin ? (requestedScreen ?? installedPlugin?.settingsScreens[0]?.id) : undefined,
     overview: detail && listingOverview(detail, i18n.language),
   };
+}
+
+function usePluginPageSettings(
+  serverId: string,
+  subject: PluginPageSubject,
+  plugin: PluginListItem | undefined,
+) {
+  const pluginId = subject.kind === "installed" ? subject.pluginId : (plugin?.id ?? "");
+  const installedPlugin = useInstalledPlugin(serverId, pluginId);
+  const requestedScreen = subject.kind === "installed" ? subject.screenId : undefined;
+  const screenId = requestedScreen ?? installedPlugin?.settingsScreens[0]?.id;
+  return (plugin || installedPlugin) && screenId ? { pluginId, screenId } : undefined;
 }
 
 function subjectId(subject: PluginPageSubject): string {
@@ -532,6 +543,9 @@ export function PluginPage({
   const { t } = useTranslation();
   const compact = useIsCompactFormFactor();
   const { plugin, listingId, listing, detail, loading } = useResolvedPlugin(serverId, subject);
+  const settings = usePluginPageSettings(serverId, subject, plugin);
+  const catalogStatus = usePluginCatalogStatus(serverId);
+  const connected = useHostRuntimeIsConnected(serverId);
   const installOperation = usePluginOperation(serverId, listingId);
   const model = usePluginPageModel({
     serverId,
@@ -585,14 +599,20 @@ export function PluginPage({
     [install, installOperation, listing, onRemoved, plugin, serverId],
   );
 
-  if (loading)
+  const waitingForSettings =
+    subject.kind === "installed" &&
+    !plugin &&
+    !settings &&
+    connected &&
+    catalogStatus === "loading";
+  if (loading || waitingForSettings)
     return (
       <View>
         {compact ? null : <PageTitle parent={parent} />}
         <PluginPageSkeleton />
       </View>
     );
-  if (!plugin && !listing)
+  if (!plugin && !listing && !settings)
     return (
       <View>
         {compact ? null : <PageTitle parent={parent} />}
@@ -632,6 +652,7 @@ export function PluginPage({
         listing={listing}
         overviewLoading={detail.isLoading}
         model={model}
+        settings={settings}
       />
       {installTarget ? (
         <InstallPluginSheet serverId={serverId} target={installTarget} onClose={closeInstall} />
@@ -646,12 +667,14 @@ function PluginPageBody({
   listing,
   overviewLoading,
   model,
+  settings,
 }: {
   serverId: string;
   plugin?: PluginListItem;
   listing?: PluginListing;
   overviewLoading: boolean;
   model: PluginPageModel;
+  settings?: { pluginId: string; screenId: string };
 }) {
   const images = listing ? listingImages(listing) : [];
   return (
@@ -667,15 +690,11 @@ function PluginPageBody({
           <Alert size="sm" variant="error" title={model.updateError} />
         </View>
       ) : null}
-      {plugin ? (
+      {plugin || settings ? (
         <>
-          {model.screenId ? (
+          {settings ? (
             // The plugin's settings screen brings its own sections.
-            <PluginSettingsContent
-              serverId={serverId}
-              pluginId={plugin.id}
-              screenId={model.screenId}
-            />
+            <PluginSettingsContent serverId={serverId} {...settings} />
           ) : null}
           <Details plugin={plugin} listing={listing} />
           <MediaStrip urls={images} />

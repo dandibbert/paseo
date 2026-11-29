@@ -85,7 +85,7 @@ import {
 } from "./agent-sdk-types.js";
 import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
 import type { AgentShellContextEntry } from "@getpaseo/protocol/messages";
-import type { JsonValue, ProviderOptions } from "@getpaseo/protocol/agent-types";
+import type { JsonValue, ProviderOptions, UploadedImage } from "@getpaseo/protocol/agent-types";
 import { toStoredAgentRecord } from "./agent-projections.js";
 import type { RateLimitResumeState } from "./rate-limit-resume/index.js";
 import { sanitizeAgentMetrics, withModelMetric } from "./agent-metrics.js";
@@ -198,17 +198,6 @@ function trimStoredShellOutput(
       output: `[...earlier output truncated...]\n${detail.output.slice(-MAX_STORED_SHELL_OUTPUT_CHARS)}`,
     },
   };
-}
-
-function submittedPromptImages(
-  prompt: AgentPromptInput,
-): import("@getpaseo/protocol/agent-types").UploadedImage[] {
-  if (typeof prompt === "string") {
-    return [];
-  }
-  return prompt.flatMap((block) =>
-    block.type === "image" && block.uploadedImage ? [block.uploadedImage] : [],
-  );
 }
 
 export class AgentManagerShuttingDownError extends Error {
@@ -504,10 +493,34 @@ export type ActiveTurnSteerDispatchResult =
   | { status: "inactive" | "steered" }
   | { status: "replaced"; iterator: AsyncGenerator<AgentStreamEvent> };
 
-function stripSteerOptions(options?: AgentSteerOptions): AgentRunOptions | undefined {
+export interface AgentPromptSubmissionOptions extends AgentRunOptions {
+  /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
+  uploadedImages?: readonly UploadedImage[];
+}
+
+export interface AgentPromptSteerOptions extends AgentSteerOptions {
+  /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
+  uploadedImages?: readonly UploadedImage[];
+}
+
+function stripSteerOptions(
+  options?: AgentPromptSteerOptions,
+): AgentPromptSubmissionOptions | undefined {
   if (!options) return undefined;
   const { clearPendingPermissions: _, ...runOptions } = options;
   return runOptions;
+}
+
+function toProviderRunOptions(options?: AgentPromptSubmissionOptions): AgentRunOptions | undefined {
+  if (!options) return undefined;
+  const { uploadedImages: _, ...providerOptions } = options;
+  return providerOptions;
+}
+
+function toProviderSteerOptions(options?: AgentPromptSteerOptions): AgentSteerOptions | undefined {
+  if (!options) return undefined;
+  const { uploadedImages: _, ...providerOptions } = options;
+  return providerOptions;
 }
 
 export interface WaitForAgentOptions {
@@ -3726,7 +3739,7 @@ export class AgentManager {
   async runAgent(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentRunOptions,
+    options?: AgentPromptSubmissionOptions,
   ): Promise<AgentRunResult> {
     try {
       return await this.runAgentOnce(agentId, prompt, options);
@@ -3746,7 +3759,7 @@ export class AgentManager {
   private async runAgentOnce(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentRunOptions,
+    options?: AgentPromptSubmissionOptions,
   ): Promise<AgentRunResult> {
     const events = this.streamAgent(agentId, prompt, options);
     const timeline: AgentTimelineItem[] = [];
@@ -3792,7 +3805,7 @@ export class AgentManager {
   async tryRunOutOfBand(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentRunOptions,
+    options?: AgentPromptSubmissionOptions,
     onAccepted?: () => void,
   ): Promise<boolean> {
     const agent = await this.findOutOfBandRecipient(agentId);
@@ -3810,7 +3823,9 @@ export class AgentManager {
     onAccepted?.();
     this.touchUpdatedAt(agent);
     if (options?.clientMessageId) {
-      this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "accepted");
+      this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "accepted", {
+        uploadedImages: options.uploadedImages,
+      });
       this.emitState(agent);
     }
     const dispatch = (event: AgentStreamEvent): void => {
@@ -4032,7 +4047,7 @@ export class AgentManager {
     agentId: string;
     pendingRun: PendingForegroundRun;
     prompt: AgentPromptInput;
-    options?: AgentRunOptions;
+    options?: AgentPromptSubmissionOptions;
     promptStart?: ForegroundPromptStart;
   }): Promise<string | null> {
     const { agent, agentId, pendingRun, prompt, options, promptStart } = params;
@@ -4041,7 +4056,7 @@ export class AgentManager {
       return null;
     }
     try {
-      const result = await agent.session.startTurn(prompt, options);
+      const result = await agent.session.startTurn(prompt, toProviderRunOptions(options));
       if (pendingRun.settled) {
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);
       }
@@ -4052,6 +4067,7 @@ export class AgentManager {
           if (options?.clientMessageId) {
             this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
               messageId: options.clientMessageId,
+              uploadedImages: options.uploadedImages,
             });
           }
           await this.handleStreamEvent(agent, {
@@ -4086,6 +4102,7 @@ export class AgentManager {
         if (options?.clientMessageId) {
           this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
             messageId: options.clientMessageId,
+            uploadedImages: options.uploadedImages,
           });
         }
         await this.handleStreamEvent(agent, {
@@ -4163,7 +4180,7 @@ export class AgentManager {
   private async *streamAfterHistoryLoad(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentRunOptions,
+    options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
     await this.ensureInteractiveSession(agentId);
@@ -4173,7 +4190,7 @@ export class AgentManager {
   private async *streamAfterRuntimeCollection(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentRunOptions,
+    options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
     await this.waitForAgentClose(agentId);
@@ -4188,7 +4205,7 @@ export class AgentManager {
   streamAgent(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentRunOptions,
+    options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
     if (this.collectingRuntimes.has(agentId) || (!this.agents.has(agentId) && this.registry))
@@ -4290,6 +4307,7 @@ export class AgentManager {
         this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "accepted", {
           messageId: options.clientMessageId,
           turnId,
+          uploadedImages: options.uploadedImages,
           providerMessageId:
             stagedSubmittedPromptEcho?.item.type === "user_message"
               ? stagedSubmittedPromptEcho.item.messageId
@@ -4418,7 +4436,7 @@ export class AgentManager {
   async replaceAgentRun(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentRunOptions,
+    options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): Promise<AsyncGenerator<AgentStreamEvent>> {
     this.requireSessionAgent(agentId);
@@ -4428,7 +4446,7 @@ export class AgentManager {
   async steerAgentRun(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentSteerOptions,
+    options?: AgentPromptSteerOptions,
   ): Promise<SteerResult> {
     const agent = this.requireSessionAgent(agentId);
     const expectedTurnId = agent.activeForegroundTurnId ?? agent.activeTurnId;
@@ -4437,7 +4455,7 @@ export class AgentManager {
     }
     const result = await this.runSteerAdmission(agent, expectedTurnId, async () => {
       const admission = await agent.session.steerActiveTurn!(prompt, {
-        ...options,
+        ...toProviderSteerOptions(options),
         expectedTurnId,
       });
       if (admission.status === "accepted") {
@@ -4447,6 +4465,7 @@ export class AgentManager {
           options?.clientMessageId,
           expectedTurnId,
           admission.providerMessageId,
+          options?.uploadedImages,
         );
       }
       return admission;
@@ -4462,7 +4481,7 @@ export class AgentManager {
   async steerOrReplaceActiveTurn(
     agentId: string,
     prompt: AgentPromptInput,
-    options?: AgentSteerOptions,
+    options?: AgentPromptSteerOptions,
     promptStart?: ForegroundPromptStart,
   ): Promise<ActiveTurnSteerDispatchResult> {
     // A turn that is still starting has no id to steer yet. Replacing it would drop its
@@ -4477,7 +4496,7 @@ export class AgentManager {
     const result = agent.session.steerActiveTurn
       ? await this.runSteerAdmission(agent, expectedTurnId, async () => {
           const admission = await agent.session.steerActiveTurn!(prompt, {
-            ...options,
+            ...toProviderSteerOptions(options),
             expectedTurnId,
           });
           if (admission.status === "accepted") {
@@ -4487,6 +4506,7 @@ export class AgentManager {
               options?.clientMessageId,
               expectedTurnId,
               admission.providerMessageId,
+              options?.uploadedImages,
             );
           }
           return admission;
@@ -4576,7 +4596,7 @@ export class AgentManager {
     agent: ActiveManagedAgent,
     expectedTurnId: string,
     prompt: AgentPromptInput,
-    options?: AgentRunOptions,
+    options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): Promise<AsyncGenerator<AgentStreamEvent>> {
     this.assertSteerAdmissionOwnsTurn(agent, expectedTurnId);
@@ -4592,7 +4612,7 @@ export class AgentManager {
   private async replaceRunInForegroundLane(
     agentId: string,
     prompt: AgentPromptInput,
-    options: AgentRunOptions | undefined,
+    options: AgentPromptSubmissionOptions | undefined,
     promptStart?: ForegroundPromptStart,
     assertAdmission?: (agent: ActiveManagedAgent) => void,
   ): Promise<AsyncGenerator<AgentStreamEvent>> {
@@ -4606,7 +4626,7 @@ export class AgentManager {
   private async replaceRunWhenAdmitted(
     agentId: string,
     prompt: AgentPromptInput,
-    options: AgentRunOptions | undefined,
+    options: AgentPromptSubmissionOptions | undefined,
     promptStart?: ForegroundPromptStart,
     assertAdmission?: (agent: ActiveManagedAgent) => void,
   ): Promise<AsyncGenerator<AgentStreamEvent>> {
@@ -4672,6 +4692,7 @@ export class AgentManager {
     clientMessageId: string | undefined,
     expectedTurnId: string,
     providerMessageId: string | undefined,
+    uploadedImages?: readonly UploadedImage[],
   ): Promise<void> {
     if (!clientMessageId) {
       return;
@@ -4679,6 +4700,7 @@ export class AgentManager {
     this.recordSubmittedPrompt(agent, prompt, clientMessageId, "accepted", {
       messageId: clientMessageId,
       turnId: expectedTurnId,
+      uploadedImages,
       ...(providerMessageId ? { providerMessageId } : {}),
     });
     this.emitState(agent);
@@ -7010,9 +7032,14 @@ export class AgentManager {
     prompt: AgentPromptInput,
     clientMessageId: string,
     outcome: "accepted" | "rejected",
-    options?: { messageId?: string; providerMessageId?: string; turnId?: string },
+    options?: {
+      messageId?: string;
+      providerMessageId?: string;
+      turnId?: string;
+      uploadedImages?: readonly UploadedImage[];
+    },
   ): void {
-    const images = submittedPromptImages(prompt);
+    const images = options?.uploadedImages ? [...options.uploadedImages] : [];
     const items = projectAgentMessages({
       type: "user_message",
       text: submittedPromptText(prompt),
