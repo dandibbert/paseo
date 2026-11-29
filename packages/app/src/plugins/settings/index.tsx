@@ -4,11 +4,14 @@ import { Platform, ScrollView, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { router } from "expo-router";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
+import { SettingsCard } from "@/components/settings";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
+import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 import { PluginIconView } from "../icons";
 import { useInstalledPlugin } from "../registry";
@@ -78,6 +81,18 @@ function SettingsTabs({ plugin, screenId }: { plugin: InstalledPlugin; screenId:
   );
 }
 
+function SettingsNotice({ message }: { message: string }) {
+  return (
+    <View style={styles.notice}>
+      <SettingsCard>
+        <View style={settingsStyles.row}>
+          <Text style={styles.message}>{message}</Text>
+        </View>
+      </SettingsCard>
+    </View>
+  );
+}
+
 function SettingsContent({
   serverId,
   pluginId,
@@ -96,11 +111,12 @@ function SettingsContent({
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const renderError = useCallback(
     (error: string) => (
-      <View>
-        <Text style={styles.message}>{error}</Text>
-        <Button variant="outline" onPress={retry}>
-          {t("common.actions.retry")}
-        </Button>
+      <View style={styles.notice}>
+        <Alert size="sm" variant="error" title={error}>
+          <Button variant="outline" onPress={retry}>
+            {t("common.actions.retry")}
+          </Button>
+        </Alert>
       </View>
     ),
     [retry, t],
@@ -117,12 +133,11 @@ function SettingsContent({
     () => ({ compact, platform }),
     [compact, platform],
   );
-  if (!connected)
-    return <Text style={styles.message}>{t("settings.plugins.screens.offline")}</Text>;
+  if (!connected) return <SettingsNotice message={t("settings.plugins.screens.offline")} />;
   // COMPAT(pluginSettings): added in v0.8, remove after 2027-03-05.
-  if (!supported) return <Text style={styles.message}>{t("settings.plugins.screens.update")}</Text>;
+  if (!supported) return <SettingsNotice message={t("settings.plugins.screens.update")} />;
   if (!plugin || !screen || !client)
-    return <Text style={styles.message}>{t("settings.plugins.screens.unavailable")}</Text>;
+    return <SettingsNotice message={t("settings.plugins.screens.unavailable")} />;
   const Component = screen.Component;
   return (
     <PluginInstallationProvider plugin={plugin}>
@@ -149,6 +164,7 @@ export function PluginSettingsContent(identity: SettingsIdentity) {
   return <ThemedSettingsContent {...identity} uniProps={themeMapping} />;
 }
 const styles = StyleSheet.create((theme) => ({
-  message: { color: theme.colors.foregroundMuted },
+  notice: { marginBottom: theme.spacing[6] },
+  message: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.base },
   tabs: { flexGrow: 0, marginBottom: theme.spacing[4] },
 }));

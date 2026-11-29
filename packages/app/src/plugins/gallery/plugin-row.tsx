@@ -1,33 +1,49 @@
 import { ChevronRight } from "lucide-react-native";
-import { useCallback, useMemo, type ReactNode } from "react";
-import { Image, Text, View, type PressableStateCallbackType } from "react-native";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { Image, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { ControlSizeProvider } from "@/components/ui/control-size";
 import { foregroundIconColorMapping, mutedIconColorMapping } from "@/components/ui/icon-color";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { settingsStyles } from "@/styles/settings";
+import { useSettingsRowLayout } from "@/components/settings/row-density";
 import { ICON_SIZE } from "@/styles/theme";
 
 const ThemedChevron = withUnistyles(ChevronRight);
-type HoverState = PressableStateCallbackType & { hovered?: boolean };
 
 /** A plugin's icon, or its initial on a neutral tile when it has none. */
 export function PluginTile({
   name,
   icon,
   size = "md",
+  dimmed = false,
 }: {
   name: string;
   icon?: string;
-  size?: "md" | "lg";
+  size?: "sm" | "md" | "lg";
+  dimmed?: boolean;
 }) {
-  const tileStyle = useMemo(() => [styles.tile, size === "lg" && styles.tileLarge], [size]);
+  const tileStyle = useMemo(
+    () => [
+      styles.tile,
+      size === "sm" && styles.tileSmall,
+      size === "lg" && styles.tileLarge,
+      dimmed && styles.dimmed,
+    ],
+    [dimmed, size],
+  );
+  const initialStyle = useMemo(
+    () => [
+      styles.initial,
+      size === "sm" && styles.initialSmall,
+      size === "lg" && styles.initialLarge,
+    ],
+    [size],
+  );
   const source = useMemo(() => (icon ? { uri: icon } : null), [icon]);
   if (source) return <Image source={source} style={tileStyle} accessibilityIgnoresInvertColors />;
   return (
     <View style={tileStyle}>
-      <Text style={size === "lg" ? styles.initialLarge : styles.initial}>
-        {name.slice(0, 1).toUpperCase()}
-      </Text>
+      <Text style={initialStyle}>{name.slice(0, 1).toUpperCase()}</Text>
     </View>
   );
 }
@@ -61,6 +77,8 @@ export function PluginMeta({
 export interface PluginRowProps {
   name: string;
   icon?: string;
+  /** Dims the plugin icon tile, such as when the plugin is disabled. */
+  dimmed?: boolean;
   /** Beside the name, such as a Failed badge. */
   badge?: ReactNode;
   description?: string;
@@ -78,12 +96,14 @@ export interface PluginRowProps {
 }
 
 /**
- * One plugin in a card: icon, name, a line of description and a line of facts. The whole row opens
- * the plugin's page; the control in the trailing slot acts without opening it.
+ * One plugin in a card: icon, name, a line of description and a line of facts. Uses the same
+ * sibling-underlay pattern as SettingsRowHeader so a Switch or Button in the trailing slot is
+ * never nested inside the row's button.
  */
 export function PluginRow({
   name,
   icon,
+  dimmed = false,
   badge,
   description,
   meta,
@@ -94,62 +114,92 @@ export function PluginRow({
   accessibilityLabel,
   testID,
 }: PluginRowProps) {
-  const rowStyle = useCallback(
-    ({ hovered }: HoverState) => [settingsStyles.row, styles.row, hovered && styles.hovered],
-    [],
-  );
+  const layout = useSettingsRowLayout();
+  const [hovered, setHovered] = useState(false);
+  const handlePointerEnter = useCallback(() => setHovered(true), []);
+  const handlePointerLeave = useCallback(() => setHovered(false), []);
+  const rowStyle = useMemo(() => [styles.rowContainer, hovered && styles.hovered], [hovered]);
   return (
-    <PressHighlight
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      onPress={onPress}
+    <View
       style={rowStyle}
-      highlightStyle={styles.pressed}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
       testID={testID}
     >
-      {({ hovered }: HoverState) => (
-        <>
-          <PluginTile name={name} icon={icon} />
-          <View style={styles.text}>
-            <View style={styles.titleRow}>
-              <Text style={styles.title} numberOfLines={1}>
-                {name}
-              </Text>
-              {badge}
+      <PressHighlight
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        onPress={onPress}
+        style={styles.rowMain}
+        highlightStyle={styles.pressed}
+      >
+        <PluginTile name={name} icon={icon} dimmed={dimmed} />
+        <View style={styles.text}>
+          <View style={styles.titleRow}>
+            <Text style={styles.title} numberOfLines={1}>
+              {name}
+            </Text>
+            {badge}
+          </View>
+          {description ? (
+            <Text style={styles.description} numberOfLines={1}>
+              {description}
+            </Text>
+          ) : null}
+          {error ? (
+            <Text accessibilityRole="alert" style={styles.error} numberOfLines={2}>
+              {error}
+            </Text>
+          ) : null}
+          {meta && !error ? (
+            <View style={styles.meta}>
+              <PluginMeta text={meta} authorAvatar={authorAvatar} />
             </View>
-            {description ? (
-              <Text style={styles.description} numberOfLines={1}>
-                {description}
-              </Text>
-            ) : null}
-            {error ? (
-              <Text accessibilityRole="alert" style={styles.error} numberOfLines={2}>
-                {error}
-              </Text>
-            ) : null}
-            {meta && !error ? (
-              <View style={styles.meta}>
-                <PluginMeta text={meta} authorAvatar={authorAvatar} />
-              </View>
-            ) : null}
+          ) : null}
+        </View>
+      </PressHighlight>
+      <View style={styles.trailing}>
+        {children ? (
+          <View style={styles.control}>
+            <ControlSizeProvider size={layout.controlSize}>{children}</ControlSizeProvider>
           </View>
-          {children}
-          <View style={styles.chevron}>
-            <ThemedChevron
-              size={ICON_SIZE.sm}
-              uniProps={hovered ? foregroundIconColorMapping : mutedIconColorMapping}
-            />
-          </View>
-        </>
-      )}
-    </PressHighlight>
+        ) : null}
+        <View style={styles.chevron}>
+          <ThemedChevron
+            size={ICON_SIZE.sm}
+            uniProps={hovered ? foregroundIconColorMapping : mutedIconColorMapping}
+          />
+        </View>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  row: { gap: theme.spacing[3] },
+  rowContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  rowMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[3],
+    paddingLeft: theme.spacing[4],
+    paddingRight: theme.spacing[3],
+    paddingVertical: theme.spacing[3.5],
+  },
+  trailing: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[3],
+    paddingRight: theme.spacing[4],
+    flexShrink: 0,
+  },
   hovered: { backgroundColor: theme.colors.surface2 },
   pressed: { backgroundColor: theme.colors.surface3 },
+  control: { flexShrink: 0 },
   tile: {
     width: theme.spacing[8],
     height: theme.spacing[8],
@@ -161,13 +211,20 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
     overflow: "hidden",
   },
+  tileSmall: {
+    width: theme.spacing[7],
+    height: theme.spacing[7],
+    borderRadius: theme.borderRadius.md,
+  },
   tileLarge: {
     width: theme.spacing[12],
     height: theme.spacing[12],
     borderRadius: theme.borderRadius.xl,
   },
+  dimmed: { opacity: theme.opacity[50] },
   initial: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.base },
-  initialLarge: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.xl },
+  initialSmall: { fontSize: theme.fontSize.sm },
+  initialLarge: { fontSize: theme.fontSize.xl },
   text: { flex: 1, minWidth: 0 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   title: { flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize.base },

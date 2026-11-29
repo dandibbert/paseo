@@ -3,7 +3,6 @@ import { router } from "expo-router";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Image, ScrollView, Text, View } from "react-native";
-import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import { StyleSheet } from "react-native-unistyles";
 import type { PluginListItem, PluginUpdatePreview } from "@getpaseo/protocol/messages";
 import { formatPluginInstallation } from "@getpaseo/protocol/plugin-source-reference";
@@ -12,13 +11,10 @@ import type {
   PluginListing,
   PluginListingDetail,
 } from "@getpaseo/protocol/plugin-registry";
+import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
-import {
-  SettingsBackLink,
-  SettingsCard,
-  SettingsRow,
-  SettingsSection,
-} from "@/components/settings";
+import { PageTitle } from "@/components/page-layout";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ExternalLink } from "@/components/ui/external-link";
@@ -31,6 +27,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useInstalledPlugin, usePluginEvaluationError } from "@/plugins/registry";
 import { pluginDisplayName } from "@/plugins/plugin-list";
 import { PluginSettingsContent } from "@/plugins/settings";
+import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { usePluginActions, type PluginAction } from "./actions";
 import { useListingMeta } from "./browse-tab";
 import { ListingInstallControl } from "./install-control";
@@ -211,9 +208,23 @@ function MediaStrip({ urls }: { urls: string[] }) {
   );
 }
 
-function DetailValue({ children }: { children: ReactNode }) {
+function DetailValue({
+  children,
+  mono = false,
+  ellipsizeMiddle = false,
+}: {
+  children: ReactNode;
+  mono?: boolean;
+  ellipsizeMiddle?: boolean;
+}) {
   return (
-    <Text style={styles.detailValue} numberOfLines={1}>
+    <Text
+      style={[styles.detailValue, mono && styles.detailMono]}
+      numberOfLines={1}
+      ellipsizeMode={ellipsizeMiddle ? "middle" : "tail"}
+      selectable={mono}
+      dataSet={mono ? CODE_SURFACE_DATASET : undefined}
+    >
       {children}
     </Text>
   );
@@ -236,12 +247,14 @@ function Details({ plugin, listing }: { plugin?: PluginListItem; listing?: Plugi
       <SettingsCard>
         {version ? (
           <SettingsRow label={t("settings.plugins.gallery.install.version")}>
-            <DetailValue>{version}</DetailValue>
+            <DetailValue mono>{version}</DetailValue>
           </SettingsRow>
         ) : null}
         {source ? (
           <SettingsRow label={t("settings.plugins.gallery.install.source")}>
-            <DetailValue>{source}</DetailValue>
+            <DetailValue mono ellipsizeMiddle>
+              {source}
+            </DetailValue>
           </SettingsRow>
         ) : null}
         {listing?.license ? (
@@ -392,9 +405,120 @@ function HeaderControl({
   );
 }
 
+function OverviewSection({
+  listing,
+  overview,
+  overviewLoading,
+}: {
+  listing?: PluginListing;
+  overview?: string;
+  overviewLoading: boolean;
+}) {
+  const { t } = useTranslation();
+  if (!overview && !(listing && overviewLoading)) return null;
+  return (
+    <SettingsSection title={t("settings.plugins.gallery.sections.overview")}>
+      {overview ? (
+        <SettingsCard>
+          <View style={styles.overview}>
+            <MarkdownRenderer text={overview} external />
+          </View>
+        </SettingsCard>
+      ) : (
+        <OverviewSkeleton />
+      )}
+    </SettingsSection>
+  );
+}
+
+function CompactPluginHeader({
+  model,
+  icon,
+  dimmed,
+  failedBadge,
+  headerControl,
+}: {
+  model: PluginPageModel;
+  icon?: string;
+  dimmed: boolean;
+  failedBadge: ReactNode;
+  headerControl: ReactNode;
+}) {
+  return (
+    <View style={styles.block}>
+      <SettingsCard>
+        <View style={styles.compactHeroBody}>
+          <View style={styles.compactHeroTop}>
+            <PluginTile name={model.name} icon={icon} size="md" dimmed={dimmed} />
+            <View style={styles.identity}>
+              <View style={styles.nameRow}>
+                <Text style={styles.compactName} numberOfLines={2} testID="plugin-page-name">
+                  {model.name}
+                </Text>
+                {failedBadge}
+              </View>
+              {model.metaLine ? (
+                <PluginMeta text={model.metaLine} authorAvatar={model.authorAvatar} />
+              ) : null}
+            </View>
+          </View>
+          {model.description ? (
+            <Text style={styles.compactDescription}>{model.description}</Text>
+          ) : null}
+        </View>
+        <View style={styles.compactHeroActions}>{headerControl}</View>
+      </SettingsCard>
+    </View>
+  );
+}
+
+function DesktopPluginHeader({
+  parent,
+  model,
+  icon,
+  dimmed,
+  failedBadge,
+  headerControl,
+}: {
+  parent: { label: string; accessibilityLabel: string; onPress: () => void; testID: string };
+  model: PluginPageModel;
+  icon?: string;
+  dimmed: boolean;
+  failedBadge: ReactNode;
+  headerControl: ReactNode;
+}) {
+  const tile = useMemo(
+    () => <PluginTile name={model.name} icon={icon} size="md" dimmed={dimmed} />,
+    [dimmed, icon, model.name],
+  );
+  return (
+    <>
+      <PageTitle
+        parent={parent}
+        icon={tile}
+        title={model.name}
+        adornment={failedBadge}
+        actions={headerControl}
+        titleTestID="plugin-page-name"
+      />
+      {model.description || model.metaLine ? (
+        <View style={styles.desktopSummary}>
+          {model.description ? (
+            <Text style={styles.desktopDescription}>{model.description}</Text>
+          ) : null}
+          {model.metaLine ? (
+            <PluginMeta text={model.metaLine} authorAvatar={model.authorAvatar} />
+          ) : null}
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 /**
- * A plugin's page: what it is, its install or on/off control, its own settings, its overview and
- * the facts about where it came from. The same page serves an installed plugin and a listing.
+ * A plugin's page: breadcrumb title on desktop (matching Providers and Projects), a spacious hero
+ * card on compact, alerts, then its settings, details and overview in the order that fits whether
+ * the plugin is already installed.
  */
 export function PluginPage({
   serverId,
@@ -431,55 +555,77 @@ export function PluginPage({
     else onBack();
   }, [listingId, onBack, serverId, subject.kind]);
 
-  const back = compact ? null : (
-    <View style={styles.back}>
-      <SettingsBackLink label={t("settings.plugins.screens.backToPlugins")} onPress={onBack} />
-    </View>
+  const parent = useMemo(
+    () => ({
+      label: t("settings.hostSections.plugins"),
+      accessibilityLabel: t("settings.plugins.screens.backToPlugins"),
+      onPress: onBack,
+      testID: "plugin-detail-back",
+    }),
+    [onBack, t],
   );
+  const failedBadge = useMemo(
+    () =>
+      plugin && model.error ? (
+        <StatusBadge label={t("settings.plugins.status.failed")} variant="error" size="xs" />
+      ) : null,
+    [model.error, plugin, t],
+  );
+  const headerControl = useMemo(
+    () => (
+      <HeaderControl
+        serverId={serverId}
+        plugin={plugin}
+        listing={listing}
+        installOperation={installOperation}
+        onInstall={install}
+        onRemoved={onRemoved}
+      />
+    ),
+    [install, installOperation, listing, onRemoved, plugin, serverId],
+  );
+
   if (loading)
     return (
       <View>
-        {back}
+        {compact ? null : <PageTitle parent={parent} />}
         <PluginPageSkeleton />
       </View>
     );
   if (!plugin && !listing)
     return (
-      <Alert
-        size="sm"
-        variant="warning"
-        title={t("settings.plugins.gallery.missing")}
-        description={detail.error ? pluginErrorText(detail.error) : undefined}
-      />
-    );
-
-  return (
-    <View>
-      {back}
-      <View style={styles.header}>
-        <PluginTile name={model.name} icon={listing?.icon} size="lg" />
-        <View style={styles.identity}>
-          <View style={styles.nameRow}>
-            <Text style={styles.name} numberOfLines={1} testID="plugin-page-name">
-              {model.name}
-            </Text>
-            {plugin && model.error ? (
-              <StatusBadge label={t("settings.plugins.status.failed")} variant="error" size="xs" />
-            ) : null}
-          </View>
-          {model.metaLine ? (
-            <PluginMeta text={model.metaLine} authorAvatar={model.authorAvatar} />
-          ) : null}
-        </View>
-        <HeaderControl
-          serverId={serverId}
-          plugin={plugin}
-          listing={listing}
-          installOperation={installOperation}
-          onInstall={install}
-          onRemoved={onRemoved}
+      <View>
+        {compact ? null : <PageTitle parent={parent} />}
+        <Alert
+          size="sm"
+          variant="warning"
+          title={t("settings.plugins.gallery.missing")}
+          description={detail.error ? pluginErrorText(detail.error) : undefined}
         />
       </View>
+    );
+
+  const dimmed = Boolean(plugin && !plugin.enabled);
+  return (
+    <View>
+      {compact ? (
+        <CompactPluginHeader
+          model={model}
+          icon={listing?.icon}
+          dimmed={dimmed}
+          failedBadge={failedBadge}
+          headerControl={headerControl}
+        />
+      ) : (
+        <DesktopPluginHeader
+          parent={parent}
+          model={model}
+          icon={listing?.icon}
+          dimmed={dimmed}
+          failedBadge={failedBadge}
+          headerControl={headerControl}
+        />
+      )}
       <PluginPageBody
         serverId={serverId}
         plugin={plugin}
@@ -507,11 +653,10 @@ function PluginPageBody({
   overviewLoading: boolean;
   model: PluginPageModel;
 }) {
-  const { t } = useTranslation();
+  const images = listing ? listingImages(listing) : [];
   return (
     <>
       {plugin ? <PluginsOffAlert serverId={serverId} /> : null}
-      {model.description ? <Text style={styles.description}>{model.description}</Text> : null}
       {model.error ? (
         <View style={styles.block}>
           <Alert size="sm" variant="error" title={model.error} />
@@ -522,46 +667,79 @@ function PluginPageBody({
           <Alert size="sm" variant="error" title={model.updateError} />
         </View>
       ) : null}
-      {listing ? <MediaStrip urls={listingImages(listing)} /> : null}
-      {plugin && model.screenId ? (
-        // The plugin's settings screen brings its own sections.
-        <PluginSettingsContent serverId={serverId} pluginId={plugin.id} screenId={model.screenId} />
-      ) : null}
-      {model.overview || (listing && overviewLoading) ? (
-        <SettingsSection title={t("settings.plugins.gallery.sections.overview")}>
-          {model.overview ? (
-            <SettingsCard>
-              <View style={styles.overview}>
-                <MarkdownRenderer text={model.overview} external />
-              </View>
-            </SettingsCard>
-          ) : (
-            <OverviewSkeleton />
-          )}
-        </SettingsSection>
-      ) : null}
-      <Details plugin={plugin} listing={listing} />
+      {plugin ? (
+        <>
+          {model.screenId ? (
+            // The plugin's settings screen brings its own sections.
+            <PluginSettingsContent
+              serverId={serverId}
+              pluginId={plugin.id}
+              screenId={model.screenId}
+            />
+          ) : null}
+          <Details plugin={plugin} listing={listing} />
+          <MediaStrip urls={images} />
+          <OverviewSection
+            listing={listing}
+            overview={model.overview}
+            overviewLoading={overviewLoading}
+          />
+        </>
+      ) : (
+        <>
+          <MediaStrip urls={images} />
+          <OverviewSection
+            listing={listing}
+            overview={model.overview}
+            overviewLoading={overviewLoading}
+          />
+          <Details plugin={plugin} listing={listing} />
+        </>
+      )}
     </>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  back: { marginBottom: theme.spacing[4] },
-  header: {
+  desktopSummary: {
+    marginLeft: theme.spacing[1],
+    marginTop: -theme.spacing[3],
+    marginBottom: theme.spacing[6],
+    gap: theme.spacing[2],
+  },
+  desktopDescription: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.base,
+  },
+  compactHeroBody: {
+    padding: theme.spacing[4],
+    gap: theme.spacing[3],
+  },
+  compactHeroTop: {
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[3],
-    marginBottom: theme.spacing[4],
   },
-  identity: { flex: 1, minWidth: 0, gap: theme.spacing[1] },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
-  name: { flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize.xl },
-  controls: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
-  description: {
+  compactName: {
+    flexShrink: 1,
     color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    marginBottom: theme.spacing[6],
+    fontSize: theme.fontSize.lg,
+    fontWeight: theme.fontWeight.medium,
   },
+  compactDescription: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  compactHeroActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    paddingHorizontal: theme.spacing[4],
+    paddingVertical: theme.spacing[3],
+  },
+  identity: { flex: 1, minWidth: 0, gap: theme.spacing[0.5] },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  controls: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   block: { marginBottom: theme.spacing[6] },
   // The settings row's padding, so the overview's text sits where a row's label would.
   overview: { padding: theme.spacing[4] },
@@ -578,8 +756,12 @@ const styles = StyleSheet.create((theme) => ({
   },
   mediaImage: { width: "100%", height: "100%" },
   detailValue: {
+    flexShrink: 1,
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
-    maxWidth: 320,
+  },
+  detailMono: {
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.code,
   },
 }));

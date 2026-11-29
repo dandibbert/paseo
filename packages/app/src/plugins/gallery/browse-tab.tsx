@@ -12,7 +12,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/component
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useContainerWidthBelow } from "@/hooks/use-container-width";
 import { settingsStyles } from "@/styles/settings";
 import { usePluginActions } from "./actions";
 import { ListingInstallControl } from "./install-control";
@@ -36,8 +35,6 @@ import { PluginRowsSkeleton } from "./skeletons";
 import { pluginErrorText } from "./error-text";
 
 const SORTS: DirectorySort[] = ["popular", "recent", "name"];
-// Below this width the featured grid has two columns instead of four.
-const FEATURED_FOUR_COLUMNS = 760;
 const LISTING_PAGE = 50;
 
 /** "author · 1.1k installs". */
@@ -104,7 +101,15 @@ function ListingRow({
 
 type HoverState = PressableStateCallbackType & { hovered?: boolean };
 
-function FeaturedCard({ serverId, listing }: { serverId: string; listing: PluginListing }) {
+function FeaturedCard({
+  serverId,
+  listing,
+  showMedia,
+}: {
+  serverId: string;
+  listing: PluginListing;
+  showMedia: boolean;
+}) {
   const { i18n } = useTranslation();
   const meta = useListingMeta();
   const { name, description } = listingText(listing, i18n.language);
@@ -127,12 +132,14 @@ function FeaturedCard({ serverId, listing }: { serverId: string; listing: Plugin
       highlightStyle={styles.featuredPressed}
       testID={`plugin-featured-${listing.id}`}
     >
-      <View style={styles.media}>
-        {source ? <Image source={source} style={styles.mediaImage} resizeMode="cover" /> : null}
-      </View>
+      {showMedia ? (
+        <View style={styles.media}>
+          {source ? <Image source={source} style={styles.mediaImage} resizeMode="cover" /> : null}
+        </View>
+      ) : null}
       <View style={styles.featuredBody}>
         <View style={styles.featuredTitle}>
-          <PluginTile name={name} icon={listing.icon} />
+          <PluginTile name={name} icon={listing.icon} size="sm" />
           <Text style={styles.featuredName} numberOfLines={1}>
             {name}
           </Text>
@@ -140,18 +147,22 @@ function FeaturedCard({ serverId, listing }: { serverId: string; listing: Plugin
         <Text style={styles.featuredDescription} numberOfLines={2}>
           {description}
         </Text>
-        <PluginMeta text={meta(listing)} authorAvatar={listingAuthorAvatar(listing)} />
+        <View style={styles.featuredMeta}>
+          <PluginMeta text={meta(listing)} authorAvatar={listingAuthorAvatar(listing)} />
+        </View>
       </View>
     </PressHighlight>
   );
 }
 
-/** Every featured listing: a row to swipe on a phone, a grid of four or two columns otherwise. */
+/** Every featured listing: a swipeable row on phones, a two-column grid in the reading column otherwise. */
 function Featured({ serverId, listings }: { serverId: string; listings: PluginListing[] }) {
   const { t } = useTranslation();
   const compact = useIsCompactFormFactor();
-  const grid = useContainerWidthBelow(FEATURED_FOUR_COLUMNS, { initialIsBelow: false });
-  const cellStyle = grid.isBelow ? styles.cellHalf : styles.cellQuarter;
+  const showMedia = useMemo(
+    () => listings.some((listing) => listingImages(listing).length > 0),
+    [listings],
+  );
   return (
     <SettingsSection title={t("settings.plugins.gallery.sections.featured")}>
       {compact ? (
@@ -162,15 +173,15 @@ function Featured({ serverId, listings }: { serverId: string; listings: PluginLi
         >
           {listings.map((listing) => (
             <View key={listing.id} style={styles.cellSwipe}>
-              <FeaturedCard serverId={serverId} listing={listing} />
+              <FeaturedCard serverId={serverId} listing={listing} showMedia={showMedia} />
             </View>
           ))}
         </ScrollView>
       ) : (
-        <View style={styles.featuredGrid} onLayout={grid.onLayout}>
+        <View style={styles.featuredGrid}>
           {listings.map((listing) => (
-            <View key={listing.id} style={cellStyle}>
-              <FeaturedCard serverId={serverId} listing={listing} />
+            <View key={listing.id} style={styles.cellHalf}>
+              <FeaturedCard serverId={serverId} listing={listing} showMedia={showMedia} />
             </View>
           ))}
         </View>
@@ -330,26 +341,33 @@ function Directory({
     category === ALL_CATEGORIES
       ? t("settings.plugins.gallery.sections.all")
       : categoryLabel(index, category);
+  const countTrailing = useMemo(
+    () =>
+      listings.length > 0 ? (
+        <Text style={settingsStyles.sectionHeaderTitle}>{listings.length}</Text>
+      ) : undefined,
+    [listings.length],
+  );
   return (
     <>
-      <View style={styles.filters}>
-        <FilterMenu
-          label={t("settings.plugins.gallery.filters.category")}
-          value={category}
-          options={categoryOptions}
-          onChange={setCategory}
-          testID="plugin-category-filter"
-        />
-        <FilterMenu<DirectorySort>
-          label={t("settings.plugins.gallery.filters.sort")}
-          value={sort}
-          options={sortOptions}
-          onChange={setSort}
-          testID="plugin-sort"
-        />
-      </View>
       {featured.length ? <Featured serverId={serverId} listings={featured} /> : null}
-      <SettingsSection title={listTitle}>
+      <SettingsSection title={listTitle} trailing={countTrailing}>
+        <View style={styles.filters}>
+          <FilterMenu
+            label={t("settings.plugins.gallery.filters.category")}
+            value={category}
+            options={categoryOptions}
+            onChange={setCategory}
+            testID="plugin-category-filter"
+          />
+          <FilterMenu<DirectorySort>
+            label={t("settings.plugins.gallery.filters.sort")}
+            value={sort}
+            options={sortOptions}
+            onChange={setSort}
+            testID="plugin-sort"
+          />
+        </View>
         <ListingList
           key={`${query}\n${category}\n${sort}`}
           serverId={serverId}
@@ -411,7 +429,6 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: theme.spacing[2],
-    marginBottom: theme.spacing[6],
   },
   featuredRow: { flexDirection: "row", gap: theme.spacing[3] },
   // Percent widths and a gap would overflow the row, so each cell carries half the gap on each side
@@ -421,11 +438,6 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "wrap",
     marginHorizontal: -theme.spacing[3] / 2,
     marginBottom: -theme.spacing[3],
-  },
-  cellQuarter: {
-    width: "25%",
-    paddingHorizontal: theme.spacing[3] / 2,
-    marginBottom: theme.spacing[3],
   },
   cellHalf: {
     width: "50%",
@@ -450,10 +462,11 @@ const styles = StyleSheet.create((theme) => ({
     borderBottomColor: theme.colors.border,
   },
   mediaImage: { width: "100%", height: "100%" },
-  featuredBody: { padding: theme.spacing[3], gap: theme.spacing[1] },
+  featuredBody: { flex: 1, padding: theme.spacing[3.5], gap: theme.spacing[1.5] },
   featuredTitle: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   featuredName: { flex: 1, color: theme.colors.foreground, fontSize: theme.fontSize.base },
   featuredDescription: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  featuredMeta: { marginTop: "auto", paddingTop: theme.spacing[1] },
   empty: { padding: theme.spacing[6], alignItems: "center" },
   more: { alignItems: "center", marginTop: theme.spacing[3] },
 }));

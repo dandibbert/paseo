@@ -140,15 +140,19 @@ export function InstallPluginSheet({
         {target.kind === "listing" ? (
           <SettingsCard>
             <SettingsRow label={t("settings.plugins.gallery.install.author")}>
-              <Text style={styles.value}>{listingAuthor(target.listing)}</Text>
+              <Text style={styles.value} numberOfLines={1}>
+                {listingAuthor(target.listing)}
+              </Text>
             </SettingsRow>
             <SettingsRow label={t("settings.plugins.gallery.install.source")}>
-              <Text style={styles.value} numberOfLines={1}>
+              <Text style={[styles.value, styles.mono]} numberOfLines={1} ellipsizeMode="middle">
                 {listingSource(target.listing)}
               </Text>
             </SettingsRow>
             <SettingsRow label={t("settings.plugins.gallery.install.version")}>
-              <Text style={styles.value}>{listingVersion(target.listing)}</Text>
+              <Text style={[styles.value, styles.mono]} numberOfLines={1}>
+                {listingVersion(target.listing)}
+              </Text>
             </SettingsRow>
           </SettingsCard>
         ) : (
@@ -186,6 +190,7 @@ export function InstallPluginSheet({
 
 const styles = StyleSheet.create((theme) => ({
   body: { gap: theme.spacing[4] },
-  value: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.base, maxWidth: 260 },
+  value: { flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize.base },
+  mono: { fontFamily: theme.fontFamily.mono, fontSize: theme.fontSize.code },
   actions: { flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: theme.spacing[2] },
 }));

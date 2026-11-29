@@ -7,7 +7,7 @@ import { StyleSheet } from "react-native-unistyles";
 import type { PluginListItem, PluginUpdatePreview } from "@getpaseo/protocol/messages";
 import { formatPluginInstallation } from "@getpaseo/protocol/plugin-source-reference";
 import type { PluginListing } from "@getpaseo/protocol/plugin-registry";
-import { SettingsCard, SettingsSection } from "@/components/settings";
+import { SettingsAddRow, SettingsCard, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
@@ -150,6 +150,7 @@ function InstalledRow({
     <PluginRow
       name={name}
       icon={listing?.icon}
+      dimmed={!plugin.enabled}
       badge={badge}
       description={plugin.description ?? listing?.description}
       meta={installedMeta(plugin, listing)}
@@ -177,6 +178,7 @@ export function InstalledTab({
   listings,
   query,
   onBrowse,
+  onInstallFromSource,
 }: {
   serverId: string;
   plugins: readonly PluginListItem[];
@@ -184,6 +186,7 @@ export function InstalledTab({
   listings: ReadonlyMap<string, PluginListing>;
   query: string;
   onBrowse(): void;
+  onInstallFromSource?: () => void;
 }) {
   const { t } = useTranslation();
   const actions = usePluginActions(serverId);
@@ -265,6 +268,13 @@ export function InstalledTab({
               )}
             </View>
           )}
+          {onInstallFromSource && !normalizedQuery ? (
+            <SettingsAddRow
+              label={t("settings.plugins.gallery.actions.installFromSource")}
+              onPress={onInstallFromSource}
+              testID="plugin-install-from-source-row"
+            />
+          ) : null}
         </SettingsCard>
       </SettingsSection>
     </>
