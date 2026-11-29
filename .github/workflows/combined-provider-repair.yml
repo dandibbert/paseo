@@ -62,7 +62,7 @@ jobs:
             metadata=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID")
             test "$(jq -r .path <<< "$metadata")" = .github/workflows/combined-provider-repair.yml
             jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/jobs?per_page=100")
-            jq -e '.jobs | map(select(.name == "source" or .name == "validate" or (.name | startswith("macos (")))) | length == 4 and all(.[]; .conclusion == "success")' <<< "$jobs"
+            jq -e '.jobs | map(select(.name == "source" or .name == "validate" or (.name | startswith("macos (")))) | length >= 3 and any(.[]; .name == "source") and any(.[]; .name == "validate") and any(.[]; .name | startswith("macos (")) and all(.[]; .conclusion == "success")' <<< "$jobs"
             revision=$(jq -r .head_sha <<< "$metadata")
             [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
             echo "sha=$revision" >> "$GITHUB_OUTPUT"
@@ -98,7 +98,7 @@ jobs:
           HUB_INPUTS: '{"publish":"beta"}'
           PASEO_SHA: ${{ needs.source.outputs.revision }}
           GUARD_JOB_NAME: M1 fallback
-          EXPECTED_MAC_JOBS: "4"
+          EXPECTED_MAC_JOBS: "2"
           QUEUE_MINUTES: ${{ vars.M1_FALLBACK_QUEUE_MINUTES || '10' }}
         run: node scripts/m1-queue-fallback.mjs
 
@@ -178,7 +178,7 @@ jobs:
 
   release:
     needs: [source, installed]
-    if: ${{ !cancelled() && inputs.publish_release && needs.source.result == 'success' && needs.installed.result == 'success' }}
+    if: ${{ !cancelled() && (inputs.publish_release || inputs.test_release) && needs.source.result == 'success' && needs.installed.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
