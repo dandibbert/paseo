@@ -86,6 +86,11 @@ test("Claude sends the current plugin system prompt after refreshing a session",
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
+    if (request.url?.match(/^\/v1\/models(?:\?|$)/)) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: [{ id: model, display_name: model }], has_more: false }));
+      return;
+    }
     if (!request.url?.match(/^\/v1\/messages(?:\?|$)/)) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end("{}");
