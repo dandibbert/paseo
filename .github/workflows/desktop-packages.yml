@@ -3,6 +3,8 @@ name: Linux Desktop Packages
 on:
   workflow_dispatch:
 
+# A main run finishes. A run cancelled mid-flight leaves CANCELLED checks that
+# paint the commit red.
 concurrency:
   group: desktop-packages-${{ github.ref }}
   cancel-in-progress: false
