@@ -1344,6 +1344,9 @@ export const es: TranslationResources = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "Elegir host para Personal",
+    },
     projectSources: {
       label: "Ubicaciones del proyecto",
       hosts: "En {{count}} hosts",

@@ -1335,6 +1335,9 @@ export const ptBR: TranslationResources = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "Escolher host do espaço pessoal",
+    },
     projectSources: {
       label: "Locais do projeto",
       hosts: "Em {{count}} hosts",

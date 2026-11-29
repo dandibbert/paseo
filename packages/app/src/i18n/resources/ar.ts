@@ -1306,6 +1306,9 @@ export const ar: TranslationResources = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "اختيار المضيف للمساحة الشخصية",
+    },
     projectSources: {
       label: "مواقع المشروع",
       hosts: "عبر {{count}} مضيف",

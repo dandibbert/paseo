@@ -1337,6 +1337,9 @@ export const fr: TranslationResources = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "Choisir l'hôte de l'espace personnel",
+    },
     projectSources: {
       label: "Emplacements du projet",
       hosts: "Sur {{count}} hôtes",

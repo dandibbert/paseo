@@ -1359,6 +1359,9 @@ export const en = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "Choose host for Personal",
+    },
     projectSources: {
       label: "Project locations",
       hosts: "Across {{count}} hosts",

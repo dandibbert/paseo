@@ -1326,6 +1326,9 @@ export const ru: TranslationResources = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "Выбрать хост для личного пространства",
+    },
     projectSources: {
       label: "Расположения проекта",
       hosts: "На {{count}} хостах",

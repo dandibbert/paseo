@@ -1,9 +1,16 @@
 import { router, usePathname } from "expo-router";
-import { CalendarClock, History, Plus, Search, UserRound } from "lucide-react-native";
+import {
+  CalendarClock,
+  ChevronsUpDown,
+  History,
+  Plus,
+  Search,
+  UserRound,
+} from "lucide-react-native";
 import { memo, useCallback, useMemo, useRef, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type StyleProp, type ViewStyle } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
@@ -16,7 +23,11 @@ import { StatusRing } from "@/components/status-ring";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
 import { derivePersonalSpaceStatus } from "@/sidebar-nav/personal-status";
-import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
+import { aggregateSidebarStateBuckets, type SidebarStateBucket } from "@/utils/sidebar-agent-state";
+import { resolvePersonalServerId, usePersonalSpaceStore } from "@/stores/personal-space-store";
+import { useHostChooser } from "@/hosts/host-chooser";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import type { Theme } from "@/styles/theme";
 import { STATUS_INDICATOR_FILLED_DOT_SIZE } from "@/utils/status-indicator-geometry";
 import {
   builtinSidebarNavLabelKey,
@@ -30,13 +41,16 @@ import {
   useActiveWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
 import { useToast } from "@/contexts/toast-api-context";
-import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { useWorkspace, useWorkspaceFields } from "@/stores/session-store-hooks";
 import {
   buildNewWorkspaceRoute,
   buildSchedulesRoute,
   buildSessionsRoute,
 } from "@/utils/host-routes";
+
+const ThemedChevronsUpDown = withUnistyles(ChevronsUpDown);
+const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 interface SidebarNavRowProps {
   onBeforeNavigate?: () => void;
@@ -145,42 +159,89 @@ const SidebarNewWorkspaceRow = memo(function SidebarNewWorkspaceRow({
 });
 
 /**
- * Opens a host's personal space, creating it on first use. Every host that supports it gets its
- * own row, and with more than one host each row carries that host's badge, named, so a message
- * never goes to the wrong machine. The personal space is not listed among the projects.
+ * One row opens one host's personal space, so several connected hosts never stack rows. The
+ * host is the one pinned on this device; with more than one host, its badge names it and the
+ * switch beside it picks another, which then stays pinned.
  */
 function SidebarPersonalRow({ onBeforeNavigate }: SidebarNavRowProps) {
+  const { t } = useTranslation();
+  const toast = useToast();
   const hosts = useHosts();
+  const chooseHost = useHostChooser();
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
   const supportByServerId = useHostFeatureMap(serverIds, "personalSpace");
   const supportedServerIds = useMemo(
     () => serverIds.filter((serverId) => supportByServerId.get(serverId) === true),
     [serverIds, supportByServerId],
   );
-  const badges = useHostBadges({ enabled: serverIds.length > 1, alwaysNamed: true });
+  const pinnedServerId = usePersonalSpaceStore((state) => state.pinnedServerId);
+  const pinServer = usePersonalSpaceStore((state) => state.pinServer);
+  const activeServerId = useActiveWorkspaceSelection()?.serverId ?? null;
+  const serverId = resolvePersonalServerId({
+    pinnedServerId,
+    activeServerId,
+    supportedServerIds,
+  });
+  const badges = useHostBadges({ enabled: supportedServerIds.length > 1, alwaysNamed: true });
+  const label = t(builtinSidebarNavLabelKey("personal"));
 
+  const openPersonalSpace = useCallback(
+    async (target: string) => {
+      const client = getHostRuntimeStore().getClient(target);
+      if (!client) return;
+      onBeforeNavigate?.();
+      try {
+        const result = await client.ensurePersonalSpace();
+        if (result.workspace)
+          navigateToWorkspace({ serverId: target, workspaceId: result.workspace.id });
+        else toast.error(result.error ?? label);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [label, onBeforeNavigate, toast],
+  );
+
+  const handleSwitchHost = useCallback(() => {
+    chooseHost({
+      title: t("sidebar.personal.chooseHost"),
+      filter: (host) => supportedServerIds.includes(host.serverId),
+      onChooseHost: (target) => {
+        pinServer(target);
+        void openPersonalSpace(target);
+      },
+    });
+  }, [chooseHost, openPersonalSpace, pinServer, supportedServerIds, t]);
+
+  if (!serverId) return null;
   return (
-    <>
-      {supportedServerIds.map((serverId) => (
-        <SidebarPersonalHostRow
-          key={serverId}
-          serverId={serverId}
-          badge={badges.get(serverId) ?? null}
-          onBeforeNavigate={onBeforeNavigate}
-        />
-      ))}
-    </>
+    <SidebarPersonalHostRow
+      serverId={serverId}
+      label={label}
+      badge={badges.get(serverId) ?? null}
+      otherServerIds={supportedServerIds.filter((id) => id !== serverId)}
+      onOpen={openPersonalSpace}
+      onSwitchHost={supportedServerIds.length > 1 ? handleSwitchHost : null}
+    />
   );
 }
 
 function SidebarPersonalHostRow({
   serverId,
+  label,
   badge,
-  onBeforeNavigate,
-}: SidebarNavRowProps & { serverId: string; badge: HostBadgeModel | null }) {
+  otherServerIds,
+  onOpen,
+  onSwitchHost,
+}: {
+  serverId: string;
+  label: string;
+  badge: HostBadgeModel | null;
+  otherServerIds: readonly string[];
+  onOpen: (serverId: string) => Promise<void>;
+  onSwitchHost: (() => void) | null;
+}) {
   const { t } = useTranslation();
-  const toast = useToast();
-  const client = useHostRuntimeClient(serverId);
   const activeWorkspaceSelection = useActiveWorkspaceSelection();
   const activeServerId = activeWorkspaceSelection?.serverId ?? null;
   const isActive =
@@ -189,29 +250,37 @@ function SidebarPersonalHostRow({
       activeServerId === serverId ? (activeWorkspaceSelection?.workspaceId ?? null) : null,
       (workspace) => workspace.personal === true,
     ) ?? false;
-  const label = t(builtinSidebarNavLabelKey("personal"));
   const statusBucket = usePersonalSpaceStatusBucket(serverId);
-  const handlePress = useCallback(async () => {
-    if (!client) return;
-    onBeforeNavigate?.();
-    try {
-      const result = await client.ensurePersonalSpace();
-      if (result.workspace) navigateToWorkspace({ serverId, workspaceId: result.workspace.id });
-      else toast.error(result.error ?? label);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
-    }
-  }, [client, label, onBeforeNavigate, serverId, toast]);
+  // Work in another host's personal space would otherwise go unseen behind the pinned one.
+  const otherStatusBucket = usePersonalSpacesStatusBucket(otherServerIds);
+  const handlePress = useCallback(() => void onOpen(serverId), [onOpen, serverId]);
 
   const trailing = useMemo(
     () =>
-      badge || statusBucket !== "done" ? (
+      badge || onSwitchHost || statusBucket !== "done" ? (
         <View style={styles.personalTrailing}>
           <PersonalStatusIndicator bucket={statusBucket} />
           {badge ? <HostBadge badge={badge} /> : null}
+          {onSwitchHost ? (
+            <ToolbarButton
+              compact
+              label={t("sidebar.personal.chooseHost")}
+              onPress={onSwitchHost}
+              testID="sidebar-personal-switch-host"
+            >
+              <View style={styles.personalSwitch}>
+                <ThemedChevronsUpDown size={14} uniProps={mutedIconMapping} />
+                {otherStatusBucket !== "done" ? (
+                  <View style={styles.personalSwitchStatus}>
+                    <PersonalStatusIndicator bucket={otherStatusBucket} />
+                  </View>
+                ) : null}
+              </View>
+            </ToolbarButton>
+          ) : null}
         </View>
       ) : undefined,
-    [badge, statusBucket],
+    [badge, onSwitchHost, otherStatusBucket, statusBucket, t],
   );
 
   return (
@@ -221,7 +290,7 @@ function SidebarPersonalHostRow({
       accessibilityLabel={badge ? `${label} · ${badge.label}` : label}
       onPress={handlePress}
       isActive={isActive}
-      testID={`sidebar-personal-${serverId}`}
+      testID="sidebar-personal"
       variant="compact"
       trailing={trailing}
     />
@@ -241,6 +310,21 @@ function usePersonalSpaceStatusBucket(serverId: string): SidebarStateBucket {
       session: state.sessions[serverId],
       pendingCreateAttempts,
     }),
+  );
+}
+
+function usePersonalSpacesStatusBucket(serverIds: readonly string[]): SidebarStateBucket {
+  const pendingCreateAttempts = useCreateFlowStore((state) => state.pendingByDraftId);
+  return useSessionStore((state) =>
+    aggregateSidebarStateBuckets(
+      serverIds.map((serverId) =>
+        derivePersonalSpaceStatus({
+          serverId,
+          session: state.sessions[serverId],
+          pendingCreateAttempts,
+        }),
+      ),
+    ),
   );
 }
 
@@ -351,6 +435,18 @@ const styles = StyleSheet.create((theme) => ({
     height: 14,
     alignItems: "center",
     justifyContent: "center",
+  },
+  personalSwitch: {
+    width: 18,
+    height: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  personalSwitchStatus: {
+    position: "absolute",
+    top: -4,
+    right: -6,
+    transform: [{ scale: 0.6 }],
   },
   personalStatusDot: {
     width: STATUS_INDICATOR_FILLED_DOT_SIZE,

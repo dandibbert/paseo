@@ -1321,6 +1321,9 @@ export const ja: TranslationResources = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "個人スペースのホストを選択",
+    },
     projectSources: {
       label: "プロジェクトの場所",
       hosts: "{{count}} 台のホスト",

@@ -1338,6 +1338,9 @@ export const zhCN: TranslationResources = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "选择个人空间所在的主机",
+    },
     projectSources: {
       label: "项目来源",
       hosts: "跨 {{count}} 台主机",

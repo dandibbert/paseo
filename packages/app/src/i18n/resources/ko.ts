@@ -1314,6 +1314,9 @@ export const ko: TranslationResources = {
     },
   },
   sidebar: {
+    personal: {
+      chooseHost: "개인 공간 호스트 선택",
+    },
     projectSources: {
       label: "프로젝트 위치",
       hosts: "호스트 {{count}}개",
