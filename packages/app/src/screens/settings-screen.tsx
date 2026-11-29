@@ -1185,7 +1185,11 @@ function SettingsDetailPane({
   const isStandaloneAgentProfilesView = view.kind === "host" && view.section === "agent-profiles";
   const pageTitle =
     !isCompactLayout &&
-    (view.kind === "project" || view.kind === "provider" || view.kind === "clientHost")
+    (view.kind === "project" ||
+      view.kind === "provider" ||
+      view.kind === "clientHost" ||
+      view.kind === "plugin" ||
+      view.kind === "pluginListing")
       ? undefined
       : detailTitle;
 
@@ -1431,8 +1435,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
     return null;
   }, [view]);
   const detailTitle = ((): string | undefined => {
-    // The plugin page heads itself with the plugin's name and icon.
-    if (pluginPage) return undefined;
+    if (pluginPage) return t("settings.hostSections.plugins");
     if (view.kind === "host") {
       const item = HOST_SECTION_ITEMS.find((s) => s.id === view.section);
       return item ? t(item.labelKey) : undefined;
@@ -1458,8 +1461,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
       pluginGalleryServerId ? <PluginGalleryMenu serverId={pluginGalleryServerId} /> : undefined,
     [pluginGalleryServerId],
   );
-  // The gallery and a plugin's page share one width, so opening a plugin keeps the page edges put.
-  const detailWidth = pluginGalleryServerId || pluginPage ? "wide" : "default";
+  const detailWidth = "default";
 
   const aboutDiagnostics = useMemo(
     () => ({

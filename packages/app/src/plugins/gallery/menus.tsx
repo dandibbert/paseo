@@ -38,6 +38,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { pluginDisplayName } from "@/plugins/plugin-list";
+import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import type { Theme } from "@/styles/theme";
 import { openExternalUrl } from "@/utils/open-external-url";
 import type { PluginAction } from "./actions";
@@ -276,7 +277,9 @@ function PluginLogsSheet({
             <Text style={entry.stream === "stderr" ? styles.logStderr : styles.logStdout}>
               {entry.timestamp} {entry.stream}
             </Text>
-            <Text style={styles.logMessage}>{entry.message}</Text>
+            <Text style={styles.logMessage} selectable dataSet={CODE_SURFACE_DATASET}>
+              {entry.message}
+            </Text>
           </View>
         ))}
       </View>
@@ -304,22 +307,24 @@ const styles = StyleSheet.create((theme) => ({
   logEntry: {
     padding: theme.spacing[3],
     gap: theme.spacing[1],
-    backgroundColor: theme.colors.surface2,
+    backgroundColor: theme.colors.surface1,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
     borderRadius: theme.borderRadius.md,
   },
   logStdout: {
     color: theme.colors.foregroundMuted,
     fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.sm,
+    fontSize: theme.fontSize.code,
   },
   logStderr: {
     color: theme.colors.statusDanger,
     fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.sm,
+    fontSize: theme.fontSize.code,
   },
   logMessage: {
     color: theme.colors.foreground,
     fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.base,
+    fontSize: theme.fontSize.code,
   },
 }));

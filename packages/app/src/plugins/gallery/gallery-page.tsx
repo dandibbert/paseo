@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useInstalledPlugins } from "@/plugins/registry";
@@ -27,8 +28,11 @@ type GalleryTab = "installed" | "browse";
  */
 export function PluginGalleryPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
+  const compact = useIsCompactFormFactor();
   const connected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "pluginManagement");
+  // COMPAT(pluginSourceInstallation): added in v0.8.0; remove gate after 2027-03-16.
+  const sourceInstallSupported = useHostFeature(serverId, "pluginSourceInstallation");
   useInstalledPlugins();
   const plugins = useLivePluginList(serverId);
   const directory = usePluginDirectory(serverId);
@@ -62,11 +66,16 @@ export function PluginGalleryPage({ serverId }: { serverId: string }) {
     ],
     [plugins.data, t],
   );
-  const browse = useCallback(() => setChosenTab("browse"), []);
+  const selectTab = useCallback((next: GalleryTab) => {
+    setChosenTab(next);
+    setQuery("");
+  }, []);
+  const browse = useCallback(() => selectTab("browse"), [selectTab]);
   const install = useCallback(
     (listing: PluginListing) => setInstallTarget({ kind: "listing", listing }),
     [],
   );
+  const installFromSource = useCallback(() => setInstallTarget({ kind: "source" }), []);
   const closeInstall = useCallback(() => setInstallTarget(null), []);
   const retry = useCallback(() => void plugins.refetch(), [plugins]);
 
@@ -105,6 +114,7 @@ export function PluginGalleryPage({ serverId }: { serverId: string }) {
           listings={listings}
           query={query}
           onBrowse={browse}
+          onInstallFromSource={sourceInstallSupported ? installFromSource : undefined}
         />
       ) : (
         <BrowseTab serverId={serverId} installed={byListing} query={query} onInstall={install} />
@@ -113,14 +123,14 @@ export function PluginGalleryPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <View style={styles.toolbar}>
+      <View style={[styles.toolbar, compact && styles.toolbarCompact]}>
         <SegmentedControl
           options={tabs}
           value={tab}
-          onValueChange={setChosenTab}
+          onValueChange={selectTab}
           testID="plugin-tabs"
         />
-        <View style={styles.search}>
+        <View style={compact ? styles.searchCompact : styles.searchWide}>
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -130,6 +140,7 @@ export function PluginGalleryPage({ serverId }: { serverId: string }) {
                 : t("settings.plugins.gallery.search.browse")
             }
             clearAccessibilityLabel={t("settings.plugins.gallery.search.clear")}
+            fullWidth={compact}
             testID="plugin-search"
           />
         </View>
@@ -146,12 +157,22 @@ export function PluginGalleryPage({ serverId }: { serverId: string }) {
 const styles = StyleSheet.create((theme) => ({
   toolbar: {
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
+    justifyContent: "space-between",
     gap: theme.spacing[3],
     marginBottom: theme.spacing[6],
   },
-  // The search box sits at the end of the row, as on the website, and takes the whole row when the
-  // tabs leave it too little room.
-  search: { flexGrow: 1, flexBasis: 220, flexDirection: "row", justifyContent: "flex-end" },
+  toolbarCompact: {
+    flexDirection: "column",
+    alignItems: "stretch",
+  },
+  searchWide: {
+    flex: 1,
+    minWidth: 160,
+    maxWidth: 280,
+    flexDirection: "row",
+  },
+  searchCompact: {
+    flexDirection: "row",
+  },
 }));

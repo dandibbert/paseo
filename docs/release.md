@@ -181,8 +181,9 @@ An explicit user instruction can select another base.
    `chore(release): cut <version>` without a tag.
 5. Push the release branch (`git push -u origin HEAD`). Pushing any `release/**` branch triggers
    `CI` (all 21 jobs) and `Desktop Packages` (Linux user-namespace smoke) in their own concurrency
-   groups, isolated from `main` traffic. Never wait on `main` CI, because `main` cancels in-progress
-   runs on every merge. Wait for both runs on the release branch commit to pass before shipping.
+   groups, isolated from `main` traffic. Never wait on `main` CI, because `main` runs queue behind
+   each other and a newer merge replaces the pending one.
+   Wait for both runs on the release branch commit to pass before shipping.
    Complete the [pre-release dependency checks](#pre-release-dependency-checks) on that commit.
    Pushing a `release/**` branch without a `v*` tag triggers no publish workflows.
 6. After go-ahead, push the tag first with `npm run release:push` so remote builds start right away.
