@@ -270,4 +270,119 @@ describe("plugin timeline projection", () => {
       source,
     ]);
   });
+
+  it("forwards immutable daemon-uploaded and local user_message images to transformers", () => {
+    const timestamp = new Date("2026-01-01T00:00:00.000Z");
+    const daemonImage = {
+      id: "upload_1",
+      fileName: "screenshot.png",
+      mimeType: "image/png",
+      size: 1234,
+      path: "/home/user/.paseo/uploads/upload_1/screenshot.png",
+      storageType: "daemon-upload" as const,
+    };
+    const localImage = {
+      id: "att_1",
+      fileName: "clipboard.png",
+      mimeType: "image/png",
+      byteSize: 567,
+      storageType: "desktop-file" as const,
+      storageKey: "/tmp/paseo/att_1.png",
+      createdAt: 1,
+    };
+    const items: StreamItem[] = [
+      {
+        kind: "user_message",
+        id: "user-1",
+        messageId: "msg-1",
+        clientMessageId: "client-1",
+        text: "Look at this",
+        images: [daemonImage],
+        timestamp,
+      },
+      {
+        kind: "user_message",
+        id: "user-2",
+        clientMessageId: "client-2",
+        text: "Optimistic",
+        images: [localImage],
+        timestamp,
+      },
+    ];
+    const seen: unknown[] = [];
+    const transform: TimelineItemTransform = ({ item }) => {
+      seen.push(item);
+      if (item.type === "user_message" && item.images) {
+        expect(Object.isFrozen(item.images)).toBe(true);
+        expect(Object.isFrozen(item.images[0])).toBe(true);
+      }
+      return undefined;
+    };
+
+    expect(projectPluginTimelineItems(items, transform)).toEqual(items);
+    expect(seen).toEqual([
+      {
+        type: "user_message",
+        text: "Look at this",
+        messageId: "msg-1",
+        clientMessageId: "client-1",
+        images: [
+          {
+            id: "upload_1",
+            fileName: "screenshot.png",
+            mimeType: "image/png",
+            size: 1234,
+            path: "/home/user/.paseo/uploads/upload_1/screenshot.png",
+          },
+        ],
+      },
+      {
+        type: "user_message",
+        text: "Optimistic",
+        clientMessageId: "client-2",
+        images: [
+          {
+            id: "att_1",
+            fileName: "clipboard.png",
+            mimeType: "image/png",
+            size: 567,
+            path: "/tmp/paseo/att_1.png",
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps user messages with non-image attachments on the host renderer", () => {
+    const source: StreamItem = {
+      kind: "user_message",
+      id: "user-attached",
+      clientMessageId: "client-attached",
+      text: "Check this file",
+      attachments: [
+        {
+          type: "uploaded_file",
+          id: "file_1",
+          fileName: "report.pdf",
+          mimeType: "application/pdf",
+          size: 4096,
+          path: "/home/user/.paseo/uploads/file_1/report.pdf",
+        },
+      ],
+      timestamp: new Date("2026-01-01T00:00:00.000Z"),
+    };
+    const transform: TimelineItemTransform = vi.fn(() => [
+      {
+        type: "plugin" as const,
+        id: "should-not-run",
+        pluginId: "custom",
+        kind: "user-bubble",
+        version: 1,
+        data: {},
+      },
+    ]);
+
+    expect(projectPluginTimelineItems([source], transform)).toEqual([source]);
+    expect(transform).not.toHaveBeenCalled();
+  });
 });

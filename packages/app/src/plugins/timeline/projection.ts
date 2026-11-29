@@ -1,5 +1,14 @@
-import type { AgentTimelineItem, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
-import type { AgentToolCallData, PluginTimelineStreamItem, StreamItem } from "@/types/stream";
+import type {
+  AgentTimelineItem,
+  ToolCallTimelineItem,
+  UploadedImage,
+} from "@getpaseo/protocol/agent-types";
+import type {
+  AgentToolCallData,
+  PluginTimelineStreamItem,
+  StreamItem,
+  UserMessageImageAttachment,
+} from "@/types/stream";
 import { cloneAndFreeze } from "../freeze";
 import type { TimelineItemTransform } from "./model";
 
@@ -30,15 +39,42 @@ function sourceToolCallTimelineItem(data: AgentToolCallData): ToolCallTimelineIt
   }
 }
 
+function sourceUserMessageImages(
+  images: readonly UserMessageImageAttachment[] | undefined,
+): UploadedImage[] | undefined {
+  if (!images || images.length === 0) return undefined;
+  return images.map((image) =>
+    image.storageType === "daemon-upload"
+      ? {
+          id: image.id,
+          fileName: image.fileName,
+          mimeType: image.mimeType,
+          size: image.size,
+          path: image.path,
+        }
+      : {
+          id: image.id,
+          fileName: image.fileName ?? image.id,
+          mimeType: image.mimeType,
+          size: image.byteSize ?? 0,
+          path: image.storageKey,
+        },
+  );
+}
+
 function sourceTimelineItem(item: StreamItem): AgentTimelineItem | null {
   switch (item.kind) {
-    case "user_message":
+    case "user_message": {
+      if (item.attachments && item.attachments.length > 0) return null;
+      const images = sourceUserMessageImages(item.images);
       return {
         type: "user_message",
         text: item.text,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+        ...(images ? { images } : {}),
       };
+    }
     case "assistant_message":
       return {
         type: "assistant_message",
