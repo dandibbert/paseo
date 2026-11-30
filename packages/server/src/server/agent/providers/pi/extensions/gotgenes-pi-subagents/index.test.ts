@@ -319,7 +319,7 @@ describe("@gotgenes/pi-subagents adapter", () => {
     }
   });
 
-  test("settles a background card from lifecycle events without a result query", () => {
+  test("settles a background card from lifecycle events without a result query", async () => {
     for (const [native, expected] of [
       ["completed", "completed"],
       ["steered", "completed"],
@@ -330,11 +330,11 @@ describe("@gotgenes/pi-subagents adapter", () => {
       card.apply(spawnBackground(card.host, "call-1", "native-1"));
       card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", "running", 100)));
       card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", native, 100)));
-      expect(card.status()).toBe(expected);
+      expect(await card.status()).toBe(expected);
     }
   });
 
-  test("keeps a finished card finished through metadata, files, and stale snapshots", () => {
+  test("keeps a finished card finished through metadata, files, and stale snapshots", async () => {
     const card = cardStatus();
     card.apply(spawnBackground(card.host, "call-1", "native-1"));
     card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", "steered", 100)));
@@ -361,18 +361,18 @@ describe("@gotgenes/pi-subagents adapter", () => {
         result: { details: { agentId: "native-1", status: "running" } },
       }),
     );
-    expect(card.status()).toBe("completed");
-    expect(card.descriptor()?.description).toBe("Renamed");
+    expect(await card.status()).toBe("completed");
+    expect((await card.descriptor())?.description).toBe("Renamed");
   });
 
-  test("buffers a lifecycle event that arrives before the spawn result", () => {
+  test("buffers a lifecycle event that arrives before the spawn result", async () => {
     const card = cardStatus();
     card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", "completed", 100)));
     card.apply(spawnBackground(card.host, "call-1", "native-1"));
-    expect(card.status()).toBe("completed");
+    expect(await card.status()).toBe("completed");
   });
 
-  test("a resume reopens the card and the old run's late completion cannot end it", () => {
+  test("a resume reopens the card and the old run's late completion cannot end it", async () => {
     const card = cardStatus();
     card.apply(spawnBackground(card.host, "call-1", "native-1"));
     card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", "completed", 100)));
@@ -386,15 +386,15 @@ describe("@gotgenes/pi-subagents adapter", () => {
         result: null,
       }),
     );
-    expect(card.status()).toBe("running");
+    expect(await card.status()).toBe("running");
     card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", "completed", 100)));
     card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", "running", 200)));
-    expect(card.status()).toBe("running");
+    expect(await card.status()).toBe("running");
     card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", "error", 200)));
-    expect(card.status()).toBe("failed");
+    expect(await card.status()).toBe("failed");
   });
 
-  test("restores the prior run when gotgenes refuses a resume", () => {
+  test("restores the prior run when gotgenes refuses a resume", async () => {
     const card = cardStatus();
     card.apply(spawnBackground(card.host, "call-1", "native-1"));
     card.apply(card.host.mapRuntimeNotification(lifecycle("native-1", "completed", 100)));
@@ -417,16 +417,16 @@ describe("@gotgenes/pi-subagents adapter", () => {
         result: { content: [{ type: "text", text: 'Agent not found: "native-1".' }] },
       }),
     );
-    expect(card.status()).toBe("completed");
+    expect(await card.status()).toBe("completed");
   });
 
-  test("keeps cards for same-type agents apart", () => {
+  test("keeps cards for same-type agents apart", async () => {
     const card = cardStatus();
     card.apply(spawnBackground(card.host, "call-1", "native-1"));
     card.apply(spawnBackground(card.host, "call-2", "native-2"));
     card.apply(card.host.mapRuntimeNotification(lifecycle("native-2", "completed", 100)));
-    expect(card.status("call-1")).toBe("running");
-    expect(card.status("call-2")).toBe("completed");
+    expect(await card.status("call-1")).toBe("running");
+    expect(await card.status("call-2")).toBe("completed");
   });
 
   test("replays subagents:record entries to settle cards whose results were never mapped", async () => {
@@ -487,17 +487,17 @@ describe("@gotgenes/pi-subagents adapter", () => {
         ],
       ))
         events.push(event);
-      const store = new ProviderSubagentStore();
+      const store = new ProviderSubagentStore(new AgentTimeline());
       for (const event of events)
-        if (event.type === "provider_subagent") store.apply("parent", "pi", event.event);
-      return store.get("parent", "call-1")?.status;
+        if (event.type === "provider_subagent") await store.apply("parent", "pi", event.event);
+      return (await store.get("parent", "call-1"))?.status;
     };
     expect(await replay(false)).toBe("completed");
     // A resume still in flight when history was read stays running.
     expect(await replay(true)).toBe("running");
   });
 
-  test("treats a steered agent as completed", () => {
+  test("treats a steered agent as completed", async () => {
     const host = createPiExtensionHost();
     spawnBackground(host, "call-1", "native-1");
     expect(
@@ -519,14 +519,22 @@ function lifecycle(agentId: string, status: string, startedAt: number): string {
 /** Folds adapter output into the real store, as the daemon does. */
 function cardStatus() {
   const host = createPiExtensionHost();
-  const store = new ProviderSubagentStore();
+  const store = new ProviderSubagentStore(new AgentTimeline());
+  let applied: Promise<unknown> = Promise.resolve();
   return {
     host,
     apply(mapping: Pick<PiExtensionCustomMapping, "subagents"> | undefined) {
-      for (const event of mapping?.subagents ?? []) store.apply("parent", "pi", event);
+      for (const event of mapping?.subagents ?? []) {
+        applied = applied.then(() => store.apply("parent", "pi", event));
+      }
     },
-    descriptor: (id = "call-1") => store.get("parent", id),
-    status: (id = "call-1") => store.get("parent", id)?.status,
+    async descriptor(id = "call-1") {
+      await applied;
+      return store.get("parent", id);
+    },
+    async status(id = "call-1") {
+      return (await this.descriptor(id))?.status;
+    },
   };
 }
 

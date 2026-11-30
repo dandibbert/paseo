@@ -1,10 +1,8 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { TurnTelemetryTracker } from "./turn-telemetry.js";
-import { JsonlAgentTimelineStore } from "./jsonl-agent-timeline-store.js";
-import { InMemoryAgentTimelineStore } from "./agent-timeline-store.js";
+import { createStoredAgentTimeline } from "./timeline/index.js";
+import { openTestTimelineDatabase } from "./timeline/testing.js";
+import { nextTestDatabasePath } from "../test-utils/test-database-path.js";
 
 describe("TurnTelemetryTracker", () => {
   test("computes TTFT, active generation duration, tool/approval exclusion, and output TPS", () => {
@@ -182,39 +180,40 @@ describe("TurnTelemetryTracker", () => {
     });
   });
 
-  test("persists and reloads turn telemetry in JsonlAgentTimelineStore without duplicating merged chunks", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "turn-telemetry-jsonl-"));
-    const durable = new JsonlAgentTimelineStore(dir);
-    const memory = new InMemoryAgentTimelineStore();
-    memory.initialize("agent-1");
-
-    const r1 = memory.append(
-      "agent-1",
-      { type: "user_message", text: "hello" },
-      { turnId: "turn-1" },
-    );
-    const r2 = memory.append(
-      "agent-1",
-      { type: "assistant_message", text: "part1 " },
-      { turnId: "turn-1" },
-    );
-    const r3 = memory.append(
-      "agent-1",
-      { type: "assistant_message", text: "part2" },
-      { turnId: "turn-1" },
-    );
-    await durable.bulkInsert("agent-1", [r1, r2, r3]);
+  test("persists and reloads turn telemetry in the SQLite timeline without duplicating merged chunks", async () => {
+    const file = nextTestDatabasePath();
+    const scope = { agentId: "agent-1" };
+    const timestamp = "2026-11-30T10:00:00.000Z";
+    const timeline = createStoredAgentTimeline(openTestTimelineDatabase(file));
+    await timeline.create(scope, { epoch: "e" });
+    await timeline.ingest(scope, {
+      item: { type: "user_message", text: "hello" },
+      timestamp,
+      turnId: "turn-1",
+    });
+    await timeline.ingest(scope, {
+      item: { type: "assistant_message", text: "part1 " },
+      timestamp,
+      turnId: "turn-1",
+    });
+    await timeline.ingest(scope, {
+      item: { type: "assistant_message", text: "part2" },
+      timestamp,
+      turnId: "turn-1",
+    });
 
     const telemetry = { ttftMs: 250, outputTps: 62.5, apiTurnCount: 1 };
-    memory.enrichTurnTelemetry("agent-1", "turn-1", telemetry, r3.seq);
-    await durable.updateCommittedRow("agent-1", { ...r3, telemetry });
+    await timeline.enrichTurnTelemetry(scope, telemetry, { turnId: "turn-1" });
+    await timeline.close();
 
-    const reloaded = await durable.fetchCommitted("agent-1", { direction: "tail" });
+    const reopened = createStoredAgentTimeline(openTestTimelineDatabase(file));
+    const reloaded = await reopened.fetch(scope, { direction: "tail" });
     expect(reloaded.rows).toHaveLength(2);
     expect(reloaded.rows[1]?.item).toEqual({
       type: "assistant_message",
       text: "part1 part2",
     });
     expect(reloaded.rows[1]?.telemetry).toEqual(telemetry);
+    await reopened.close();
   });
 });

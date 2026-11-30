@@ -1936,7 +1936,13 @@ describe("Codex app-server provider", () => {
       expect(startConfig).toEqual({
         "mcp_servers.paseo": {
           url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
-          tools: { speak: { approval_mode: "approve" } },
+          // The fork auto-approves Paseo's non-prompting tools (codex/options.ts).
+          tool_timeout_sec: 660,
+          tools: {
+            render_ui: { approval_mode: "approve" },
+            request_terminal_control: { approval_mode: "approve" },
+            speak: { approval_mode: "approve" },
+          },
         },
       });
       expect(startConfig).not.toHaveProperty("mcp_servers");
