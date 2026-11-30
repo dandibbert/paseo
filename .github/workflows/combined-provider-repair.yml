@@ -143,8 +143,7 @@ jobs:
           npx vitest run \
             src/server/relay-transport.test.ts \
             src/server/relay-runtime.test.ts \
-            src/server/agent/timeline-payload-store.test.ts \
-            src/server/agent/agent-timeline-store.test.ts \
+            src/server/agent/timeline \
             src/server/agent/timeline-projection.test.ts \
             src/server/agent/provider-subagents/store.test.ts \
             src/server/agent/providers/codex/subagent-preview.test.ts \
@@ -159,7 +158,7 @@ jobs:
             src/server/wire-compat.test.ts --bail=1 2>&1 | tee "$RUNNER_TEMP/combined-provider-repair-tests.log"
       - name: Reproducible isolated retained-memory benchmark
         run: |
-          node --expose-gc --import tsx scripts/benchmark-daemon-timeline-memory.mjs packages/server/src/server/agent/agent-timeline-store.ts > "$RUNNER_TEMP/timeline-memory.json"
+          node --expose-gc --import tsx scripts/benchmark-daemon-timeline-memory.mjs packages/server/src/server/agent/timeline/index.ts > "$RUNNER_TEMP/timeline-memory.json"
           cat "$RUNNER_TEMP/timeline-memory.json"
           git rev-parse HEAD > "$RUNNER_TEMP/source-revision.txt"
       - name: Lint
@@ -427,8 +426,7 @@ jobs:
         run: |
           npx vitest run \
             src/server/relay-transport.test.ts \
-            src/server/agent/timeline-payload-store.test.ts \
-            src/server/agent/agent-timeline-store.test.ts \
+            src/server/agent/timeline \
             src/server/agent/providers/codex/subagent-preview.test.ts \
             src/server/agent/providers/codex-configured-model.test.ts \
             src/server/agent/provider-registry.test.ts --bail=1
