@@ -212,6 +212,10 @@ export const ru: TranslationResources = {
       pasteImageFailed: "Не удалось вставить изображение",
       fileTooLarge: "Файл {{fileName}} слишком большой (максимальный размер: {{size}})",
     },
+    providerSwitch: {
+      switchingNextMessage: "Переключение на {{provider}} в следующем сообщении",
+      switchingAfterTurn: "Переключение на {{provider}} после этого хода",
+    },
     clientCommands: {
       archiveAgent: "Архивировать текущего агента",
       freshDraft: "Архивировать этого агента и создать новый черновик",
@@ -290,6 +294,8 @@ export const ru: TranslationResources = {
       failedToLoad: "Не удалось загрузить агента",
       reconnecting: "Повторное подключение",
       updating: "Обновление сообщений",
+      loadingAgent: "Загрузка агента",
+      loadingHistory: "Загрузка истории агента",
       timelineSyncFailed: "Не удалось обновить историю агента.",
       timelineSyncRetrying: "Повторная попытка…",
       archivingTitle: "Агент перемещается в архив...",
@@ -500,6 +506,13 @@ export const ru: TranslationResources = {
     },
     turnFooter: {
       workedFor: "Время работы: {{duration}}",
+    },
+    providerSwitch: {
+      switched: "Переключено с {{from}} на {{to}}",
+      contextSummary: "Передано элементов: {{count}} ({{chars}} / {{budget}} симв.)",
+      trimmed: "Сокращено: {{reasons}}",
+      reasonTailWindow: "более ранняя история вне окна",
+      reasonCharBudget: "лимит символов",
     },
     compaction: {
       loading: "Сжатие контекста...",
@@ -848,6 +861,8 @@ export const ru: TranslationResources = {
         resumeCommandUnavailable: "Команда возобновления недоступна",
         reloadingAgent: "Перезагрузка агента...",
         reloadedAgent: "Агент перезагружен",
+        reloadedAgentHistoryDiverged:
+          "Агент перезагружен, но история провайдера не совпадает с этим чатом, поэтому она не синхронизирована",
         failedToReloadAgent: "Не удалось перезагрузить агента",
         failedToCloseAgent: "Не удалось закрыть агента",
       },
@@ -2119,7 +2134,6 @@ export const ru: TranslationResources = {
     },
     direct: {
       title: "Прямое подключение",
-      helper: "Введите адрес сервера Paseo.",
       fields: {
         host: "Хост",
         port: "Порт",
@@ -2128,10 +2142,10 @@ export const ru: TranslationResources = {
         useSsl: "Использовать SSL",
         connectionUri: "URI подключения",
       },
-      advanced: {
-        label: "Дополнительные параметры",
-        show: "Показать дополнительные параметры",
-        hide: "Скрыть дополнительные параметры",
+      modes: {
+        form: "Форма",
+        uri: "URI",
+        uriOnlyLink: "Ссылки для сопряжения работают только как URI",
       },
       passwordVisibility: {
         show: "Показать пароль",

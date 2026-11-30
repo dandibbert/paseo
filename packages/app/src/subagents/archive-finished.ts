@@ -48,7 +48,8 @@ export function isFinishedSubagent(row: SubagentRow): boolean {
 function isSettled(agent: Pick<Agent, "status" | "turn" | "backgroundWork">): boolean {
   if (isAgentWorking(agent)) return false;
   const lifecycle = resolveAgentLifecycle(agent);
-  return lifecycle === "idle" || lifecycle === "error";
+  // A closed agent has no live runtime (finished, or released by idle cleanup).
+  return lifecycle === "idle" || lifecycle === "error" || lifecycle === "closed";
 }
 
 function canArchiveManagedSubagent(

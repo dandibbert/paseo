@@ -178,8 +178,7 @@ describe("AgentManager PR A2 — Atomic Idle-Only Managed Wake Admission", () =>
     });
     expect(committed.run.daemonInstanceId).toBe("daemon-a2-real");
     const draining = drainIterator(committed.iterator);
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(manager.getAgent(agent.id)?.lifecycle).toBe("running"));
 
     const second = await manager.tryReserveManagedWake({
       agentId: agent.id,

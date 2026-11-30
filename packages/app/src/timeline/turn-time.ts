@@ -79,7 +79,7 @@ function walkTurns(
     if (getAssistantReply(item)) {
       assistantIds.push(item.id);
     }
-    if (item.kind !== "user_message" && item.kind !== "turn_summary" && item.telemetry) {
+    if ("telemetry" in item && item.telemetry) {
       telemetry = item.telemetry;
     }
     previousItem = item;
