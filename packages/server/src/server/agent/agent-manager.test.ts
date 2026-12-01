@@ -16971,8 +16971,11 @@ test("preserves timeline across refresh, reload, and restart when provider lacks
   let agentId: string | null = null;
   let firstManager: AgentManager | null = null;
   let restartedManager: AgentManager | null = null;
+  let firstDatabase: ReturnType<typeof openTestTimelineDatabase> | undefined;
+  let restartedDatabase: ReturnType<typeof openTestTimelineDatabase> | undefined;
+  const databasePath = join(timelinesDir, "paseo.db");
   try {
-    const firstDatabase = openTestTimelineDatabase(join(timelinesDir, "paseo.db"));
+    firstDatabase = openTestTimelineDatabase(databasePath);
     firstManager = new AgentManager({
       clients: { codex: new NoReplayClient() },
       registry: new AgentStorage(agentsDir, logger),
@@ -17001,12 +17004,14 @@ test("preserves timeline across refresh, reload, and restart when provider lacks
     await firstManager.closeAgent(agentId);
     await firstManager.flush();
     firstManager = null;
+    firstDatabase.close();
 
     // Simulate daemon restart with a fresh AgentManager over the same timeline database.
+    restartedDatabase = openTestTimelineDatabase(databasePath);
     restartedManager = new AgentManager({
       clients: { codex: new NoReplayClient() },
       registry: new AgentStorage(agentsDir, logger),
-      timeline: createStoredAgentTimeline(openTestTimelineDatabase(join(timelinesDir, "paseo.db"))),
+      timeline: createStoredAgentTimeline(restartedDatabase),
       logger,
     });
     const resumed = await restartedManager.resumeAgentFromPersistence(
@@ -17024,6 +17029,8 @@ test("preserves timeline across refresh, reload, and restart when provider lacks
     if (agentId && restartedManager) {
       await restartedManager.closeAgent(agentId).catch(() => undefined);
     }
+    firstDatabase?.close();
+    restartedDatabase?.close();
     rmSync(workdir, { recursive: true, force: true });
   }
 });
