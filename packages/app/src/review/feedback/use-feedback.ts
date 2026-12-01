@@ -9,7 +9,7 @@ import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { deriveWorkspaceTabModel } from "@/screens/workspace/workspace-tab-model";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useAppSettings } from "@/hooks/use-settings";
-import { dispatchComposerAgentMessage, queueComposerMessage } from "@/composer/actions";
+import { dispatchComposerAgentMessage, enqueueComposerAgentMessage } from "@/composer/actions";
 import type { SendBehavior } from "@/composer/input/state";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { useSessionStore, selectAgentTurnPresentation } from "@/stores/session-store";
@@ -79,15 +79,11 @@ export function useReviewFeedback(input: {
           const delivery = feedbackDelivery(sendBehavior, turn.isActive);
           if (delivery === "queue") {
             // The same per-agent queue the composer uses: sent once the agent's turn ends.
-            queueComposerMessage({
+            await enqueueComposerAgentMessage({
+              client: targetClient,
               agentId: recipient.agentId,
               text: i18n.t("review.feedback.prompt"),
               attachments: [attachment],
-              queue: {
-                read: (id) =>
-                  useSessionStore.getState().sessions[serverId]?.queuedMessages?.get(id) ?? [],
-                write: (updater) => useSessionStore.getState().setQueuedMessages(serverId, updater),
-              },
             });
             live.current.toast.show(
               createElement(FeedbackSentMessage, {

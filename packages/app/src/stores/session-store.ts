@@ -24,7 +24,6 @@ import {
   type MessageSubmissionRejectionOutcome,
 } from "@/composer/submission/model";
 import type { PendingPermission } from "@/types/shared";
-import type { ComposerAttachment } from "@/attachments/types";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
 import type {
   AgentPermissionRequest,
@@ -587,13 +586,6 @@ export interface SessionState {
 
   // File explorer
   fileExplorer: Map<string, AgentFileExplorerState>;
-
-  // Queued messages
-  queuedMessages: Map<
-    string,
-    Array<{ id: string; text: string; attachments: ComposerAttachment[]; held?: boolean }>
-  >;
-  queuedSendErrors: Map<string, string>;
 }
 
 // Global store state
@@ -784,17 +776,6 @@ interface SessionStoreActions {
       | ((prev: Map<string, AgentFileExplorerState>) => Map<string, AgentFileExplorerState>),
   ) => void;
 
-  // Queued messages
-  setQueuedMessages: (
-    serverId: string,
-    value:
-      | Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>
-      | ((
-          prev: Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>,
-        ) => Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>),
-  ) => void;
-  setQueuedSendError: (serverId: string, agentId: string, error: string | null) => void;
-
   // Hydration
   setHasHydratedAgents: (serverId: string, hydrated: boolean) => void;
   setHasHydratedWorkspaces: (serverId: string, hydrated: boolean) => void;
@@ -853,8 +834,6 @@ function createInitialSessionState(
     pendingPermissions: new Map(),
     pendingTerminalControlPrompts: [],
     fileExplorer: new Map(),
-    queuedMessages: new Map(),
-    queuedSendErrors: new Map(),
   };
 }
 
@@ -2099,53 +2078,6 @@ export const useSessionStore = create<SessionStore>()(
             sessions: {
               ...prev.sessions,
               [serverId]: { ...session, fileExplorer: nextState },
-            },
-          };
-        });
-      },
-
-      // Queued messages
-      setQueuedMessages: (serverId, value) => {
-        set((prev) => {
-          const session = prev.sessions[serverId];
-          if (!session) {
-            return prev;
-          }
-          const nextValue = typeof value === "function" ? value(session.queuedMessages) : value;
-          if (session.queuedMessages === nextValue) {
-            return prev;
-          }
-          return {
-            ...prev,
-            sessions: {
-              ...prev.sessions,
-              [serverId]: { ...session, queuedMessages: nextValue },
-            },
-          };
-        });
-      },
-
-      setQueuedSendError: (serverId, agentId, error) => {
-        set((prev) => {
-          const session = prev.sessions[serverId];
-          if (!session) {
-            return prev;
-          }
-          const existing = session.queuedSendErrors.get(agentId) ?? null;
-          if (existing === error) {
-            return prev;
-          }
-          const next = new Map(session.queuedSendErrors);
-          if (error === null) {
-            next.delete(agentId);
-          } else {
-            next.set(agentId, error);
-          }
-          return {
-            ...prev,
-            sessions: {
-              ...prev.sessions,
-              [serverId]: { ...session, queuedSendErrors: next },
             },
           };
         });

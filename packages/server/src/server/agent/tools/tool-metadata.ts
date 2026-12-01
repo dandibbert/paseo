@@ -57,8 +57,33 @@ export const BUILTIN_TOOL_METADATA = {
 
   // Orchestration (hosts, workspaces, agents, prompts, permissions, providers, scripts, terminals)
   copy_file: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  request_secure_terminal_input: { group: "orchestration", scope: "agent", permission: "workspace.write" },
-  request_terminal_control: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+  request_secure_terminal_input: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
+  request_terminal_control: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
+  run_background_command: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+  get_background_command: { group: "orchestration", scope: "agent", permission: "workspace.read" },
+  list_background_commands: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  read_background_command_output: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  cancel_background_command: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   list_hosts: { group: "orchestration", scope: "both", permission: "daemon.read" },
   create_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   list_workspaces: { group: "orchestration", scope: "both", permission: "workspace.read" },
@@ -92,6 +117,9 @@ export const BUILTIN_TOOL_METADATA = {
 
   // Schedules & agent-scoped heartbeats
   create_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
+  send_later: { group: "schedules", scope: "agent", permission: "automation.manage" },
+  list_scheduled_wakeups: { group: "schedules", scope: "agent", permission: "automation.manage" },
+  cancel_scheduled_wakeup: { group: "schedules", scope: "agent", permission: "automation.manage" },
   create_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   delete_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   list_schedules: { group: "schedules", scope: "both", permission: "automation.manage" },

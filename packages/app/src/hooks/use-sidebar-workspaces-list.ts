@@ -206,21 +206,39 @@ export function useSidebarWorkspacesList(options?: {
     }
   }, [isActive, runtime, serverIds]);
 
-  const loadingState = deriveSidebarLoadingState({
+  const { isLoading, isInitialLoad, isRevalidating } = deriveSidebarLoadingState({
     isActive,
     serverIds,
     hydratedServerIds: directoryServerIds,
     hasProjects: projects.length > 0,
   });
 
-  return {
-    workspaceSortSupported,
-    workspaceActivitySupported,
-    effectiveWorkspaceSort: sort ?? "manual",
-    workspacePlacements,
-    projects,
-    projectNamesByViewKey,
-    ...loadingState,
-    refreshAll,
-  };
+  // The sidebar model spreads this into the value every sidebar surface reads, so it changes only
+  // when one of its fields does.
+  return useMemo(
+    () => ({
+      workspaceSortSupported,
+      workspaceActivitySupported,
+      effectiveWorkspaceSort: sort ?? "manual",
+      workspacePlacements,
+      projects,
+      projectNamesByViewKey,
+      isLoading,
+      isInitialLoad,
+      isRevalidating,
+      refreshAll,
+    }),
+    [
+      workspaceSortSupported,
+      workspaceActivitySupported,
+      sort,
+      workspacePlacements,
+      projects,
+      projectNamesByViewKey,
+      isLoading,
+      isInitialLoad,
+      isRevalidating,
+      refreshAll,
+    ],
+  );
 }

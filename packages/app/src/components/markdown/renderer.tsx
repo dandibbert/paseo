@@ -23,10 +23,15 @@ import { useMarkdownScrollGuard } from "./scroll-guard";
 import { WEB_RENDERERS } from "./renderers";
 import { createMarkdownStyles } from "./styles";
 import { PENDING_MARKDOWN_IMAGE } from "./source";
-import { splitStreamingMarkdown } from "./streaming";
+import {
+  createStreamingMarkdownStabilizer,
+  PENDING_MARKDOWN_LINK,
+  splitStreamingMarkdown,
+} from "./streaming";
+import { MarkdownStreamingContext } from "./streaming-context";
 import { useMarkdownSource, type MarkdownImageContext } from "./images";
 
-import { MermaidFence, MermaidStreamingContext, splitMermaidFences } from "./fence/mermaid";
+import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
 
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
 const MD4C_FLAGS = { latexMath: false, hardSoftBreaks: true, admonitions: true };
@@ -70,24 +75,34 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
 
 /** All Markdown surfaces share the same engine and source adaptation. */
 export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRendererProps) {
-  const streaming = !isWeb && !!props.streaming;
+  const nativeStreaming = !isWeb && !!props.streaming;
   // Only completed lines affect block closure. Do not run mdast on every reveal frame.
-  const completeLines = streaming ? props.text.slice(0, props.text.lastIndexOf("\n") + 1) : "";
+  const completeLines = nativeStreaming
+    ? props.text.slice(0, props.text.lastIndexOf("\n") + 1)
+    : "";
   const boundary = useMemo(
     () => splitStreamingMarkdown(completeLines, true).head.length,
     [completeLines],
   );
+  const tailStabilizerRef = useRef<ReturnType<typeof createStreamingMarkdownStabilizer> | null>(
+    null,
+  );
   const Part = props.agentCommands ? CommandMarkdownPart : MarkdownPart;
-  if (!streaming || boundary === 0) return <Part {...props} />;
+  if (!nativeStreaming || boundary === 0) return <Part {...props} />;
+  const tail = (tailStabilizerRef.current ??= createStreamingMarkdownStabilizer()).stabilize(
+    props.text.slice(boundary),
+  );
   return (
     <MarkdownBlockStack>
-      <Part {...props} text={props.text.slice(0, boundary)} />
-      <Part {...props} text={props.text.slice(boundary)} />
+      <Part {...props} text={props.text.slice(0, boundary)} streaming={false} />
+      {tail.trim().length > 0 ? <Part {...props} text={tail} streaming preStabilized /> : null}
     </MarkdownBlockStack>
   );
 });
 
-const CommandMarkdownPart = memo(function CommandMarkdownPart(props: MarkdownRendererProps) {
+const CommandMarkdownPart = memo(function CommandMarkdownPart(
+  props: MarkdownRendererProps & { preStabilized?: boolean },
+) {
   const commandHints = useAgentCommandHints();
   return <MarkdownPart {...props} commandHints={commandHints} />;
 });
@@ -137,12 +152,13 @@ const MarkdownPart = memo(function MarkdownPart({
   muted = false,
   selectable = true,
   streaming = false,
+  preStabilized = false,
   onLinkPress,
   agentCommands: _agentCommands,
   external = false,
   commandHints = null,
   ...imageContext
-}: MarkdownRendererProps & { commandHints?: CommandHints | null }) {
+}: MarkdownRendererProps & { commandHints?: CommandHints | null; preStabilized?: boolean }) {
   const environment = useAssistantFileLinkEnvironment();
   const actions = useAssistantFileLinkActions();
   const workspaceForgeShorthand = useForgeShorthand();
@@ -154,8 +170,13 @@ const MarkdownPart = memo(function MarkdownPart({
     (environmentMatchesHost && environment.client?.readFile
       ? { readFile: environment.client.readFile.bind(environment.client) }
       : undefined);
+  const stabilizerRef = useRef<ReturnType<typeof createStreamingMarkdownStabilizer> | null>(null);
+  const stabilizedText = useMemo(() => {
+    if (!streaming || preStabilized) return text;
+    return (stabilizerRef.current ??= createStreamingMarkdownStabilizer()).stabilize(text);
+  }, [streaming, preStabilized, text]);
   const { markdown, imageSources, linkRecognition, linkSource } = useMarkdownSource(
-    text,
+    stabilizedText,
     {
       workspaceRoot: environmentMatchesHost ? environment.workspaceRoot : undefined,
       serverId: environment.serverId,
@@ -171,6 +192,7 @@ const MarkdownPart = memo(function MarkdownPart({
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
   // What a link is, for pressing it and for its menu alike.
   const readLink = useStableEvent(({ url, sourceType }: LinkPressEvent): ReadMarkdownLink => {
+    if (streaming && url === PENDING_MARKDOWN_LINK) return { kind: "inert" };
     if (external) {
       // The parser still autolinks bare http, www and email text; only https links open.
       const safe = pluginOverviewUrl(url);
@@ -226,7 +248,7 @@ const MarkdownPart = memo(function MarkdownPart({
     [markdown],
   );
   return (
-    <MermaidStreamingContext.Provider value={streaming}>
+    <MarkdownStreamingContext.Provider value={streaming}>
       <LinkMenu describeLink={describeLink}>
         <MarkdownBlockStack imageSources={imageSources}>
           {segments.map((segment) =>
@@ -256,6 +278,6 @@ const MarkdownPart = memo(function MarkdownPart({
         </MarkdownBlockStack>
       </LinkMenu>
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
-    </MermaidStreamingContext.Provider>
+    </MarkdownStreamingContext.Provider>
   );
 });

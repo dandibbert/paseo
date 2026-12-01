@@ -11,7 +11,7 @@ import {
 } from "./tools-service.js";
 
 export type ManagedToolRegistrar = (
-  name: string,
+  name: keyof typeof MANAGED_CONTINUATION_TOOL_DESCRIPTIONS,
   config: PaseoToolConfig,
   handler: (
     input: Record<string, unknown>,
