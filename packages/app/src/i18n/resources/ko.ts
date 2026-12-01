@@ -200,6 +200,7 @@ export const ko: TranslationResources = {
       removeReview: "리뷰 첨부 제거",
     },
     errors: {
+      removePluginCommandAttachments: "/{{command}} 명령을 실행하려면 첨부 파일을 제거하세요.",
       failedToSend: "메시지를 보내지 못했습니다",
       failedToCreateAgent: "에이전트를 생성하지 못했습니다",
       noHostSelected: "선택된 호스트가 없습니다",
@@ -915,7 +916,6 @@ export const ko: TranslationResources = {
     scripts: {
       title: "스크립트",
       actions: {
-        chooseUrl: "URL를 선택하세요",
         copyUrl: "URL 복사",
         openService: "서비스 보기",
         restart: "다시 시작",
@@ -931,13 +931,28 @@ export const ko: TranslationResources = {
         stopScript: "{{scriptName}} 중지",
         restartScript: "{{scriptName}} 다시 시작",
         copyUrl: "{{scriptName}} URL 복사",
-        chooseUrl: "{{scriptName}}의 URL 선택",
+        openTunnelUrl: "{{scriptName}} 터널 URL 열기",
+        copyTunnelUrl: "{{scriptName}} 터널 URL 복사",
+        stopTunnel: "{{scriptName}} 터널 중지",
+        tunnel: "{{scriptName}} 터널",
         script: "{{scriptName}} 스크립트",
       },
-      routes: {
-        public: "역방향 프록시",
-        paseo: "간편 주소",
-        direct: "직접",
+      tunnel: {
+        title: "터널",
+        connecting: "연결 중...",
+        reconnecting: "다시 연결 중...",
+        ephemeralNote: "임시 URL",
+        openUrl: "터널 URL 열기",
+        copyUrl: "터널 URL 복사",
+        stop: "터널 중지",
+        loadingProviders: "터널 공급자 확인 중...",
+        noProviders: "사용 가능한 터널 공급자가 없습니다.",
+        providersLoadFailed: "터널 공급자를 불러오지 못했습니다.",
+        retry: "다시 시도",
+        openFailed: "{{scriptName}}의 터널을 열지 못했습니다",
+        stopFailed: "{{scriptName}}의 터널을 중지하지 못했습니다",
+        errorFallback: "터널에 실패했습니다.",
+        unavailable: "사용할 수 없음",
       },
       states: {
         exitCode: "종료 {{code}}",
@@ -3269,15 +3284,35 @@ export const ko: TranslationResources = {
       tools: {
         instructionsTitle: "지침",
         toolsTitle: "에이전트 도구",
+        pluginNote: "플러그인이 추가한 도구도 도구 활성화 스위치를 따릅니다",
+        updateHostForGroups: "개별 도구 그룹을 설정하려면 이 호스트를 업데이트하세요",
+        groups: {
+          orchestration: {
+            title: "오케스트레이션",
+            hint: "워크스페이스, 에이전트, 터미널, 스크립트 관리",
+          },
+          schedules: {
+            title: "일정",
+            hint: "일정 및 하트비트 생성과 관리",
+          },
+          changeRequests: {
+            title: "PR 감시",
+            hint: "풀 리퀘스트와 머지 리퀘스트 업데이트 감시",
+          },
+          browser: {
+            title: "브라우저",
+            hint: "로그인된 상태를 포함해 Paseo 브라우저 탭을 제어합니다. 신뢰하는 에이전트에만 활성화하세요.",
+          },
+        },
       },
       orchestration: {
         title: "오케스트레이션",
         unavailable: "오케스트레이션을 관리하려면 이 호스트에 연결하세요",
         enableTools: {
-          title: "Paseo 도구 활성화",
-          hint: "에이전트가 워크트리, 에이전트, 일정을 관리할 수 있습니다",
-          accessibilityLabel: "Paseo 도구 주입",
-          updateFailed: "Paseo 도구를 업데이트할 수 없습니다.",
+          title: "도구 활성화",
+          hint: "Paseo와 플러그인이 에이전트에 도구를 제공할 수 있게 합니다.",
+          accessibilityLabel: "도구 활성화",
+          updateFailed: "도구를 업데이트할 수 없습니다.",
         },
         genuiPrompt: {
           title: "채팅 카드 지침",

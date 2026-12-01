@@ -200,6 +200,7 @@ export const zhCN: TranslationResources = {
       removeReview: "移除 review 附件",
     },
     errors: {
+      removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       failedToSend: "发送消息失败",
       failedToCreateAgent: "创建 Agent 失败",
       noHostSelected: "未选择 Host",
@@ -950,7 +951,6 @@ export const zhCN: TranslationResources = {
     scripts: {
       title: "脚本",
       actions: {
-        chooseUrl: "选择 URL",
         copyUrl: "复制 URL",
         openService: "查看服务",
         restart: "重启",
@@ -966,13 +966,28 @@ export const zhCN: TranslationResources = {
         stopScript: "停止 {{scriptName}}",
         restartScript: "重启 {{scriptName}}",
         copyUrl: "复制 {{scriptName}} 的 URL",
-        chooseUrl: "选择 {{scriptName}} 的 URL",
+        openTunnelUrl: "打开 {{scriptName}} 的隧道 URL",
+        copyTunnelUrl: "复制 {{scriptName}} 的隧道 URL",
+        stopTunnel: "停止 {{scriptName}} 的隧道",
+        tunnel: "{{scriptName}} 的隧道",
         script: "{{scriptName}} 脚本",
       },
-      routes: {
-        public: "反向代理",
-        paseo: "Memorable",
-        direct: "直接地址",
+      tunnel: {
+        title: "隧道",
+        connecting: "正在连接...",
+        reconnecting: "正在重新连接...",
+        ephemeralNote: "临时 URL",
+        openUrl: "打开隧道 URL",
+        copyUrl: "复制隧道 URL",
+        stop: "停止隧道",
+        loadingProviders: "正在检查隧道提供程序...",
+        noProviders: "没有可用的隧道提供程序。",
+        providersLoadFailed: "无法加载隧道提供程序。",
+        retry: "重试",
+        openFailed: "无法为 {{scriptName}} 打开隧道",
+        stopFailed: "无法停止 {{scriptName}} 的隧道",
+        errorFallback: "隧道连接失败。",
+        unavailable: "不可用",
       },
       states: {
         exitCode: "退出码 {{code}}",
@@ -3319,15 +3334,35 @@ export const zhCN: TranslationResources = {
       tools: {
         instructionsTitle: "指令",
         toolsTitle: "代理工具",
+        pluginNote: "插件提供的工具同样受“启用工具”开关控制",
+        updateHostForGroups: "更新此 Host 以单独配置各个工具组",
+        groups: {
+          orchestration: {
+            title: "编排",
+            hint: "管理工作区、智能体、终端和脚本",
+          },
+          schedules: {
+            title: "计划任务",
+            hint: "创建和管理计划任务与心跳",
+          },
+          changeRequests: {
+            title: "PR 监控",
+            hint: "监控 Pull Request 和 Merge Request 的更新",
+          },
+          browser: {
+            title: "浏览器",
+            hint: "控制 Paseo 浏览器标签页，包括已登录状态。仅对受信任的智能体启用。",
+          },
+        },
       },
       orchestration: {
         title: "编排",
         unavailable: "连接到这个 Host 以管理编排",
         enableTools: {
-          title: "启用 Paseo tools",
-          hint: "Agent 将能够管理 worktree、Agent 和计划",
-          accessibilityLabel: "注入 Paseo tools",
-          updateFailed: "无法更新 Paseo 工具。",
+          title: "启用工具",
+          hint: "允许 Paseo 和插件为智能体提供工具。",
+          accessibilityLabel: "启用工具",
+          updateFailed: "无法更新工具设置。",
         },
         genuiPrompt: {
           title: "聊天卡片指引",

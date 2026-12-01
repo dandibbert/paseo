@@ -3020,6 +3020,34 @@ test("foreground keeps a connect attempt that just started", async () => {
   expect(client.getConnectionState().status).toBe("connected");
 });
 
+test("a handshake error followed by a close consumes one reconnect attempt", async () => {
+  useHeartbeatClock();
+  const [first, failed, recovered] = [
+    new FakeDaemon(),
+    new FakeDaemon(),
+    new FakeDaemon(),
+  ] as const;
+  const { client, attempts } = connectThroughReplacements("error-and-close", [
+    first,
+    failed,
+    recovered,
+  ]);
+  const connection = client.connect();
+  first.openConnection();
+  await connection;
+  first.daemonClosesWith("connection lost");
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(attempts()).toBe(2);
+  failed.triggerError(new Error("read ECONNRESET"));
+  failed.daemonClosesWith("abnormal closure");
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(attempts()).toBe(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(attempts()).toBe(3);
+  recovered.openConnection();
+  expect(client.getConnectionState().status).toBe("connected");
+});
+
 test("foreground resets the retry delay after failed connections in the background", async () => {
   useHeartbeatClock();
   const daemons = Array.from({ length: 7 }, () => new FakeDaemon());
@@ -9478,6 +9506,40 @@ test("rejects usage requests when the host has neither capability", async () => 
   await connected;
   await expect(client.listUsageReports()).rejects.toThrow("Update the host to see usage.");
   expect(mock.sent).toEqual([]);
+});
+
+test("project suggestions accept a slow provider response past the default deadline", async () => {
+  useHeartbeatClock();
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "slow-projects",
+    logger: noopLogger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connected = client.connect();
+  mock.triggerOpen();
+  await connected;
+  const requestId = "slow-source";
+  const payload = {
+    requestId,
+    suggestions: [
+      {
+        rootPath: "/repo",
+        displayName: "repo",
+        sessionCount: 1,
+        providerIds: ["opencode"],
+        lastActivityAt: "2026-11-01T00:00:00Z",
+      },
+    ],
+    providerErrors: [],
+  };
+  const result = client.listProjectSuggestions({ requestId }).catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(65_000);
+  mock.triggerMessage(wrapSessionMessage({ type: "project.suggestions.response", payload }));
+  expect(await result).toEqual(payload);
 });
 
 test("usage request timeout detaches its update listener", async () => {

@@ -201,6 +201,7 @@ export const ru: TranslationResources = {
       removeReview: "Удалить вложение проверки",
     },
     errors: {
+      removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
       failedToCreateAgent: "Не удалось создать агента.",
       noHostSelected: "Хост не выбран",
@@ -924,7 +925,6 @@ export const ru: TranslationResources = {
     scripts: {
       title: "Скрипты",
       actions: {
-        chooseUrl: "Выбрать URL",
         copyUrl: "Скопировать URL",
         openService: "Открыть сервис",
         restart: "Перезапустить",
@@ -940,13 +940,28 @@ export const ru: TranslationResources = {
         stopScript: "Остановить скрипт {{scriptName}}",
         restartScript: "Перезапустить скрипт {{scriptName}}",
         copyUrl: "Скопировать URL скрипта {{scriptName}}",
-        chooseUrl: "Выбрать URL для {{scriptName}}",
+        openTunnelUrl: "Открыть URL туннеля {{scriptName}}",
+        copyTunnelUrl: "Скопировать URL туннеля {{scriptName}}",
+        stopTunnel: "Остановить туннель {{scriptName}}",
+        tunnel: "Туннель {{scriptName}}",
         script: "Скрипт {{scriptName}}",
       },
-      routes: {
-        public: "Обратный прокси",
-        paseo: "Запоминающийся адрес",
-        direct: "Прямой адрес",
+      tunnel: {
+        title: "Туннель",
+        connecting: "Подключение...",
+        reconnecting: "Переподключение...",
+        ephemeralNote: "Временный URL",
+        openUrl: "Открыть URL туннеля",
+        copyUrl: "Скопировать URL туннеля",
+        stop: "Остановить туннель",
+        loadingProviders: "Проверка провайдеров туннелей...",
+        noProviders: "Нет доступных провайдеров туннелей.",
+        providersLoadFailed: "Не удалось загрузить провайдеров туннелей.",
+        retry: "Повторить",
+        openFailed: "Не удалось открыть туннель для {{scriptName}}",
+        stopFailed: "Не удалось остановить туннель для {{scriptName}}",
+        errorFallback: "Ошибка туннеля.",
+        unavailable: "Недоступно",
       },
       states: {
         exitCode: "Код выхода: {{code}}",
@@ -3314,15 +3329,35 @@ export const ru: TranslationResources = {
       tools: {
         instructionsTitle: "Инструкции",
         toolsTitle: "Инструменты агентов",
+        pluginNote: "Инструменты плагинов также зависят от переключателя «Включить инструменты»",
+        updateHostForGroups: "Обновите этот хост, чтобы настраивать отдельные группы инструментов",
+        groups: {
+          orchestration: {
+            title: "Оркестрация",
+            hint: "Управление рабочими пространствами, агентами, терминалами и скриптами",
+          },
+          schedules: {
+            title: "Расписания",
+            hint: "Создание и управление расписаниями и heartbeat",
+          },
+          changeRequests: {
+            title: "Отслеживание PR",
+            hint: "Отслеживание обновлений pull request и merge request",
+          },
+          browser: {
+            title: "Браузер",
+            hint: "Управление вкладками браузера Paseo, включая авторизованные сессии. Включайте только для доверенных агентов.",
+          },
+        },
       },
       orchestration: {
         title: "Оркестрация",
         unavailable: "Подключитесь к этому хосту, чтобы управлять оркестрацией.",
         enableTools: {
-          title: "Включить инструменты Paseo",
-          hint: "Агенты смогут управлять worktree, агентами и расписаниями.",
-          accessibilityLabel: "Добавить инструменты Paseo",
-          updateFailed: "Не удалось обновить инструменты Paseo.",
+          title: "Включить инструменты",
+          hint: "Позволяет Paseo и плагинам предоставлять агентам инструменты.",
+          accessibilityLabel: "Включить инструменты",
+          updateFailed: "Не удалось обновить инструменты.",
         },
         genuiPrompt: {
           title: "Инструкции для карточек чата",

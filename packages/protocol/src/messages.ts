@@ -33,6 +33,7 @@ import {
   TunnelExposureOpenResponseSchema,
   TunnelExposureCloseRequestSchema,
   TunnelExposureCloseResponseSchema,
+  WorkspaceScriptTunnelSchema,
 } from "./tunnels.js";
 export * from "./tunnels.js";
 import {
@@ -244,6 +245,40 @@ const MutableBrowserToolsConfigSchema = z
     enabled: z.boolean().default(false),
   })
   .passthrough();
+
+export {
+  BUILTIN_TOOL_GROUPS,
+  DEFAULT_DAEMON_TOOL_GROUPS,
+  type BuiltInToolGroup,
+} from "./tool-groups.js";
+
+export const MutableDaemonToolGroupsSchema = z
+  .object({
+    orchestration: z.boolean().optional(),
+    schedules: z.boolean().optional(),
+    changeRequests: z.boolean().optional(),
+    browser: z.boolean().optional(),
+  })
+  .passthrough();
+
+export const MutableDaemonToolsConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    groups: MutableDaemonToolGroupsSchema.optional(),
+  })
+  .passthrough();
+
+export const MutableDaemonToolsConfigPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    groups: MutableDaemonToolGroupsSchema.optional(),
+  })
+  .passthrough();
+
+export type MutableDaemonToolGroups = z.infer<typeof MutableDaemonToolGroupsSchema>;
+export type MutableDaemonToolsConfig = z.infer<typeof MutableDaemonToolsConfigSchema>;
+export type MutableDaemonToolsConfigPatch = z.infer<typeof MutableDaemonToolsConfigPatchSchema>;
+
 const MutableRelayConfigSchema = z
   .object({
     enabled: z.boolean(),
@@ -257,12 +292,15 @@ export const MutableDaemonConfigSchema = z
   .object({
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
     relay: MutableRelayConfigSchema.optional(),
+    // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients read mcp.injectIntoAgents.
     mcp: z
       .object({
         enabled: z.boolean().optional(),
         injectIntoAgents: z.boolean(),
       })
       .passthrough(),
+    // COMPAT(daemonToolsConfig): added in v0.18.2, optional while older daemons omit it.
+    tools: MutableDaemonToolsConfigSchema.optional(),
     hostnames: z.union([z.literal(true), z.array(z.string())]).optional(),
     cors: z
       .object({
@@ -281,6 +319,7 @@ export const MutableDaemonConfigSchema = z
     catalogRefreshTimeoutMs: z.number().int().positive().optional(),
     // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
     usage: z.object({ enabled: z.boolean() }).optional(),
+    // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients read browserTools.enabled.
     browserTools: MutableBrowserToolsConfigSchema.default({ enabled: false }),
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
     metadataGeneration: MutableMetadataGenerationConfigSchema.default({ providers: [] }),
@@ -314,8 +353,12 @@ export const MutableDaemonConfigSchema = z
 export const MutableDaemonConfigPatchSchema = z
   .object({
     relay: MutableRelayConfigSchema.partial().optional(),
+    // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients patch mcp.injectIntoAgents.
     mcp: z.object({ injectIntoAgents: z.boolean().optional() }).passthrough().optional(),
+    // COMPAT(daemonToolsConfig): added in v0.18.2, optional while older clients omit it.
+    tools: MutableDaemonToolsConfigPatchSchema.optional(),
     usage: z.object({ enabled: z.boolean() }).optional(),
+    // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients patch browserTools.enabled.
     browserTools: MutableBrowserToolsConfigSchema.partial().optional(),
     providers: z
       .record(z.string(), MutableDaemonProviderConfigSchema.partial().passthrough())
@@ -3159,6 +3202,7 @@ export const PaseoWorktreeArchiveRequestSchema = z.object({
   // cwd resolves to the target directory, then removes the directory if it is
   // Paseo-owned. Omitted/unknown values default to "workspace" for old-client safety.
   scope: z.enum(["workspace", "worktree"]).optional().default("workspace"),
+  force: z.boolean().optional(),
   // COMPAT(worktreeDiskDeletion): added in v0.1.97, ignored as of v0.1.97
   // (disk removal derived from scope + last-reference + ownership); field
   // retained for wire parse-compat, drop when floor >= v0.1.97.
@@ -3275,6 +3319,7 @@ export const ProjectGithubCloneRequestSchema = z.object({
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("archive_workspace_request"),
   workspaceId: z.string(),
+  force: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -3697,6 +3742,21 @@ export const WorkspaceScriptStartRequestSchema = z.object({
 
 export const WorkspaceScriptStopRequestSchema = z.object({
   type: z.literal("workspace.script.stop.request"),
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  requestId: z.string(),
+});
+
+export const WorkspaceScriptTunnelOpenRequestSchema = z.object({
+  type: z.literal("workspace.script.tunnel.open.request"),
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  providerId: z.string().min(1).max(256),
+  requestId: z.string(),
+});
+
+export const WorkspaceScriptTunnelCloseRequestSchema = z.object({
+  type: z.literal("workspace.script.tunnel.close.request"),
   workspaceId: z.string(),
   scriptName: z.string(),
   requestId: z.string(),
@@ -4237,6 +4297,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptListRequestSchema,
   WorkspaceScriptStartRequestSchema,
   WorkspaceScriptStopRequestSchema,
+  WorkspaceScriptTunnelOpenRequestSchema,
+  WorkspaceScriptTunnelCloseRequestSchema,
   SubscribeTerminalRequestSchema,
   UnsubscribeTerminalRequestSchema,
   TerminalInputSchema,
@@ -4472,6 +4534,8 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),
         usageSources: z.boolean().optional(),
+        // COMPAT(daemonToolsConfig): added in v0.18.2, remove gate after 2027-06-01.
+        daemonToolsConfig: z.boolean().optional(),
         // COMPAT(providerInstallation): added in v0.17.0, remove gate after 2027-05-13.
         providerInstallation: z.boolean().optional(),
         // COMPAT(providersSnapshotCwd): added in v0.3.2, remove gate after 2027-02-10.
@@ -4571,6 +4635,10 @@ export const ServerInfoStatusPayloadSchema = z
         pluginNotifications: z.boolean().optional(),
         // COMPAT(tunnelProviders): added in v0.18.0, remove gate after 2027-06-01.
         tunnelProviders: z.boolean().optional(),
+        // COMPAT(workspaceScriptTunnels): added in v0.19.0, remove gate after 2027-06-01.
+        // Daemons with tunnelProviders but not this flag neither report a script's tunnel
+        // nor close it when the service stops.
+        workspaceScriptTunnels: z.boolean().optional(),
         // COMPAT(usageReportUpdates): added in v0.18.2, remove gate after 2027-05-27.
         // Older hosts reject the `status.usage_report_changed` subscription, so subscribe only here.
         usageReportUpdates: z.boolean().optional(),
@@ -4949,9 +5017,12 @@ export const WorkspaceScriptPayloadSchema = z.object({
   type: z.enum(["script", "service"]).optional().default("service"),
   hostname: z.string(),
   port: z.number().int().positive().nullable(),
+  // COMPAT(serviceProxyRemoved): added in v0.19.0, remove after 2027-06-01.
+  // Retained on the wire so older clients parse new daemon script payloads cleanly.
   localProxyUrl: z.string().nullable().optional(),
   publicProxyUrl: z.string().nullable().optional(),
   proxyUrl: z.string().nullable().optional().default(null),
+  tunnel: WorkspaceScriptTunnelSchema.nullable().optional(),
   lifecycle: WorkspaceScriptLifecycleSchema,
   health: WorkspaceScriptHealthSchema.nullable(),
   exitCode: z.number().nullable().optional().default(null),
@@ -5625,6 +5696,16 @@ export const WorkspaceScriptStopResponseMessageSchema = z.object({
   payload: WorkspaceScriptOperationPayloadSchema,
 });
 
+export const WorkspaceScriptTunnelOpenResponseMessageSchema = z.object({
+  type: z.literal("workspace.script.tunnel.open.response"),
+  payload: WorkspaceScriptOperationPayloadSchema,
+});
+
+export const WorkspaceScriptTunnelCloseResponseMessageSchema = z.object({
+  type: z.literal("workspace.script.tunnel.close.response"),
+  payload: WorkspaceScriptOperationPayloadSchema,
+});
+
 // COMPAT(desktopEditorBridge): added in v0.1.88, remove after 2026-12-03 once old clients no longer parse daemon editor RPC responses.
 export const LegacyListAvailableEditorsResponseMessageSchema = z.object({
   type: z.literal("list_available_editors_response"),
@@ -5655,6 +5736,8 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
     workspaceId: z.string(),
     archivedAt: z.string().nullable(),
     error: z.string().nullable(),
+    removedDirectory: z.boolean().optional(),
+    directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
     // An undo stopped this archive before it finished; `error` carries the reason.
     canceled: z.boolean().optional(),
   }),
@@ -7207,6 +7290,8 @@ export const PaseoWorktreeArchiveResponseSchema = z.object({
   payload: z.object({
     success: z.boolean(),
     removedAgents: z.array(z.string()).optional(),
+    removedDirectory: z.boolean().optional(),
+    directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
     error: CheckoutErrorSchema.nullable(),
     requestId: z.string(),
   }),
@@ -8691,6 +8776,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptListResponseMessageSchema,
   WorkspaceScriptStartResponseMessageSchema,
   WorkspaceScriptStopResponseMessageSchema,
+  WorkspaceScriptTunnelOpenResponseMessageSchema,
+  WorkspaceScriptTunnelCloseResponseMessageSchema,
   LegacyListAvailableEditorsResponseMessageSchema,
   LegacyOpenInEditorResponseMessageSchema,
   ArchiveWorkspaceResponseMessageSchema,
@@ -8943,6 +9030,12 @@ export type StartWorkspaceScriptResponseMessage = z.infer<
 export type WorkspaceScriptListRequest = z.infer<typeof WorkspaceScriptListRequestSchema>;
 export type WorkspaceScriptStartRequest = z.infer<typeof WorkspaceScriptStartRequestSchema>;
 export type WorkspaceScriptStopRequest = z.infer<typeof WorkspaceScriptStopRequestSchema>;
+export type WorkspaceScriptTunnelOpenRequest = z.infer<
+  typeof WorkspaceScriptTunnelOpenRequestSchema
+>;
+export type WorkspaceScriptTunnelCloseRequest = z.infer<
+  typeof WorkspaceScriptTunnelCloseRequestSchema
+>;
 export type WorkspaceScriptListResponseMessage = z.infer<
   typeof WorkspaceScriptListResponseMessageSchema
 >;

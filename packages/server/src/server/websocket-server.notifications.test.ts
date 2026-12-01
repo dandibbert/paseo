@@ -166,7 +166,6 @@ function createServer(
     undefined,
     undefined,
     undefined,
-    undefined,
     sender,
     createProviderSnapshotManagerStub().manager,
   );

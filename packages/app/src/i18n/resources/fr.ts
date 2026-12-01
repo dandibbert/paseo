@@ -203,6 +203,7 @@ export const fr: TranslationResources = {
       removeReview: "Retirer la revue jointe",
     },
     errors: {
+      removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
       failedToSend: "Impossible d’envoyer le message",
       failedToCreateAgent: "Impossible de créer l’agent",
       noHostSelected: "Aucun hôte sélectionné",
@@ -925,7 +926,6 @@ export const fr: TranslationResources = {
     scripts: {
       title: "Scripts",
       actions: {
-        chooseUrl: "Choisir l’URL",
         copyUrl: "Copier l’URL",
         openService: "Voir le service",
         restart: "Redémarrer",
@@ -941,13 +941,28 @@ export const fr: TranslationResources = {
         stopScript: "Arrêter {{scriptName}}",
         restartScript: "Redémarrer {{scriptName}}",
         copyUrl: "Copier l’URL de {{scriptName}}",
-        chooseUrl: "Choisir l’URL de {{scriptName}}",
+        openTunnelUrl: "Ouvrir l’URL du tunnel de {{scriptName}}",
+        copyTunnelUrl: "Copier l’URL du tunnel de {{scriptName}}",
+        stopTunnel: "Arrêter le tunnel de {{scriptName}}",
+        tunnel: "Tunnel de {{scriptName}}",
         script: "Script {{scriptName}}",
       },
-      routes: {
-        public: "Proxy inverse",
-        paseo: "Mémorable",
-        direct: "Directe",
+      tunnel: {
+        title: "Tunnel",
+        connecting: "Connexion...",
+        reconnecting: "Reconnexion...",
+        ephemeralNote: "URL temporaire",
+        openUrl: "Ouvrir l’URL du tunnel",
+        copyUrl: "Copier l’URL du tunnel",
+        stop: "Arrêter le tunnel",
+        loadingProviders: "Vérification des fournisseurs de tunnel...",
+        noProviders: "Aucun fournisseur de tunnel disponible.",
+        providersLoadFailed: "Impossible de charger les fournisseurs de tunnel.",
+        retry: "Réessayer",
+        openFailed: "Impossible d’ouvrir le tunnel pour {{scriptName}}",
+        stopFailed: "Impossible d’arrêter le tunnel pour {{scriptName}}",
+        errorFallback: "Échec du tunnel.",
+        unavailable: "Indisponible",
       },
       states: {
         exitCode: "sortie {{code}}",
@@ -3328,15 +3343,35 @@ export const fr: TranslationResources = {
       tools: {
         instructionsTitle: "Instructions",
         toolsTitle: "Outils des agents",
+        pluginNote: "Les outils ajoutés par les plugins suivent aussi Activer les outils",
+        updateHostForGroups: "Mettez à jour cet hôte pour configurer chaque groupe d'outils",
+        groups: {
+          orchestration: {
+            title: "Orchestration",
+            hint: "Gérer les workspaces, les agents, les terminaux et les scripts",
+          },
+          schedules: {
+            title: "Planifications",
+            hint: "Créer et gérer des planifications et des heartbeats",
+          },
+          changeRequests: {
+            title: "Suivi des PR",
+            hint: "Surveiller les pull requests et merge requests",
+          },
+          browser: {
+            title: "Navigateur",
+            hint: "Contrôler les onglets du navigateur Paseo, y compris les sessions connectées. Activez uniquement pour des agents de confiance.",
+          },
+        },
       },
       orchestration: {
         title: "Orchestration",
         unavailable: "Connectez-vous à cet hôte pour gérer l’orchestration",
         enableTools: {
-          title: "Activer les outils Paseo",
-          hint: "Les agents pourront gérer les worktrees, les agents et les planifications",
-          accessibilityLabel: "Injecter les outils Paseo",
-          updateFailed: "Impossible de mettre à jour les outils Paseo.",
+          title: "Activer les outils",
+          hint: "Autorise Paseo et les plugins à fournir des outils aux agents.",
+          accessibilityLabel: "Activer les outils",
+          updateFailed: "Impossible de mettre à jour les outils.",
         },
         genuiPrompt: {
           title: "Consignes des cartes de chat",

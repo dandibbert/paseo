@@ -2520,6 +2520,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       this.currentMode = providerResult.currentModeId ?? modeId;
       if (providerResult.configOptions) {
         this.configOptions = this.transformConfigOptions(providerResult.configOptions);
+        this.syncThinkingAfterModeChange();
       }
       this.availableModes = this.modesFromConfig().modes;
       this.pushEvent({
@@ -2601,6 +2602,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       requestedValue: modeId,
       label: "mode",
     });
+    this.syncThinkingAfterModeChange();
     this.reportFeatureChanges(before);
     this.availableModes = this.modesFromConfig().modes;
     this.pushEvent({
@@ -2608,6 +2610,17 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       provider: this.provider,
       currentModeId: this.currentMode,
       availableModes: [...this.availableModes],
+    });
+  }
+
+  private syncThinkingAfterModeChange(): void {
+    const level = deriveCurrentConfigValue(this.configOptions, "thought_level");
+    if (level === null || level === this.thinkingOptionId) return;
+    this.thinkingOptionId = level;
+    this.pushEvent({
+      type: "thinking_option_changed",
+      provider: this.provider,
+      thinkingOptionId: level,
     });
   }
 
@@ -3664,8 +3677,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
   private async applyConfiguredThinkingOption(): Promise<void> {
     if (this.initialHandle) {
-      // Restoring the saved mode or model can move the level, and those writes do not record it.
-      // Live switches keep their own behavior (#10336).
+      // Restoring the saved model or mode can also change the current thinking level.
       this.thinkingOptionId =
         deriveCurrentConfigValue(this.configOptions, "thought_level") ?? this.thinkingOptionId;
     }

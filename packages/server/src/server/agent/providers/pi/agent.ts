@@ -125,6 +125,7 @@ import {
 } from "./tool-call-mapper.js";
 
 const PI_PROVIDER = "pi";
+const PI_PROJECT_TRUST_ARGS = ["--approve"];
 const DEFAULT_PI_THINKING_LEVEL: PiThinkingLevel = "medium";
 const PI_BINARY_COMMAND = process.env.PI_COMMAND ?? process.env.PI_ACP_PI_COMMAND ?? "pi";
 const PASEO_PI_TREE_EXTENSION_COMMAND = "paseo_tree";
@@ -496,6 +497,15 @@ function buildResumeConfig(
   };
 }
 
+function resolvePiProjectTrustArgs(
+  launchContext: AgentLaunchContext | undefined,
+  config: AgentSessionConfig,
+): string[] | undefined {
+  return launchContext?.approveProjectResources && config.internal !== true
+    ? PI_PROJECT_TRUST_ARGS
+    : undefined;
+}
+
 function buildResumeStartInput(input: {
   resumeConfig: PiResumeConfig;
   processCwd: string;
@@ -512,6 +522,7 @@ function buildResumeStartInput(input: {
     thinkingOptionId: normalizePiThinkingOption(input.resumeConfig.thinkingOptionId) ?? undefined,
     mcpConfigPath: input.mcpConfigFile?.path,
     extensionPaths: input.paseoExtension ? [input.paseoExtension.path] : undefined,
+    extraArgs: resolvePiProjectTrustArgs(input.launchContext, input.resumeConfig.config),
   };
 }
 
@@ -1249,6 +1260,9 @@ export class PiRpcAgentSession implements AgentSession {
   private activeNoTurnPromptText: string | null = null;
   private readonly pendingNoTurnOutputs: Array<{ turnId: string; message: string }> = [];
   private activePromptRequestId: string | null = null;
+  // Pi answers `prompt` only after extension preflight (input handlers, the compaction check and
+  // before_agent_start), so events can arrive for a turn whose prompt is still unanswered.
+  private promptPreflight: { turnId: string; sawCustomMessage: boolean } | null = null;
   private readonly pendingPromptResults = new Map<string, boolean>();
   private readonly pendingSteerSubmissions: PiPendingSteerSubmission[] = [];
   currentLeafOverrideId: string | null | undefined;
@@ -1399,7 +1413,11 @@ export class PiRpcAgentSession implements AgentSession {
             return;
           }
         }
-        const ack = await this.runtimeSession.prompt(payload.text, payload.images);
+        const preflight = { turnId, sawCustomMessage: false };
+        this.promptPreflight = preflight;
+        const ack = await this.runtimeSession.prompt(payload.text, payload.images).finally(() => {
+          if (this.promptPreflight === preflight) this.promptPreflight = null;
+        });
         this.activePromptRequestId = ack.requestId ?? null;
         const correlatedResult = ack.requestId
           ? this.pendingPromptResults.get(ack.requestId)
@@ -1412,10 +1430,12 @@ export class PiRpcAgentSession implements AgentSession {
           await this.completeNoTurnPrompt(turnId);
           return;
         }
-        // Pi can acknowledge a prompt as handled even when the extension starts a run.
+        // A custom message or a handled acknowledgment can precede a run started by the extension.
         if (
           agentInvoked === undefined &&
-          (ack.handledByExtension || this.parseSlashCommandInput(payload.text) !== null)
+          (preflight.sawCustomMessage ||
+            ack.handledByExtension ||
+            this.parseSlashCommandInput(payload.text) !== null)
         ) {
           await this.completePromptIfHandledWithoutTurn(turnId);
         }
@@ -2722,7 +2742,12 @@ export class PiRpcAgentSession implements AgentSession {
           ),
         });
       }
-      if (!this.activeTurnStarted) {
+      // An extension can send context from preflight, before Pi answers the prompt. Whether a run
+      // follows is known once Pi answers; startTurn checks then.
+      const preflight = this.promptPreflight;
+      if (preflight && preflight.turnId === turnId) {
+        preflight.sawCustomMessage = true;
+      } else if (!this.activeTurnStarted) {
         this.completeTurn(turnId, []);
       }
       return;
@@ -2883,6 +2908,7 @@ export class PiRpcAgentClient implements AgentClient {
         wrap,
         mcpConfigPath: mcpConfigFile?.path,
         extensionPaths: paseoExtension ? [paseoExtension.path] : undefined,
+        extraArgs: resolvePiProjectTrustArgs(launchContext, config),
       });
     } catch (error) {
       mcpConfigFile?.cleanup();

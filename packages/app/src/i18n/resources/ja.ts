@@ -201,6 +201,7 @@ export const ja: TranslationResources = {
       removeReview: "レビュー添付ファイルを削除",
     },
     errors: {
+      removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       failedToSend: "メッセージの送信に失敗しました",
       failedToCreateAgent: "エージェントの作成に失敗しました",
       noHostSelected: "ホストが選択されていません",
@@ -919,7 +920,6 @@ export const ja: TranslationResources = {
     scripts: {
       title: "スクリプト",
       actions: {
-        chooseUrl: "URLを選択",
         copyUrl: "URLをコピー",
         openService: "サービスを表示",
         restart: "再起動",
@@ -935,13 +935,28 @@ export const ja: TranslationResources = {
         stopScript: "{{scriptName}}を停止",
         restartScript: "{{scriptName}}を再起動",
         copyUrl: "{{scriptName}}のURLをコピー",
-        chooseUrl: "{{scriptName}}のURLを選択",
+        openTunnelUrl: "{{scriptName}}のトンネルURLを開く",
+        copyTunnelUrl: "{{scriptName}}のトンネルURLをコピー",
+        stopTunnel: "{{scriptName}}のトンネルを停止",
+        tunnel: "{{scriptName}}のトンネル",
         script: "{{scriptName}}スクリプト",
       },
-      routes: {
-        public: "リバースプロキシ",
-        paseo: "Memorable",
-        direct: "直接接続",
+      tunnel: {
+        title: "トンネル",
+        connecting: "接続中...",
+        reconnecting: "再接続中...",
+        ephemeralNote: "一時URL",
+        openUrl: "トンネルURLを開く",
+        copyUrl: "トンネルURLをコピー",
+        stop: "トンネルを停止",
+        loadingProviders: "トンネルプロバイダーを確認中...",
+        noProviders: "利用可能なトンネルプロバイダーがありません。",
+        providersLoadFailed: "トンネルプロバイダーの読み込みに失敗しました。",
+        retry: "再試行",
+        openFailed: "{{scriptName}}のトンネル開始に失敗しました",
+        stopFailed: "{{scriptName}}のトンネル停止に失敗しました",
+        errorFallback: "トンネルエラーが発生しました。",
+        unavailable: "利用不可",
       },
       states: {
         exitCode: "終了コード: {{code}}",
@@ -3286,15 +3301,35 @@ export const ja: TranslationResources = {
       tools: {
         instructionsTitle: "指示",
         toolsTitle: "エージェントツール",
+        pluginNote: "プラグインが追加するツールもこのスイッチに従います",
+        updateHostForGroups: "ツールグループを個別に設定するにはホストを更新してください",
+        groups: {
+          orchestration: {
+            title: "オーケストレーション",
+            hint: "ワークスペース、エージェント、ターミナル、スクリプトを管理します",
+          },
+          schedules: {
+            title: "スケジュール",
+            hint: "スケジュールとハートビートを作成・管理します",
+          },
+          changeRequests: {
+            title: "PRの監視",
+            hint: "プルリクエストやマージリクエストの更新を監視します",
+          },
+          browser: {
+            title: "ブラウザ",
+            hint: "ログイン状態を含む Paseo のブラウザタブを操作します。信頼できるエージェントにのみ有効にしてください。",
+          },
+        },
       },
       orchestration: {
         title: "オーケストレーション",
         unavailable: "オーケストレーションを管理するにはこのホストに接続してください",
         enableTools: {
-          title: "Paseoツールを有効にする",
-          hint: "エージェントがワークツリー、エージェント、スケジュールを管理できるようになります",
-          accessibilityLabel: "Paseoツールを有効にする",
-          updateFailed: "Paseoツールを更新できませんでした。",
+          title: "ツールを有効にする",
+          hint: "Paseo とプラグインからエージェントへツールを提供します。",
+          accessibilityLabel: "ツールを有効にする",
+          updateFailed: "ツールを更新できませんでした。",
         },
         genuiPrompt: {
           title: "チャットカードの指示",

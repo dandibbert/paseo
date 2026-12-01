@@ -354,6 +354,7 @@ function MenuFlyout({
       anchorRect={null}
       anchorRef={anchorRef}
       side="right"
+      flipHorizontal
       align="start"
       offset={-SUBMENU_OVERLAP}
       minWidth={minWidth}

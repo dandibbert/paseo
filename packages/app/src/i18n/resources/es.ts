@@ -201,6 +201,7 @@ export const es: TranslationResources = {
       removeReview: "Eliminar archivo adjunto de reseña",
     },
     errors: {
+      removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       failedToSend: "No se pudo enviar el mensaje",
       failedToCreateAgent: "No se pudo crear el agente",
       noHostSelected: "Ningún anfitrión seleccionado",
@@ -923,7 +924,6 @@ export const es: TranslationResources = {
     scripts: {
       title: "Scripts",
       actions: {
-        chooseUrl: "Elegir URL",
         copyUrl: "Copiar URL",
         openService: "Ver servicio",
         restart: "Reiniciar",
@@ -939,13 +939,28 @@ export const es: TranslationResources = {
         stopScript: "Detener{{scriptName}}",
         restartScript: "Reiniciar{{scriptName}}",
         copyUrl: "Copiar URL de{{scriptName}}",
-        chooseUrl: "Elegir URL para {{scriptName}}",
+        openTunnelUrl: "Abrir URL del túnel de {{scriptName}}",
+        copyTunnelUrl: "Copiar URL del túnel de {{scriptName}}",
+        stopTunnel: "Detener túnel de {{scriptName}}",
+        tunnel: "Túnel de {{scriptName}}",
         script: "Guión{{scriptName}}",
       },
-      routes: {
-        public: "Proxy inverso",
-        paseo: "Memorable",
-        direct: "Directa",
+      tunnel: {
+        title: "Túnel",
+        connecting: "Conectando...",
+        reconnecting: "Reconectando...",
+        ephemeralNote: "URL temporal",
+        openUrl: "Abrir URL del túnel",
+        copyUrl: "Copiar URL del túnel",
+        stop: "Detener túnel",
+        loadingProviders: "Comprobando proveedores de túnel...",
+        noProviders: "No hay proveedores de túnel disponibles.",
+        providersLoadFailed: "No se pudieron cargar los proveedores de túnel.",
+        retry: "Reintentar",
+        openFailed: "No se pudo abrir el túnel para {{scriptName}}",
+        stopFailed: "No se pudo detener el túnel para {{scriptName}}",
+        errorFallback: "Error en el túnel.",
+        unavailable: "No disponible",
       },
       states: {
         exitCode: "salir de{{code}}",
@@ -3325,15 +3340,35 @@ export const es: TranslationResources = {
       tools: {
         instructionsTitle: "Instrucciones",
         toolsTitle: "Herramientas de agentes",
+        pluginNote: "Las herramientas de los plugins también siguen Habilitar herramientas",
+        updateHostForGroups: "Actualiza este host para configurar grupos de herramientas",
+        groups: {
+          orchestration: {
+            title: "Orquestación",
+            hint: "Gestiona workspaces, agentes, terminales y scripts",
+          },
+          schedules: {
+            title: "Programaciones",
+            hint: "Crea y gestiona programaciones y heartbeats",
+          },
+          changeRequests: {
+            title: "Seguimiento de PR",
+            hint: "Supervisa pull requests y merge requests para ver actualizaciones",
+          },
+          browser: {
+            title: "Navegador",
+            hint: "Controla las pestañas del navegador de Paseo, incluido el estado con sesión iniciada. Actívalo solo para agentes de confianza.",
+          },
+        },
       },
       orchestration: {
         title: "Orquestación",
         unavailable: "Conéctese a este host para administrar la orquestación",
         enableTools: {
-          title: "Habilitar herramientasPaseo",
-          hint: "Los agentes podrán gestionar árboles de trabajo, agentes y horarios.",
-          accessibilityLabel: "Inyectar herramientasPaseo",
-          updateFailed: "No se pudieron actualizar las herramientas de Paseo.",
+          title: "Habilitar herramientas",
+          hint: "Permite que Paseo y los plugins proporcionen herramientas a los agentes.",
+          accessibilityLabel: "Habilitar herramientas",
+          updateFailed: "No se pudieron actualizar las herramientas.",
         },
         genuiPrompt: {
           title: "Instrucciones de tarjetas de chat",

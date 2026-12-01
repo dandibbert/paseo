@@ -200,6 +200,7 @@ export const ar: TranslationResources = {
       removeReview: "إزالة مرفق المراجعة",
     },
     errors: {
+      removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       failedToSend: "فشل في إرسال الرسالة",
       failedToCreateAgent: "فشل في إنشاء الوكيل",
       noHostSelected: "لم يتم تحديد مضيف",
@@ -914,7 +915,6 @@ export const ar: TranslationResources = {
     scripts: {
       title: "البرامج النصية",
       actions: {
-        chooseUrl: "اختيار الرابط",
         copyUrl: "نسخ الرابط",
         openService: "عرض الخدمة",
         restart: "إعادة التشغيل",
@@ -930,13 +930,28 @@ export const ar: TranslationResources = {
         stopScript: "إيقاف{{scriptName}}",
         restartScript: "إعادة تشغيل{{scriptName}}",
         copyUrl: "نسخ عنوان URL لـ{{scriptName}}",
-        chooseUrl: "اختيار رابط {{scriptName}}",
+        openTunnelUrl: "فتح رابط النفق لـ {{scriptName}}",
+        copyTunnelUrl: "نسخ رابط النفق لـ {{scriptName}}",
+        stopTunnel: "إيقاف نفق {{scriptName}}",
+        tunnel: "نفق {{scriptName}}",
         script: "البرنامج النصي{{scriptName}}",
       },
-      routes: {
-        public: "الوكيل العكسي",
-        paseo: "Memorable",
-        direct: "مباشر",
+      tunnel: {
+        title: "نفق",
+        connecting: "جارٍ الاتصال...",
+        reconnecting: "جارٍ إعادة الاتصال...",
+        ephemeralNote: "رابط مؤقت",
+        openUrl: "فتح رابط النفق",
+        copyUrl: "نسخ رابط النفق",
+        stop: "إيقاف النفق",
+        loadingProviders: "جارٍ التحقق من مزوّدي الأنفاق...",
+        noProviders: "لا يوجد مزوّدو أنفاق متاحون.",
+        providersLoadFailed: "فشل تحميل مزوّدي الأنفاق.",
+        retry: "إعادة المحاولة",
+        openFailed: "فشل فتح النفق لـ {{scriptName}}",
+        stopFailed: "فشل إيقاف النفق لـ {{scriptName}}",
+        errorFallback: "فشل النفق.",
+        unavailable: "غير متاح",
       },
       states: {
         exitCode: "الخروج من{{code}}",
@@ -3289,15 +3304,35 @@ export const ar: TranslationResources = {
       tools: {
         instructionsTitle: "التعليمات",
         toolsTitle: "أدوات الوكلاء",
+        pluginNote: "الأدوات التي تضيفها الإضافات تتبع أيضًا خيار تمكين الأدوات",
+        updateHostForGroups: "حدّث هذا المضيف لضبط مجموعات الأدوات الفردية",
+        groups: {
+          orchestration: {
+            title: "التنسيق",
+            hint: "إدارة مساحات العمل والوكلاء والطرفيات والسكربتات",
+          },
+          schedules: {
+            title: "الجداول الزمنية",
+            hint: "إنشاء وإدارة الجداول الزمنية ونبضات المتابعة",
+          },
+          changeRequests: {
+            title: "مراقبة طلبات السحب",
+            hint: "مراقبة تحديثات طلبات السحب والدمج",
+          },
+          browser: {
+            title: "المتصفح",
+            hint: "التحكم في علامات تبويب متصفح Paseo بما في ذلك الجلسات المسجّل الدخول إليها. فعّل هذا الخيار فقط للوكلاء الموثوقين.",
+          },
+        },
       },
       orchestration: {
         title: "التنسيق",
         unavailable: "اتصل بهذا المضيف لإدارة التنسيق",
         enableTools: {
-          title: "تمكين أدوات Paseo",
-          hint: "سيتمكن الوكلاء من إدارة أشجار العمل والوكلاء والجداول الزمنية",
-          accessibilityLabel: "حقن أدوات Paseo",
-          updateFailed: "تعذر تحديث أدوات Paseo.",
+          title: "تمكين الأدوات",
+          hint: "يسمح لـ Paseo والإضافات بتوفير الأدوات للوكلاء.",
+          accessibilityLabel: "تمكين الأدوات",
+          updateFailed: "تعذر تحديث الأدوات.",
         },
         genuiPrompt: {
           title: "تعليمات بطاقات الدردشة",
