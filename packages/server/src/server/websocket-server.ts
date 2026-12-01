@@ -2449,6 +2449,9 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(antigravityTranscriptImport): fork, added in v0.18.2.
         antigravityTranscriptImport:
           this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"),
+        // COMPAT(antigravityTranscriptDetails): added after v0.18.2, remove after 2027-06-01.
+        antigravityTranscriptDetails:
+          this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"),
         hopliteProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("hoplite"),
         // COMPAT(fxProvider): added after v0.15.3, remove after 2027-05-09 once host floor includes the bundled adapter.
         fxProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("fx"),

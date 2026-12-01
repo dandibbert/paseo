@@ -94,8 +94,13 @@ import {
   RewindNotAppliedError,
 } from "./agent-sdk-types.js";
 import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
-import type { AgentShellContextEntry } from "@getpaseo/protocol/messages";
-import type { JsonValue, ProviderOptions, UploadedImage } from "@getpaseo/protocol/agent-types";
+import type { AgentShellContextEntry, UploadedFileAttachment } from "@getpaseo/protocol/messages";
+import type {
+  JsonValue,
+  ProviderOptions,
+  ToolCallTimelineItem,
+  UploadedImage,
+} from "@getpaseo/protocol/agent-types";
 import { toStoredAgentRecord } from "./agent-projections.js";
 import type { RateLimitResumeState } from "./rate-limit-resume/index.js";
 import { sanitizeAgentMetrics, withModelMetric } from "./agent-metrics.js";
@@ -2725,7 +2730,13 @@ export class AgentManager {
     labels: Record<string, string>;
     transcript: {
       title: string;
-      messages: readonly { role: "user" | "assistant"; text: string; timestamp: string }[];
+      messages: readonly {
+        role: "user" | "assistant";
+        text: string;
+        timestamp: string;
+        attachments?: readonly UploadedFileAttachment[];
+      }[];
+      tools?: readonly { timestamp: string; item: ToolCallTimelineItem }[];
     };
   }): Promise<ManagedAgent> {
     const agentId = validateAgentId(this.idFactory(), "createAgentFromAntigravityTranscript");
@@ -2733,11 +2744,40 @@ export class AgentManager {
     const entries: TimelineEntry[] = input.transcript.messages.map((message) => ({
       provider: sourceProvider,
       timestamp: message.timestamp,
-      item: {
-        type: message.role === "user" ? "user_message" : "assistant_message",
-        text: message.text,
-      },
+      item:
+        message.role === "user"
+          ? {
+              type: "user_message",
+              text: message.text,
+              ...(message.attachments?.length
+                ? {
+                    images: message.attachments.filter((attachment) => attachment.role === "image"),
+                    files: message.attachments.filter((attachment) => attachment.role !== "image"),
+                  }
+                : {}),
+            }
+          : { type: "assistant_message", text: message.text },
     }));
+    for (const tool of input.transcript.tools ?? []) {
+      const item = tool.item;
+      entries.push({
+        provider: sourceProvider,
+        timestamp: tool.timestamp,
+        item: limitAgentTimelineItemContent({
+          type: "tool_call",
+          callId: item.callId,
+          name: item.name,
+          detail: item.detail,
+          ...(item.status === "failed"
+            ? { status: item.status, error: item.error }
+            : {
+                status: item.status === "running" ? "canceled" : item.status,
+                error: null,
+              }),
+        }),
+      });
+    }
+    entries.sort((a, b) => Date.parse(a.timestamp!) - Date.parse(b.timestamp!));
     const projection = new TimelineProjection();
     for (const [index, entry] of entries.entries()) {
       projection.append({ seq: index + 1, timestamp: entry.timestamp!, item: entry.item });

@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import { readDaemonInstance } from "@getpaseo/server/daemon-control";
 import { editPersistedConfig, readPersistedConfig } from "@getpaseo/server/configuration";
 import { z } from "zod";
@@ -19,7 +20,9 @@ import type { CommandOptions } from "../../output/index.js";
 import { connectToDaemon } from "../../utils/client.js";
 import {
   copyT3AntigravityHistory,
+  indexT3TranscriptAttachments,
   readT3AntigravityHistory,
+  readT3TranscriptAttachment,
   readT3AntigravityTranscripts,
 } from "./t3-antigravity-history.js";
 
@@ -612,6 +615,8 @@ async function importTranscriptHistory({
     new Set(profiles.keys()),
     importedThreads,
   );
+  const features = client.getLastServerInfoMessage()?.features;
+  let sourceFiles: Awaited<ReturnType<typeof indexT3TranscriptAttachments>> | undefined;
   for (const { threadId, instanceId, cwd, transcript } of transcripts) {
     const profile = resolveHistoryProfile(profiles.get(instanceId), config);
     const skip = (reason: string) => {
@@ -627,12 +632,48 @@ async function importTranscriptHistory({
       continue;
     }
     try {
+      const providerHandleId = transcriptImportId(stateDir, threadId);
+      const existing = await client.fetchAgents({
+        filter: { labels: { "t3.transcriptId": providerHandleId }, includeArchived: true },
+      });
+      if (existing.entries.length > 0) {
+        result.alreadyImported++;
+        continue;
+      }
+      if (!features?.antigravityTranscriptImport) {
+        skip("Update the Paseo daemon to import T3 transcripts.");
+        continue;
+      }
+      const hasAttachments = transcript.messages.some((message) => message.attachments?.length);
+      // COMPAT(antigravityTranscriptDetails): added after v0.18.2, remove after 2027-06-01.
+      if ((hasAttachments || transcript.tools?.length) && !features.antigravityTranscriptDetails) {
+        skip("Update the Paseo daemon to import T3 transcript attachments and tool history.");
+        continue;
+      }
+      if (hasAttachments) {
+        sourceFiles ??= await indexT3TranscriptAttachments(stateDir).catch(() => new Map());
+      }
+      const { messages, skippedAttachments } = await uploadTranscriptAttachments(
+        client,
+        transcript.messages,
+        sourceFiles,
+      );
+      if (skippedAttachments > 0) {
+        result.issues.push({
+          threadId,
+          reason: `${skippedAttachments} T3 transcript attachments were unavailable or exceeded the import limits.`,
+        });
+      }
+      if (messages.length === 0) {
+        skip("The transcript has no saved text or readable attachments.");
+        continue;
+      }
       await client.importAgent({
         providerId: profile.id,
-        providerHandleId: transcriptImportId(stateDir, threadId),
+        providerHandleId,
         cwd,
         labels: { "t3.threadId": threadId },
-        antigravityTranscript: transcript,
+        antigravityTranscript: { ...transcript, messages },
       });
       result.imported++;
     } catch (error) {
@@ -649,6 +690,50 @@ async function importTranscriptHistory({
     }
   }
   return result;
+}
+
+async function uploadTranscriptAttachments(
+  client: Pick<MigrationClient, "uploadFile">,
+  messages: Awaited<
+    ReturnType<typeof readT3AntigravityTranscripts>
+  >[number]["transcript"]["messages"],
+  sourceFiles: Awaited<ReturnType<typeof indexT3TranscriptAttachments>> | undefined,
+) {
+  let remainingBytes = 50 * 1024 * 1024;
+  let skippedAttachments = 0;
+  const result = [];
+  for (const { attachments, ...message } of messages) {
+    const uploaded: UploadedFileAttachment[] = [];
+    for (const raw of (attachments ?? []).slice(0, 32)) {
+      const source =
+        sourceFiles &&
+        (await readT3TranscriptAttachment(sourceFiles, raw, remainingBytes).catch(() => undefined));
+      if (!source) continue;
+      const { metadata, bytes } = source;
+      const { file } = await client.uploadFile({
+        fileName: metadata.name,
+        mimeType: metadata.mimeType,
+        bytes,
+      });
+      if (!file) continue;
+      remainingBytes -= bytes.length;
+      uploaded.push({
+        ...file,
+        ...(metadata.type === "image" && metadata.mimeType.toLowerCase().startsWith("image/")
+          ? { role: "image" }
+          : {}),
+      });
+    }
+    skippedAttachments += (attachments?.length ?? 0) - uploaded.length;
+    if (message.text.trim() || uploaded.length) {
+      result.push({
+        ...message,
+        text: message.text || " ",
+        ...(uploaded.length ? { attachments: uploaded } : {}),
+      });
+    }
+  }
+  return { messages: result, skippedAttachments };
 }
 
 function transcriptImportId(stateDir: string, threadId: string) {

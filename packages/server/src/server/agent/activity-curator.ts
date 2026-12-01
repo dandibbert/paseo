@@ -29,6 +29,7 @@ interface ActivityCuratorOptions {
   labelAssistantMessages?: boolean;
   includeKinds?: readonly AgentTimelineItem["type"][];
   includeExternalToolInput?: boolean;
+  includeUserAttachments?: boolean;
 }
 
 export interface ActivityEntry {
@@ -39,6 +40,22 @@ type TextAgentAttachment = Extract<AgentAttachment, { type: "text" }>;
 
 function activityEntry(text: string): ActivityEntry {
   return { text };
+}
+
+function appendUserMessageEntries(
+  entries: ActivityEntry[],
+  item: Extract<AgentTimelineItem, { type: "user_message" }>,
+  options?: ActivityCuratorOptions,
+) {
+  entries.push(activityEntry(`[User] ${item.text.trim()}`));
+  if (!options?.includeUserAttachments) return;
+  for (const file of [...(item.images ?? []), ...(item.files ?? [])]) {
+    entries.push(
+      activityEntry(
+        `[User attachment] ${JSON.stringify(file.fileName)}: ${JSON.stringify(file.path)}`,
+      ),
+    );
+  }
 }
 
 function appendTextEntry(
@@ -182,7 +199,7 @@ export function curateProjectedActivityEntries(
 
     switch (item.type) {
       case "user_message":
-        entries.push(activityEntry(`[User] ${item.text.trim()}`));
+        appendUserMessageEntries(entries, item, options);
         break;
       case "assistant_message":
       case "reasoning":

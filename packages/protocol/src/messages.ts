@@ -2374,10 +2374,20 @@ export const ImportAgentRequestMessageSchema = z.object({
             role: z.enum(["user", "assistant"]),
             text: z.string().min(1).max(128_000),
             timestamp: z.iso.datetime({ offset: true }),
+            attachments: z.array(UploadedFileAttachmentSchema).max(32).optional(),
           }),
         )
         .min(1)
         .max(2_000),
+      tools: z
+        .array(
+          z.object({
+            timestamp: z.iso.datetime({ offset: true }),
+            item: ToolCallTimelineItemPayloadSchema,
+          }),
+        )
+        .max(250)
+        .optional(),
     })
     .optional(),
   requestId: z.string(),
@@ -4877,6 +4887,7 @@ export const ServerInfoStatusPayloadSchema = z
         antigravityAccounts: z.boolean().optional(),
         antigravityAccountApiKey: z.boolean().optional(),
         antigravityTranscriptImport: z.boolean().optional(),
+        antigravityTranscriptDetails: z.boolean().optional(),
         // COMPAT(hopliteProvider): added after v0.11.2, remove after 2027-04-15 once host floor includes the bundled adapter.
         hopliteProvider: z.boolean().optional(),
         // COMPAT(fxProvider): added after v0.15.3, remove after 2027-05-09 once host floor includes the bundled adapter.

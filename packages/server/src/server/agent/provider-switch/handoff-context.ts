@@ -120,6 +120,7 @@ export function buildProviderSwitchHandoff(input: {
       labelAssistantMessages: true,
       includeKinds: HANDOFF_CONTEXT_KINDS,
       includeExternalToolInput: false,
+      includeUserAttachments: true,
     },
   );
 

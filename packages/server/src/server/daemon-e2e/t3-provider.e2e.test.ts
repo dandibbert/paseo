@@ -349,17 +349,46 @@ test("native AGY profiles hand off a chat and only query quota on demand", async
       ]),
     );
     await expect(client.importAgent(nativeImport)).rejects.toThrow("already imported");
+    const { file: importedFile } = await client.uploadFile({
+      fileName: "t3-reference.txt",
+      mimeType: "text/plain",
+      bytes: Buffer.from("T3 file contents"),
+    });
+    expect(importedFile).not.toBeNull();
+    const { file: importedImage } = await client.uploadFile({
+      fileName: "t3-screen.png",
+      mimeType: "image/png",
+      bytes: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2k0AAAAASUVORK5CYII=",
+        "base64",
+      ),
+    });
+    expect(importedImage).not.toBeNull();
     const transcriptImport = {
       providerId: "agy-work",
       providerHandleId: `t3-transcript:${"a".repeat(64)}`,
       cwd: root,
       antigravityTranscript: {
         title: "Original T3 title",
+        tools: [
+          {
+            timestamp: "2026-12-01T12:00:30.000Z",
+            item: {
+              type: "tool_call" as const,
+              status: "completed" as const,
+              callId: "t3:tool",
+              name: "shell",
+              detail: { type: "shell" as const, command: "pwd", output: "T3 saved output" },
+              error: null,
+            },
+          },
+        ],
         messages: [
           {
             role: "user" as const,
             text: "Original T3 prompt",
             timestamp: "2026-12-01T12:00:00.000Z",
+            attachments: [importedFile!, { ...importedImage!, role: "image" as const }],
           },
           {
             role: "assistant" as const,
@@ -369,19 +398,50 @@ test("native AGY profiles hand off a chat and only query quota on demand", async
         ],
       },
     };
+    await expect(
+      client.importAgent({
+        ...transcriptImport,
+        antigravityTranscript: {
+          ...transcriptImport.antigravityTranscript,
+          messages: [
+            {
+              role: "user",
+              text: "Invalid uploaded file reference",
+              timestamp: "2026-12-01T12:00:00.000Z",
+              attachments: [{ ...importedFile!, path: capture }],
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow("missing from Paseo uploads");
     const fromTranscript = await client.importAgent(transcriptImport);
     expect(fromTranscript.title).toBe("Original T3 title");
     const transcriptTimeline = await client.fetchAgentTimeline(fromTranscript.id, { limit: 100 });
     expect(transcriptTimeline.entries).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          item: expect.objectContaining({
+            type: "user_message",
+            files: [expect.objectContaining({ path: importedFile!.path })],
+            images: [expect.objectContaining({ path: importedImage!.path })],
+          }),
+        }),
+        expect.objectContaining({
           item: expect.objectContaining({ type: "assistant_message", text: "Original T3 reply" }),
+        }),
+        expect.objectContaining({
+          item: expect.objectContaining({
+            type: "tool_call",
+            callId: "t3:tool",
+            detail: expect.objectContaining({ output: "T3 saved output" }),
+          }),
         }),
       ]),
     );
     await expect(client.importAgent(transcriptImport)).rejects.toThrow("already imported");
     await client.sendMessage(fromTranscript.id, "Continue the migrated conversation");
     await expect.poll(() => readFile(capture, "utf8")).toContain("Original T3 reply");
+    await expect.poll(() => readFile(capture, "utf8")).toContain("t3-reference.txt");
 
     const repo = path.join(root, "checkpoint-repo");
     const worktree = path.join(root, "checkpoint-worktree");

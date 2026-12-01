@@ -4148,11 +4148,21 @@ export class DaemonClientCore {
   }
 
   async importAgent(input: ImportAgentInput): Promise<AgentSnapshotPayload> {
-    if (
-      input.antigravityTranscript &&
-      this.getLastServerInfoMessage()?.features?.antigravityTranscriptImport !== true
-    ) {
-      throw new Error("Update the Paseo daemon to import T3 transcripts.");
+    if (input.antigravityTranscript) {
+      const features = this.getLastServerInfoMessage()?.features;
+      if (!features?.antigravityTranscriptImport) {
+        throw new Error("Update the Paseo daemon to import T3 transcripts.");
+      }
+      // COMPAT(antigravityTranscriptDetails): added after v0.18.2, remove after 2027-06-01.
+      if (
+        !features.antigravityTranscriptDetails &&
+        (input.antigravityTranscript.tools?.length ||
+          input.antigravityTranscript.messages.some((message) => message.attachments?.length))
+      ) {
+        throw new Error(
+          "Update the Paseo daemon to import T3 transcript attachments and tool history.",
+        );
+      }
     }
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({

@@ -1,6 +1,6 @@
 import { antigravityReleaseAsset, selectAntigravityRelease } from "./install-antigravity.js";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,11 +8,13 @@ import { expect, it } from "vitest";
 import { importT3AntigravityProfiles } from "./import-t3-antigravity.js";
 import {
   copyT3AntigravityHistory,
+  indexT3TranscriptAttachments,
   readT3AntigravityHistory,
+  readT3TranscriptAttachment,
   readT3AntigravityTranscripts,
 } from "./t3-antigravity-history.js";
 
-it("reads completed text for an Antigravity T3-only thread", async () => {
+it("reads completed T3 messages and attachment-only prompts", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paseo-import-agy-transcript-"));
   const filename = path.join(root, "statev2.sqlite");
   const db = new DatabaseSync(filename);
@@ -26,14 +28,33 @@ it("reads completed text for an Antigravity T3-only thread", async () => {
       CREATE TABLE orchestration_v2_projection_messages(
         thread_id TEXT, message_id TEXT, role TEXT, created_at TEXT, streaming INTEGER, payload_json TEXT
       );
+      CREATE TABLE orchestration_v2_projection_turn_items(
+        thread_id TEXT, turn_item_id TEXT, type TEXT, status TEXT, updated_at TEXT,
+        ordinal INTEGER, payload_json TEXT
+      );
       INSERT INTO orchestration_v2_projection_threads VALUES ('thread', 'work', 'agy-work', 'Title', '{}', NULL);
       INSERT INTO orchestration_v2_projection_threads VALUES ('other', 'work', 'codex', 'Other', '{}', NULL);
       INSERT INTO orchestration_v2_projection_messages VALUES
         ('thread', 'reply', 'assistant', '2026-12-01T12:01:00Z', 0, '{"text":"answer"}'),
         ('thread', 'question', 'user', '2026-12-01T12:00:00Z', 0, '{"text":"question"}'),
         ('thread', 'partial', 'assistant', '2026-12-01T12:01:01Z', 1, '{"text":"in progress"}');
+      INSERT INTO orchestration_v2_projection_turn_items VALUES
+        ('thread', 'command', 'command_execution', 'completed', '2026-12-01T12:00:58Z', 2,
+         '{"startedAt":"2026-12-01T12:00:30Z","input":"pwd","output":"/project","exitCode":0}'),
+        ('thread', 'other', 'dynamic_tool', 'running', '2026-12-01T12:00:59Z', 3, '{"toolName":"working"}'),
+        ('thread', 'before', 'command_execution', 'completed', '2026-12-01T11:59:00Z', 1, '{"input":"old"}');
     `);
     db.prepare("INSERT INTO projection_projects VALUES ('work', ?)").run(root);
+    const attachment = {
+      type: "image",
+      id: "image-1",
+      name: "camera.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 3,
+    };
+    db.prepare(
+      "INSERT INTO orchestration_v2_projection_messages VALUES ('thread', 'attached', 'user', '2026-12-01T12:02:00Z', 0, ?)",
+    ).run(JSON.stringify({ text: "", attachments: [attachment] }));
     const instances = new Set(["agy-work"]);
     expect(await readT3AntigravityTranscripts(filename, instances, new Set())).toEqual([
       {
@@ -42,9 +63,30 @@ it("reads completed text for an Antigravity T3-only thread", async () => {
         threadId: "thread",
         transcript: {
           title: "Title",
+          tools: [
+            {
+              timestamp: "2026-12-01T12:00:30.000Z",
+              item: expect.objectContaining({
+                type: "tool_call",
+                status: "completed",
+                name: "shell",
+                detail: expect.objectContaining({
+                  type: "shell",
+                  command: "pwd",
+                  output: "/project",
+                }),
+              }),
+            },
+          ],
           messages: [
             { role: "user", text: "question", timestamp: "2026-12-01T12:00:00.000Z" },
             { role: "assistant", text: "answer", timestamp: "2026-12-01T12:01:00.000Z" },
+            {
+              role: "user",
+              text: "",
+              timestamp: "2026-12-01T12:02:00.000Z",
+              attachments: [attachment],
+            },
           ],
         },
       },
@@ -52,6 +94,26 @@ it("reads completed text for an Antigravity T3-only thread", async () => {
     expect(await readT3AntigravityTranscripts(filename, instances, new Set(["thread"]))).toEqual(
       [],
     );
+    const directory = path.join(root, "attachments");
+    await mkdir(directory);
+    await writeFile(path.join(directory, "image-1.jpg"), "abc");
+    if (process.platform !== "win32") {
+      await symlink(filename, path.join(directory, "outside.jpg"));
+    }
+    const files = await indexT3TranscriptAttachments(root);
+    expect(await readT3TranscriptAttachment(files, attachment, 3)).toEqual({
+      metadata: attachment,
+      bytes: Buffer.from("abc"),
+    });
+    expect(await readT3TranscriptAttachment(files, attachment, 2)).toBeUndefined();
+    expect(
+      await readT3TranscriptAttachment(files, { ...attachment, id: "outside" }, 3),
+    ).toBeUndefined();
+    expect(
+      await readT3TranscriptAttachment(files, { ...attachment, id: "../image-1" }, 3),
+    ).toBeUndefined();
+    await rm(path.join(directory, "image-1.jpg"));
+    expect(await readT3TranscriptAttachment(files, attachment, 3)).toBeUndefined();
   } finally {
     db.close();
     await rm(root, { recursive: true, force: true });

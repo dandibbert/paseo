@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import { createHash } from "node:crypto";
 import {
   chmod,
   copyFile,
@@ -6,17 +7,40 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   realpath,
   rm,
   utimes,
 } from "node:fs/promises";
 import path from "node:path";
+import type { ToolCallTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 
 const nativeId = /^[\w-]{1,160}$/;
 const t3Thread = z.object({ worktreePath: z.string().nullable().optional() });
-const transcriptMessage = z.object({ text: z.string() });
+const transcriptMessage = z.object({ text: z.string(), attachments: z.unknown().optional() });
+const t3Attachment = z.object({
+  type: z.enum(["file", "image"]),
+  id: z.string().regex(/^[a-z0-9_-]{1,128}$/i),
+  name: z.string().min(1).max(255),
+  mimeType: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i)
+    .max(100),
+  sizeBytes: z.number().int().positive(),
+});
+type T3Attachment = z.infer<typeof t3Attachment>;
+interface T3TranscriptEntry {
+  role: "user" | "assistant";
+  text: string;
+  timestamp: string;
+  attachments?: unknown[];
+}
+interface T3TranscriptTool {
+  timestamp: string;
+  item: ToolCallTimelineItem;
+}
 const t3ProviderThread = z.object({
   driver: z.literal("antigravity"),
   providerInstanceId: z.string().min(1),
@@ -45,6 +69,7 @@ export async function readT3AntigravityHistory(filename: string): Promise<{
     const columns = db
       .prepare("PRAGMA table_info(orchestration_v2_projection_provider_threads)")
       .all();
+    if (columns.length === 0) return { sessions: [], skipped: 0 };
     const driverColumn = columns.some(({ name }) => name === "driver") ? "driver" : "provider";
     const rows = db
       .prepare(
@@ -111,6 +136,17 @@ export async function readT3AntigravityTranscripts(
        WHERE thread_id = ? AND role IN ('user', 'assistant') AND streaming = 0
        ORDER BY created_at DESC, message_id DESC LIMIT 2000`,
     );
+    const toolRows = db.prepare("PRAGMA table_info(orchestration_v2_projection_turn_items)").all()
+      .length
+      ? db.prepare(
+          `SELECT turn_item_id, type, status, updated_at, payload_json
+           FROM orchestration_v2_projection_turn_items
+           WHERE thread_id = ? AND type IN ('command_execution', 'file_change', 'dynamic_tool')
+             AND status IN ('completed', 'failed', 'cancelled', 'interrupted')
+             AND length(payload_json) <= 262144
+           ORDER BY updated_at DESC, ordinal DESC, turn_item_id DESC LIMIT 250`,
+        )
+      : undefined;
     const transcripts = [];
     for (const row of threads.iterate()) {
       const { thread_id: threadId, default_provider: instanceId } = row;
@@ -127,7 +163,7 @@ export async function readT3AntigravityTranscripts(
       if (typeof cwd !== "string" || !path.isAbsolute(cwd)) continue;
       const title = typeof row.title === "string" ? row.title.slice(0, 256) : "";
       let remaining = 512_000;
-      const entries: { role: "user" | "assistant"; text: string; timestamp: string }[] = [];
+      const entries: T3TranscriptEntry[] = [];
       for (const message of messages.iterate(threadId)) {
         if (remaining === 0) break;
         const entry = readTranscriptEntry(message, remaining);
@@ -136,11 +172,12 @@ export async function readT3AntigravityTranscripts(
         entries.push(entry);
       }
       if (entries.length) {
+        const tools = readTranscriptTools(toolRows?.iterate(threadId), entries.at(-1)!.timestamp);
         transcripts.push({
           cwd,
           instanceId,
           threadId,
-          transcript: { title, messages: entries.toReversed() },
+          transcript: { title, messages: entries.toReversed(), ...(tools.length ? { tools } : {}) },
         });
       }
     }
@@ -150,22 +187,176 @@ export async function readT3AntigravityTranscripts(
   }
 }
 
-function readTranscriptEntry(message: Record<string, unknown>, remaining: number) {
+const t3Tool = z.object({
+  startedAt: z.string().nullable().optional(),
+  title: z.string().nullish(),
+  toolName: z.string().nullish(),
+  input: z.unknown().optional(),
+  output: z.unknown().optional(),
+  exitCode: z.number().int().nullish(),
+  outputIndicatesFailure: z.boolean().optional(),
+  fileName: z.string().optional(),
+  diffStr: z.string().optional(),
+  oldStr: z.string().optional(),
+  newStr: z.string().optional(),
+});
+
+function boundedToolValue(value: unknown) {
+  const encoded = JSON.stringify(value ?? null);
+  return encoded.length <= 8_000
+    ? (value ?? null)
+    : `${encoded.slice(0, 8_000)}\n[Tool data truncated]`;
+}
+
+function transcriptToolDetail(
+  type: unknown,
+  data: z.infer<typeof t3Tool>,
+): { name: string; detail: ToolCallDetail } | undefined {
+  switch (type) {
+    case "command_execution":
+      if (typeof data.input !== "string") return;
+      return {
+        name: "shell",
+        detail: {
+          type: "shell",
+          command: data.input.slice(0, 4_000),
+          output:
+            typeof data.output === "string" ? boundedToolText(data.output, 16_000) : undefined,
+          exitCode: data.exitCode,
+        },
+      };
+    case "file_change":
+      if (!data.fileName) return;
+      if (data.diffStr && data.diffStr.length > 24_000) {
+        return {
+          name: "edit",
+          detail: {
+            type: "plain_text",
+            label: data.fileName.slice(0, 1_024),
+            text: "The saved T3 patch exceeded the import size limit.",
+          },
+        };
+      }
+      return {
+        name: "edit",
+        detail: {
+          type: "edit",
+          filePath: data.fileName.slice(0, 1_024),
+          unifiedDiff: data.diffStr,
+          oldString: data.oldStr?.slice(0, 8_000),
+          newString: data.newStr?.slice(0, 8_000),
+        },
+      };
+    case "dynamic_tool":
+      return {
+        name: data.toolName?.slice(0, 256) || "tool",
+        detail: {
+          type: "unknown",
+          input: boundedToolValue(data.input),
+          output: boundedToolValue(data.output),
+        },
+      };
+    default:
+      return undefined;
+  }
+}
+
+function boundedToolText(value: string, limit: number) {
+  if (value.length <= limit) return value;
+  return `${value.slice(0, limit)}\n[Tool data truncated]`;
+}
+
+function readTranscriptTools(
+  rows: Iterable<Record<string, unknown>> | undefined,
+  earliest: string,
+): T3TranscriptTool[] {
+  const tools: T3TranscriptTool[] = [];
+  let budget = 256_000;
+  for (const row of rows ?? []) {
+    if (typeof row.turn_item_id !== "string" || typeof row.updated_at !== "string") continue;
+    const parsed = t3Tool.safeParse(parseJson(row.payload_json));
+    if (!parsed.success) continue;
+    const data = parsed.data;
+    const start = Date.parse(data.startedAt ?? row.updated_at);
+    if (!Number.isFinite(start)) continue;
+    const timestamp = new Date(start).toISOString();
+    if (timestamp < earliest) continue;
+    const tool = transcriptToolDetail(row.type, data);
+    if (!tool) continue;
+    const callId = `t3:${createHash("sha256").update(row.turn_item_id).digest("hex")}`;
+    const base = { type: "tool_call" as const, callId, ...tool };
+    const canceled = row.status === "cancelled" || row.status === "interrupted";
+    const failed = row.status === "failed" || data.outputIndicatesFailure || !!data.exitCode;
+    const item: ToolCallTimelineItem =
+      failed && !canceled
+        ? { ...base, status: "failed", error: data.title?.slice(0, 1_024) || "T3 tool failed." }
+        : { ...base, status: canceled ? "canceled" : "completed", error: null };
+    budget -= JSON.stringify(item).length;
+    if (budget < 0) break;
+    tools.push({ timestamp, item });
+  }
+  return tools.toReversed();
+}
+
+function readTranscriptEntry(
+  message: Record<string, unknown>,
+  remaining: number,
+): T3TranscriptEntry | undefined {
   const { role, created_at: createdAt } = message;
   const parsed = transcriptMessage.safeParse(parseJson(message.payload_json));
   const timestamp = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
-  if (
-    (role !== "user" && role !== "assistant") ||
-    !parsed.success ||
-    !parsed.data.text.trim() ||
-    !Number.isFinite(timestamp)
-  )
+  if ((role !== "user" && role !== "assistant") || !parsed.success || !Number.isFinite(timestamp))
     return undefined;
+  const attachments: unknown[] =
+    role === "user" && Array.isArray(parsed.data.attachments) ? parsed.data.attachments : [];
+  const text = parsed.data.text.slice(0, Math.min(128_000, remaining));
+  if (!text.trim() && attachments.length === 0) return undefined;
   return {
     role,
-    text: parsed.data.text.slice(0, Math.min(128_000, remaining)),
+    text,
     timestamp: new Date(timestamp).toISOString(),
-  } satisfies { role: "user" | "assistant"; text: string; timestamp: string };
+    ...(attachments.length ? { attachments } : {}),
+  };
+}
+
+export async function indexT3TranscriptAttachments(stateDir: string) {
+  const directory = path.join(stateDir, "attachments");
+  const files = new Map<string, string[]>();
+  if (!(await localEntry(directory))?.isDirectory()) return files;
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const ext = path.extname(entry.name);
+    const id = entry.name.slice(0, -ext.length);
+    if (!entry.isFile() || !/^\.[a-z0-9]{1,10}$/i.test(ext) || ext === ".part") continue;
+    const candidates = files.get(id) ?? [];
+    candidates.push(path.join(directory, entry.name));
+    files.set(id, candidates);
+  }
+  return files;
+}
+
+export async function readT3TranscriptAttachment(
+  files: ReadonlyMap<string, readonly string[]>,
+  raw: unknown,
+  remainingBytes: number,
+): Promise<{ metadata: T3Attachment; bytes: Buffer } | undefined> {
+  const parsed = t3Attachment.safeParse(raw);
+  if (!parsed.success || parsed.data.sizeBytes > remainingBytes) return;
+  const metadata = parsed.data;
+  const candidates = files.get(metadata.id);
+  if (!candidates || candidates.length !== 1) return;
+  const filename = candidates[0]!;
+  if (!(await localEntry(filename))?.isFile()) return;
+  const flags = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
+  const file = await open(filename, flags);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size !== metadata.sizeBytes) return;
+    const bytes = Buffer.alloc(info.size);
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+    return bytesRead === bytes.length ? { metadata, bytes } : undefined;
+  } finally {
+    await file.close();
+  }
 }
 
 function parseJson(value: unknown): unknown {

@@ -73,10 +73,12 @@ running session to use the new key.
 To bring over resumable history, run the import with `--with-history` while the local Paseo daemon
 is running. Paseo reads T3's `statev2.sqlite`, copies the native AGY records into the corresponding
 profiles, and loads each session with its original working directory. If only the T3 conversation
-is available, Paseo imports its saved user and assistant text into a new native session. Your
-first message carries the imported context. Existing native records and imported Paseo chats are
-preserved on retry. The command reports unavailable profiles and working directories. For a
-bridged chat already in Paseo, you can hand off from **Antigravity (via T3)** in the chat.
+is available, Paseo imports its saved messages, readable user attachments, and recent shell, edit,
+and dynamic tool records into a new native session. Your first message carries the imported
+context and references the copied files. The import limits attachments to 50 MiB per conversation.
+Existing native records and imported Paseo chats are preserved on retry. The command reports
+unavailable files, profiles, and working directories. For a bridged chat already in Paseo, you can
+hand off from **Antigravity (via T3)** in the chat.
 
 In a linked Git worktree, a completed native turn can record a checkpoint for changed files.
 Use the latest checkpoint's prompt to rewind files while the worktree still matches the

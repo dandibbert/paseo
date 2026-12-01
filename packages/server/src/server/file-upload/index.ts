@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { appendFile, mkdir, open, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
 
 import { FileTransferOpcode, type FileTransferFrame } from "@getpaseo/protocol/binary-frames/index";
@@ -11,6 +11,27 @@ import type { FileUploadRequest, FileUploadResponse } from "../messages.js";
 export const MAX_UPLOADED_IMAGE_BYTES = 50 * 1024 * 1024;
 const READ_UPLOAD_OPEN_FLAGS =
   process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
+
+export async function validateUploadedFileReference(
+  paseoHome: string,
+  file: UploadedFileAttachment,
+): Promise<void> {
+  const error = () => new Error("A T3 transcript attachment is missing from Paseo uploads.");
+  if (!/^upload_[a-f0-9-]{36}$/.test(file.id) || sanitizeFileName(file.fileName) !== file.fileName)
+    throw error();
+  const directory = join(paseoHome, "uploads");
+  const expected = join(directory, file.id, file.fileName);
+  if (file.path !== expected) throw error();
+  const [root, canonical, info] = await Promise.all([
+    realpath(directory),
+    realpath(expected),
+    lstat(expected),
+  ]).catch(() => {
+    throw error();
+  });
+  if (canonical !== join(root, file.id, file.fileName) || !info.isFile() || info.size !== file.size)
+    throw error();
+}
 
 export interface ResolvedUploadedImageFile {
   bytes: Buffer;

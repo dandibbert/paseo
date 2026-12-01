@@ -34,7 +34,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
 import { startProviderSwitchTurn } from "./agent/provider-switch-turn.js";
-import { writeUploadedImage } from "./file-upload/index.js";
+import { validateUploadedFileReference, writeUploadedImage } from "./file-upload/index.js";
 import {
   isDaemonBackgroundWorkItem,
   type AgentBackgroundWorkItem,
@@ -5705,6 +5705,13 @@ export class Session {
           throw new Error(
             "T3 transcripts require a native Antigravity account and a valid import ID.",
           );
+        for (const message of normalized.antigravityTranscript.messages) {
+          if (message.role !== "user" && message.attachments?.length)
+            throw new Error("T3 imports support attachments on user messages.");
+          for (const file of message.attachments ?? []) {
+            await validateUploadedFileReference(this.paseoHome, file);
+          }
+        }
       }
       if (!normalized.cwd) {
         throw new Error("Import requires cwd from the selected provider session");
