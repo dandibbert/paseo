@@ -120,6 +120,7 @@ export interface RegisteredProviderDefinition extends AgentProviderDefinition {
 
 export interface BuildProviderRegistryOptions {
   pluginProviders?: Record<string, RegisteredProviderDefinition>;
+  unavailablePluginBases?: ReadonlySet<string>;
   runtimeSettings?: AgentProviderRuntimeSettingsMap;
   providerOverrides?: Record<string, ProviderOverride>;
   workspaceGitService?: Pick<WorkspaceGitService, "resolveRepoRoot">;
@@ -553,6 +554,8 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     setModel: inner.setModel?.bind(inner),
     setThinkingOption: inner.setThinkingOption?.bind(inner),
     applyOptions: inner.applyOptions?.bind(inner),
+    rebuildConversation: inner.rebuildConversation?.bind(inner),
+    conversationRebuildId: inner.conversationRebuildId?.bind(inner),
     revertConversation: inner.revertConversation?.bind(inner),
     revertFiles: inner.revertFiles?.bind(inner),
     revertBoth: inner.revertBoth?.bind(inner),
@@ -931,10 +934,71 @@ function buildResolvedBuiltinProviders(
   return resolvedProviders;
 }
 
+function resolveCustomAcpProvider(
+  providerId: string,
+  override: ProviderOverride,
+): ResolvedProvider {
+  if (!override.command || !isNonEmptyStringArray(override.command)) {
+    throw new Error(`ACP provider '${providerId}' requires a command`);
+  }
+  // Capture command in const for closure - TypeScript can't track type refinement inside closures
+  const command = override.command;
+
+  return {
+    definition: createDerivedDefinition(
+      providerId,
+      {
+        id: providerId,
+        label: override.label ?? providerId,
+        description: override.description ?? "Custom ACP provider",
+        defaultModeId: null,
+        modes: [],
+      },
+      override,
+    ),
+    runtimeSettings: toRuntimeSettings(override),
+    profileModels: override.models ?? [],
+    additionalModels: override.additionalModels ?? [],
+    profileModelsAreAdditive: false,
+    enabled: override.enabled !== false,
+    derivedFromProviderId: null,
+    providerOptions: configuredProviderOptions(override),
+    createBaseClient: (logger) => {
+      const acpOptions = {
+        logger,
+        command,
+        env: override.env,
+        providerId,
+        label: override.label ?? providerId,
+      };
+      if (providerId === "cursor") {
+        return new CursorACPAgentClient(acpOptions);
+      }
+      if (providerId === "kimi") {
+        return new KimiACPAgentClient(acpOptions);
+      }
+      if (providerId === "kiro") {
+        return new KiroACPAgentClient(acpOptions);
+      }
+      if (providerId === "traecli") {
+        return new TraeACPAgentClient(acpOptions);
+      }
+      return new GenericACPAgentClient(acpOptions);
+    },
+    contract:
+      providerId === HUB_E2E_PROVIDER_ID ? HUB_E2E_PROVIDER_CONTRACT : CUSTOM_ACP_PROVIDER_CONTRACT,
+  };
+}
+
 function addDerivedProviders(
   resolvedProviders: Map<string, ResolvedProvider>,
   providerOverrides: Record<string, ProviderOverride>,
   options: Pick<BuildProviderRegistryOptions, "managedProcesses" | "openCodeBridge">,
+  pluginBases: ReadonlyMap<
+    string,
+    { definition: RegisteredProviderDefinition; base: ResolvedProvider }
+  >,
+  unavailablePluginBases?: ReadonlySet<string>,
 ): void {
   for (const [providerId, override] of Object.entries(providerOverrides)) {
     if (resolvedProviders.has(providerId) || BUILTIN_PROVIDER_IDS.includes(providerId)) {
@@ -947,64 +1011,15 @@ function addDerivedProviders(
     }
 
     if (override.extends === "acp") {
-      if (!override.command || !isNonEmptyStringArray(override.command)) {
-        throw new Error(`ACP provider '${providerId}' requires a command`);
-      }
-      // Capture command in const for closure - TypeScript can't track type refinement inside closures
-      const command = override.command;
-
-      resolvedProviders.set(providerId, {
-        definition: createDerivedDefinition(
-          providerId,
-          {
-            id: providerId,
-            label: override.label ?? providerId,
-            description: override.description ?? "Custom ACP provider",
-            defaultModeId: null,
-            modes: [],
-          },
-          override,
-        ),
-        runtimeSettings: toRuntimeSettings(override),
-        profileModels: override.models ?? [],
-        additionalModels: override.additionalModels ?? [],
-        profileModelsAreAdditive: false,
-        enabled: override.enabled !== false,
-        derivedFromProviderId: null,
-        providerOptions: configuredProviderOptions(override),
-        createBaseClient: (logger) => {
-          const acpOptions = {
-            logger,
-            command,
-            env: override.env,
-            providerId,
-            label: override.label ?? providerId,
-          };
-          if (providerId === "cursor") {
-            return new CursorACPAgentClient(acpOptions);
-          }
-          if (providerId === "kimi") {
-            return new KimiACPAgentClient(acpOptions);
-          }
-          if (providerId === "kiro") {
-            return new KiroACPAgentClient(acpOptions);
-          }
-          if (providerId === "traecli") {
-            return new TraeACPAgentClient(acpOptions);
-          }
-          return new GenericACPAgentClient(acpOptions);
-        },
-        contract:
-          providerId === HUB_E2E_PROVIDER_ID
-            ? HUB_E2E_PROVIDER_CONTRACT
-            : CUSTOM_ACP_PROVIDER_CONTRACT,
-      });
+      resolvedProviders.set(providerId, resolveCustomAcpProvider(providerId, override));
       continue;
     }
 
     const baseProviderId = override.extends;
-    const baseProvider = resolvedProviders.get(baseProviderId);
+    const pluginBase = pluginBases.get(baseProviderId);
+    const baseProvider = resolvedProviders.get(baseProviderId) ?? pluginBase?.base;
     if (!baseProvider) {
+      if (unavailablePluginBases?.has(baseProviderId)) continue;
       throw new Error(
         `Custom provider '${providerId}' extends unknown provider '${baseProviderId}'`,
       );
@@ -1015,7 +1030,8 @@ function addDerivedProviders(
       toRuntimeSettings(override),
     );
     const baseDefinition = baseProvider.definition;
-    const baseFactory = getProviderClientFactory(baseProviderId);
+    const baseFactory =
+      pluginBase?.definition.createClient ?? getProviderClientFactory(baseProviderId);
     const providerOptions = configuredProviderOptions(override) ?? baseProvider.providerOptions;
 
     resolvedProviders.set(providerId, {
@@ -1060,35 +1076,39 @@ export function buildProviderRegistry(
     },
     options?.isDev === true,
   );
+  const pluginBases = new Map<
+    string,
+    { definition: RegisteredProviderDefinition; base: ResolvedProvider }
+  >();
   for (const [provider, definition] of Object.entries(options?.pluginProviders ?? {})) {
     if (resolvedProviders.has(provider)) {
       throw new Error(`Plugin provider '${provider}' conflicts with a built-in provider`);
     }
     const override = providerOverrides[provider];
-    if (definition.requiresConfiguration && !override) continue;
-
     if (override?.extends) {
       logger.warn({ provider }, "Plugin provider shadowed by configured provider");
       continue;
     }
-    resolvedProviders.set(
-      provider,
-      resolveRegisteredProvider({
-        definition,
-        override,
-        runtimeSettings: runtimeSettings?.[provider],
-        createClient: definition.createClient,
-        contract: {
-          supportsExactMcpPreapproval: definition.supportsExactMcpPreapproval,
-          supportsLaunchWrap: definition.supportsLaunchWrap,
-        },
-      }),
-    );
+    const base = resolveRegisteredProvider({
+      definition,
+      override,
+      runtimeSettings: runtimeSettings?.[provider],
+      createClient: definition.createClient,
+      contract: {
+        supportsExactMcpPreapproval: definition.supportsExactMcpPreapproval,
+        supportsLaunchWrap: definition.supportsLaunchWrap,
+      },
+    });
+    pluginBases.set(provider, { definition, base });
+    if (!definition.requiresConfiguration || override) resolvedProviders.set(provider, base);
   }
-  addDerivedProviders(resolvedProviders, providerOverrides, {
-    managedProcesses: options?.managedProcesses,
-    openCodeBridge: options?.openCodeBridge,
-  });
+  addDerivedProviders(
+    resolvedProviders,
+    providerOverrides,
+    options ?? {},
+    pluginBases,
+    options?.unavailablePluginBases,
+  );
 
   return Object.fromEntries(
     [...resolvedProviders.entries()].map(([provider, resolved]) => [

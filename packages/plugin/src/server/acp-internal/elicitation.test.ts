@@ -629,6 +629,46 @@ describe("AcpFormElicitation.parse and respond", () => {
     });
   });
 
+  it("sorts numbered fields, validates numeric bounds and enforces a maximum choice count", () => {
+    const parsed = AcpFormElicitation.parse(
+      formRequest(
+        {
+          q10: {
+            type: "number",
+            title: "Ratio",
+            description: "Ratio to use",
+            minimum: 0,
+            maximum: 1,
+          },
+          q2: { type: "integer", title: "Count", description: "Count to use", minimum: 1 },
+          q1: {
+            type: "array",
+            title: "Options",
+            description: "Select options",
+            items: { enum: ["A", "B"] },
+            minItems: 1,
+            maxItems: 1,
+          },
+        },
+        { required: ["q1", "q2", "q10"] },
+      ),
+    );
+    expect(parsed?.request.input?.questions).toMatchObject([
+      { id: "q1" },
+      { id: "q2" },
+      { id: "q10" },
+    ]);
+    const submit = (Options: string, Count: string, Ratio: string) =>
+      parsed?.respond({ behavior: "allow", updatedInput: { answers: { Options, Count, Ratio } } });
+    expect(submit("A", "2", "0.5")).toEqual({
+      action: "accept",
+      content: { q1: ["A"], q2: 2, q10: 0.5 },
+    });
+    expect(submit("A, B", "2", "0.5")).toEqual({ action: "decline" });
+    expect(submit("A", "2.5", "0.5")).toEqual({ action: "decline" });
+    expect(submit("A", "2", "1.5")).toEqual({ action: "decline" });
+  });
+
   it.each([
     [
       "url mode",
@@ -649,8 +689,6 @@ describe("AcpFormElicitation.parse and respond", () => {
       } as CreateElicitationRequest,
     ],
     ["empty properties", formRequest({})],
-    ["number field", formRequest({ n: { type: "number", title: "Amount" } })],
-    ["integer field", formRequest({ count: { type: "integer", title: "Count" } })],
     ["unknown field type", formRequest({ meta: { type: "object" } })],
     ["empty string oneOf", formRequest({ c: { type: "string", oneOf: [] } })],
     [

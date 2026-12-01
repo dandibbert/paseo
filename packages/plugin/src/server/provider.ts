@@ -16,10 +16,13 @@ export const PROVIDER_CAPABILITIES = [
   "session.launch_wrap",
   "session.list",
   "session.metrics",
+  "session.info",
   "session.persistence",
   "session.revert.both",
   "session.revert.conversation",
+  "session.revert.rebuild",
   "session.revert.files",
+  "session.skills",
   "session.subsession",
   "session.unarchive",
   "permission",
@@ -229,6 +232,10 @@ export interface ProviderToolPolicy {
 
 export interface ProviderSessionConfig {
   cwd: string;
+  /** Upload storage owned by the host. */
+  uploadsDirectory?: string;
+  /** Context supplied by the host when it already owns the resumed session’s history. */
+  storedHistory?: string;
   env: Readonly<Record<string, string>>;
   systemPrompt?: string;
   mcpServers: Readonly<Record<string, ProviderMcpServerConfig>>;
@@ -412,6 +419,7 @@ export type ProviderInput =
       token: JsonValue;
       scope: "conversation" | "files" | "both";
     }
+  | { type: "session.skills"; requestId: string; sessionId: string; previewPath?: string }
   | { type: "session.archive"; requestId: string; persistence: ProviderPersistence }
   | { type: "session.unarchive"; requestId: string; persistence: ProviderPersistence }
   | { type: "session.can_stop_runtime"; requestId: string; sessionId: string }
@@ -589,7 +597,12 @@ export type ProviderPermissionResponse =
 export interface ProviderUsage {
   inputTokens?: number;
   cachedInputTokens?: number;
+  cacheCreationInputTokens?: number;
   outputTokens?: number;
+  reasoningTokens?: number;
+  usageScope?: "main_agent";
+  usageStatus?: "complete" | "partial";
+  hasSubagents?: boolean;
   totalCostUsd?: number;
   contextWindowMaxTokens?: number;
   contextWindowUsedTokens?: number;
@@ -700,12 +713,21 @@ type ProviderToolCallItem = ProviderTimelineIdentity & {
     | { status: "failed"; error: JsonValue }
   );
 
+export interface ProviderTimelineFile {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  path: string;
+}
+
 export type ProviderTimelineItem =
   | (ProviderTimelineIdentity & {
       type: "user_message";
       text: string;
       messageId?: string;
       clientMessageId?: string;
+      files?: ProviderTimelineFile[];
     })
   | (ProviderTimelineIdentity & { type: "assistant_message"; text: string; messageId?: string })
   | (ProviderTimelineIdentity & { type: "reasoning"; text: string })
@@ -744,7 +766,7 @@ export type ProviderEvent =
   | { type: "session.can_stop_runtime"; requestId: string; sessionId: string; canStop: boolean }
   | { type: "catalog"; requestId: string; catalog: ProviderCatalog }
   | { type: "sessions"; requestId: string; sessions: ProviderSessionSummary[] }
-  | { type: "request.completed"; requestId: string }
+  | { type: "request.completed"; requestId: string; data?: JsonValue }
   | { type: "request.failed"; requestId: string; error: ProviderError }
   | {
       type: "session.opened";
@@ -783,6 +805,7 @@ export type ProviderEvent =
       turnId: string;
       state: "started" | "completed" | "failed" | "canceled";
       error?: ProviderError;
+      usage?: ProviderUsage;
       /** Shown on the turn's footer. Read when `state` is `"completed"`. */
       metrics?: readonly ProviderMetric[];
     }
@@ -795,6 +818,12 @@ export type ProviderEvent =
        * `session.metrics` was negotiated: a Paseo that does not offer it rejects this event.
        */
       metrics: readonly ProviderMetric[];
+    }
+  | {
+      type: "session.info";
+      sessionId: string;
+      title?: string | null;
+      updatedAt?: string | null;
     }
   | { type: "session.config"; sessionId: string; config: ProviderConfigState }
   | { type: "session.commands"; sessionId: string; commands: ProviderCommand[] }
@@ -837,6 +866,8 @@ function requiredPromptCapabilities(prompt: ProviderPrompt): readonly ProviderCa
 
 export function requiredProviderCapabilities(input: ProviderInput): readonly ProviderCapability[] {
   switch (input.type) {
+    case "session.skills":
+      return ["session.skills"];
     case "session.can_stop_runtime":
       return ["session.can_stop_runtime"];
     case "request.cancel":
@@ -946,6 +977,8 @@ const sessionConfigSchema = z
     cwd: z.string(),
     env: z.record(z.string(), z.string()),
     systemPrompt: z.string().optional(),
+    uploadsDirectory: z.string().optional(),
+    storedHistory: z.string().optional(),
     mcpServers: z.record(z.string(), mcpServerSchema),
     toolPolicy: toolPolicySchema.optional(),
     model: z.string().optional(),
@@ -1151,6 +1184,14 @@ export const ProviderInputSchema: z.ZodType<ProviderInput> = z.discriminatedUnio
     .strip(),
   z
     .object({
+      type: z.literal("session.skills"),
+      requestId: idSchema,
+      sessionId: idSchema,
+      previewPath: z.string().optional(),
+    })
+    .strip(),
+  z
+    .object({
       type: z.literal("session.archive"),
       requestId: idSchema,
       persistence: persistenceSchema,
@@ -1299,6 +1340,11 @@ const usageSchema = z
   .object({
     inputTokens: z.number().optional(),
     cachedInputTokens: z.number().optional(),
+    cacheCreationInputTokens: z.number().optional(),
+    reasoningTokens: z.number().optional(),
+    usageScope: z.literal("main_agent").optional(),
+    usageStatus: z.enum(["complete", "partial"]).optional(),
+    hasSubagents: z.boolean().optional(),
     outputTokens: z.number().optional(),
     totalCostUsd: z.number().optional(),
     contextWindowMaxTokens: z.number().optional(),
@@ -1453,6 +1499,18 @@ const timelineItemSchema: z.ZodType<ProviderTimelineItem> = z.union([
       text: z.string(),
       messageId: z.string().optional(),
       clientMessageId: z.string().optional(),
+      files: z
+        .array(
+          z.object({
+            id: idSchema,
+            fileName: z.string(),
+            mimeType: z.string(),
+            size: z.number().int().nonnegative(),
+            path: z.string(),
+          }),
+        )
+        .max(16)
+        .optional(),
     })
     .strip(),
   z
@@ -1557,7 +1615,13 @@ export const ProviderEventSchema: z.ZodType<ProviderEvent> = z.discriminatedUnio
       ),
     })
     .strip(),
-  z.object({ type: z.literal("request.completed"), requestId: idSchema }).strip(),
+  z
+    .object({
+      type: z.literal("request.completed"),
+      requestId: idSchema,
+      data: z.json().optional(),
+    })
+    .strip(),
   z
     .object({ type: z.literal("request.failed"), requestId: idSchema, error: providerErrorSchema })
     .strip(),
@@ -1634,6 +1698,7 @@ export const ProviderEventSchema: z.ZodType<ProviderEvent> = z.discriminatedUnio
       state: z.enum(["started", "completed", "failed", "canceled"]),
       error: providerErrorSchema.optional(),
       metrics: z.array(metricSchema).optional(),
+      usage: usageSchema.optional(),
     })
     .strip(),
   z
@@ -1649,6 +1714,14 @@ export const ProviderEventSchema: z.ZodType<ProviderEvent> = z.discriminatedUnio
       type: z.literal("session.metrics"),
       sessionId: idSchema,
       metrics: z.array(metricSchema),
+    })
+    .strip(),
+  z
+    .object({
+      type: z.literal("session.info"),
+      sessionId: idSchema,
+      title: z.string().max(512).nullish(),
+      updatedAt: z.string().max(64).nullish(),
     })
     .strip(),
   z

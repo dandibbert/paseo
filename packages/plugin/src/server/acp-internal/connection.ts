@@ -1,7 +1,17 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  attachmentMarkdown,
+  describeResource,
+  storeContentAttachment,
+} from "./content-attachments.js";
+import { isAbsolute, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
 import { spawnProcess, terminateProcess } from "../process.js";
 import { Readable, Writable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   ClientSideConnection,
   CLIENT_METHODS,
@@ -13,6 +23,7 @@ import {
   type CreateElicitationRequest,
   type CreateElicitationResponse,
   type NewSessionResponse,
+  type PromptResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -26,6 +37,7 @@ import {
 import { z } from "zod";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type {
+  AcpChildSnapshot,
   AcpConfigAccess,
   AcpConfigChange,
   AcpConfigureContext,
@@ -33,10 +45,12 @@ import type {
   AcpToolCallSnapshot,
   AcpTransformer,
   AcpTurnEndContext,
+  AcpTurnObservation,
   AcpVendorUpdate,
   RunAcpProviderOptions,
 } from "../acp.js";
 import { AcpFormElicitation } from "./elicitation.js";
+import { readAcpTextFile } from "./read-text-file.js";
 import { standardToolCallDetail } from "./tool-call-detail.js";
 import {
   PROVIDER_PROTOCOL_VERSION,
@@ -55,6 +69,7 @@ import {
   type ProviderEvent,
   type ProviderInput,
   type ProviderLaunch,
+  type ProviderMetric,
   type ProviderModel,
   type ProviderPermissionResponse,
   type ProviderToolCallDetail,
@@ -101,6 +116,38 @@ interface AcpBoundarySession {
   mutationLane: Promise<void>;
 }
 
+function adapterCapabilities(
+  options: RunAcpProviderOptions,
+  agentCapabilities: AgentCapabilities,
+): ProviderCapability[] {
+  const supportedCapabilities: ProviderCapability[] = [...ADAPTER_CAPABILITIES];
+  if (options.transformers?.some((transformer) => transformer.skills))
+    supportedCapabilities.push("session.skills");
+  if (options.acpOptions?.goalCommand) supportedCapabilities.push("session.metrics");
+  // A connector stream has no process of its own to wrap.
+  if (options.command) supportedCapabilities.push("session.launch_wrap");
+  if (agentCapabilities.promptCapabilities?.image) {
+    supportedCapabilities.push("prompt.image");
+  }
+  if (agentCapabilities.sessionCapabilities?.list) {
+    supportedCapabilities.push("session.list");
+  }
+  if (
+    agentCapabilities.loadSession ||
+    (options.acpOptions?.preferResume && agentCapabilities.sessionCapabilities?.resume != null)
+  ) {
+    supportedCapabilities.push("session.persistence");
+    if (options.acpOptions?.rebuildConversation) {
+      supportedCapabilities.push("session.revert.conversation", "session.revert.rebuild");
+    }
+  }
+  const { deferTurnOnRunningTools, steerWithPrompt } = options.acpOptions ?? {};
+  if (deferTurnOnRunningTools || steerWithPrompt) {
+    supportedCapabilities.push("prompt.steer");
+  }
+  return supportedCapabilities;
+}
+
 export async function createAcpProviderConnection(
   options: RunAcpProviderOptions,
   request: ProviderConnectRequest,
@@ -117,21 +164,8 @@ export async function createAcpProviderConnection(
     env: {},
     emit: () => undefined,
   });
-  const supportedCapabilities: ProviderCapability[] = [...ADAPTER_CAPABILITIES];
-  // A connector stream has no process of its own to wrap.
-  if (options.command) supportedCapabilities.push("session.launch_wrap");
-  if (probe.agentCapabilities.promptCapabilities?.image) {
-    supportedCapabilities.push("prompt.image");
-  }
-  if (probe.agentCapabilities.sessionCapabilities?.list) {
-    supportedCapabilities.push("session.list");
-  }
-  if (probe.agentCapabilities.loadSession) {
-    supportedCapabilities.push("session.persistence");
-  }
-  if (options.acpOptions?.deferTurnOnRunningTools) {
-    supportedCapabilities.push("prompt.steer");
-  }
+  const supportedCapabilities = adapterCapabilities(options, probe.agentCapabilities);
+  if (options.acpOptions?.nativeSessionInfo) supportedCapabilities.push("session.info");
   const capabilities = negotiateProviderCapabilities(request.capabilities, supportedCapabilities);
   const listeners = new Set<(event: ProviderEvent) => void>();
   const sessions = new Map<string, AcpBoundarySession>();
@@ -337,7 +371,7 @@ async function dispatch(
       return;
     }
     case "session.permission":
-      requireSession(state, input.sessionId).runtime.respondToPermission(
+      await requireSession(state, input.sessionId).runtime.respondToPermission(
         input.permissionId,
         input.response,
       );
@@ -348,6 +382,15 @@ async function dispatch(
       state.emit({ type: "request.completed", requestId: input.requestId });
       return;
     }
+    case "session.skills": {
+      const data = await requireSession(state, input.sessionId).runtime.skills(
+        input.previewPath,
+        signal,
+      );
+      if (!signal.aborted)
+        state.emit({ type: "request.completed", requestId: input.requestId, data });
+      return;
+    }
     case "session.close": {
       const session = requireSession(state, input.sessionId);
       state.sessions.delete(input.sessionId);
@@ -356,9 +399,14 @@ async function dispatch(
       state.emit({ type: "request.completed", requestId: input.requestId });
       return;
     }
+    case "session.revert": {
+      const session = requireSession(state, input.sessionId);
+      await mutateSession(session, () => session.runtime.rebuildConversation(input.token));
+      state.emit({ type: "request.completed", requestId: input.requestId });
+      return;
+    }
     case "session.archive":
     case "session.unarchive":
-    case "session.revert":
       state.emit({
         type: "request.failed",
         requestId: input.requestId,
@@ -514,7 +562,7 @@ async function openSession(
     state.emit({ type: "session.ready", requestId: input.requestId, sessionId: input.sessionId });
   } catch (error) {
     await runtime.close();
-    throw error;
+    throw runtime.diagnosticError(error);
   }
 }
 
@@ -552,6 +600,7 @@ type InterruptResult = { retired: false } | { retired: true; error?: ProviderErr
 interface PendingToolPermission {
   kind: "tool";
   request: RequestPermissionRequest;
+  select?(response: ProviderPermissionResponse): string | undefined;
   turnId: string | undefined;
   resolve(response: RequestPermissionResponse): void;
 }
@@ -577,6 +626,15 @@ interface DeferredTurnState {
 
 type DeferredReplyState = "idle" | "open" | "settled_with_open_tools" | "settled";
 
+type NativeSessionSetup = Parameters<ClientSideConnection["newSession"]>[0];
+
+interface PromptOutcome {
+  stopReason?: string;
+  error?: ProviderError;
+  continueWith?: string;
+  metrics?: readonly ProviderMetric[];
+}
+
 interface ActivePrompt {
   turnId: string;
   settled: Promise<void>;
@@ -584,11 +642,24 @@ interface ActivePrompt {
   retired: boolean;
   wirePromptsInFlight: number;
   wirePromptLane: Promise<void>;
+  dispatchLane: Promise<void>;
+  primaryDispatched: boolean;
+  finalizing: boolean;
   lastPromptResponseWireSeq: number | null;
   crossedEndTurn: boolean;
   replyState: DeferredReplyState;
   deferred: DeferredTurnState | null;
   lastAssistantMessage?: string;
+  foregroundSteer?: PromptOutcome;
+  promptUsage?: Pick<ProviderUsage, "inputTokens" | "outputTokens" | "cachedInputTokens">;
+  metrics?: readonly ProviderMetric[];
+  goal?: string;
+  detailedUsage?: {
+    reasoning: number | undefined;
+    cachedWrite: number | undefined;
+    partial: boolean;
+    hasSubagents?: boolean;
+  };
 }
 
 const DEFAULT_DEFERRED_SETTLE_DELAY_MS = 500;
@@ -600,6 +671,11 @@ const EXTRA_SESSION_SCAN_BUDGET_MS = 2_000;
 // its Auto Accept toggle as this setting on agents that later moved to a bundled ACP provider.
 const LEGACY_AUTO_ACCEPT_SETTING = "auto_accept";
 const DEFAULT_DEFERRED_QUIET_LIMIT_MS = 120_000;
+
+interface ChildMonitor {
+  reader: NonNullable<ReturnType<NonNullable<AcpTransformer["childWork"]>>>;
+  deadline: number;
+}
 
 interface AcpToolCallState {
   source: AcpToolCallSnapshot;
@@ -664,7 +740,31 @@ class AcpRuntime {
   private readonly sessionUpdateWireSeqs: number[] = [];
   private autoAccept = false;
   private activePrompt: ActivePrompt | null = null;
+  private readyForAutonomousTurns = false;
+  private supportsMetrics = false;
   private lastUsage: ProviderUsage = {};
+  private replayUserMessage?: Extract<ProviderTimelineItem, { type: "user_message" }>;
+  private nativeMediaBudget = 64;
+  private sessionInfo: { title?: string | null; updatedAt?: string | null } = {};
+  private supportsSessionInfo = false;
+  private lastWireAt = performance.now();
+  private uploadsDirectory?: string;
+  private fileReadRoots: string[] = [];
+  private readonly uploadedFiles = new Set<string>();
+  private extraDirectories: readonly string[] = [];
+  private recoveryContext: string | undefined;
+  private storedHistory?: string;
+  private restartSession?: () => Promise<void>;
+  private brokenSession?: ProviderError;
+  private conversationRebuild?: { id: string; context?: string };
+  private stderrTail = "";
+  private readonly childMonitors = new Map<string, ChildMonitor>();
+  private readonly childHistory = new Map<
+    string,
+    { toolCallId: string; state?: AcpChildSnapshot["state"]; items: Map<string, string> }
+  >();
+  private childPoll?: ReturnType<typeof setTimeout>;
+  private childReadInProgress = false;
 
   static async start(options: StartRuntimeOptions): Promise<AcpRuntime> {
     options.signal?.throwIfAborted();
@@ -692,7 +792,6 @@ class AcpRuntime {
         stdio: "pipe",
       });
       spawnFailure = new Promise<never>((_resolve, reject) => child!.once("error", reject));
-      child.stderr.on("data", () => undefined);
       const output = Writable.toWeb(child.stdin) as unknown as Parameters<typeof ndJsonStream>[0];
       const rawInput = Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>;
       const input = observePartialWireReads(rawInput, () => onPartialWireRead?.()) as Parameters<
@@ -716,7 +815,10 @@ class AcpRuntime {
         runtime.call(
           runtime.connection.initialize({
             protocolVersion: PROTOCOL_VERSION,
-            clientCapabilities: { elicitation: { form: {} } },
+            clientCapabilities: {
+              elicitation: { form: {} },
+              ...(options.options.acpOptions?.readTextFile ? { fs: { readTextFile: true } } : {}),
+            },
             clientInfo: options.clientInfo ?? DEFAULT_CLIENT_INFO,
           }),
         ),
@@ -732,7 +834,7 @@ class AcpRuntime {
     } catch (error) {
       await runtime.close();
       options.signal?.throwIfAborted();
-      throw error;
+      throw runtime.diagnosticError(error);
     } finally {
       options.signal?.removeEventListener("abort", closeOnAbort);
     }
@@ -751,6 +853,20 @@ class AcpRuntime {
     this.emit = options.emit;
     this.transformers = options.options.transformers ?? [];
     const client: Client = {
+      ...(options.options.acpOptions?.readTextFile
+        ? {
+            readTextFile: (request) => {
+              if (
+                this.closing ||
+                !this.nativeSessionId ||
+                request.sessionId !== this.nativeSessionId
+              ) {
+                throw new Error("ACP file read does not match the open session");
+              }
+              return readAcpTextFile(request, this.fileReadRoots, this.uploadedFiles);
+            },
+          }
+        : {}),
       requestPermission: (request) => this.requestPermission(request),
       createElicitation: (request) => this.createElicitation(request),
       sessionUpdate: (notification) => {
@@ -767,6 +883,9 @@ class AcpRuntime {
       ),
     );
     if (!child) void this.connection.closed.then(() => this.handleUnexpectedTransportClose());
+    child?.stderr.on("data", (chunk: Buffer) => {
+      this.stderrTail = (this.stderrTail + chunk.subarray(-8192).toString("utf8")).slice(-8192);
+    });
     child?.on("error", (error) => {
       const message = describeError(error);
       this.processFailed = true;
@@ -793,6 +912,14 @@ class AcpRuntime {
     });
   }
 
+  diagnosticError(error: unknown): unknown {
+    for (const transformer of this.transformers) {
+      const diagnostic = transformer.diagnostic?.(this.stderrTail);
+      if (diagnostic) return new Error(diagnostic, { cause: error });
+    }
+    return error;
+  }
+
   isUsable(): boolean {
     if (this.closing || this.processFailed) return false;
     if (this.child && (this.child.exitCode !== null || this.child.signalCode !== null))
@@ -813,47 +940,16 @@ class AcpRuntime {
     connectionCapabilities: readonly ProviderCapability[],
     isConnectionClosed: () => boolean,
   ): Promise<readonly ProviderCapability[]> {
-    const mcpServers = toAcpMcpServers(input.config);
-    this.mcpServerNames = mcpServers.map((server) => server.name);
-    let nativeSessionId = readNativeSessionId(input.persistence);
-    const metadata: Record<string, unknown> = {};
-    for (const transformer of this.transformers) {
-      const prepared = transformer.sessionOpen?.({
-        persistence: input.persistence,
-        systemPrompt: input.config.systemPrompt,
-        agentMetadata: jsonValue(this.agentCapabilities._meta ?? null),
-      });
-      nativeSessionId ??= prepared?.sessionId ?? null;
-      Object.assign(metadata, prepared?.metadata);
-    }
-    const meta = Object.keys(metadata).length > 0 ? metadata : undefined;
-    let response: Pick<NewSessionResponse, "modes" | "configOptions">;
-    if (nativeSessionId) {
-      // ACP agents replay the loaded session's updates before session/load resolves,
-      // so the native id must be registered first for them to pass the session filter.
-      this.nativeSessionId = nativeSessionId;
-      this.replayWindow = input.history === "replay" ? "replay" : "skip";
-      response = await this.call(
-        this.connection.loadSession({
-          sessionId: nativeSessionId,
-          cwd: input.config.cwd,
-          mcpServers,
-          ...(meta ? { _meta: meta } : {}),
-        }),
-      );
-      await this.drainNotifications();
-      if (!this.options.options.acpOptions?.loadReplayQuietPeriodMs) this.replayWindow = null;
-    } else {
-      const newSession = await this.call(
-        this.connection.newSession({
-          cwd: input.config.cwd,
-          mcpServers,
-          ...(meta ? { _meta: meta } : {}),
-        }),
-      );
-      response = newSession;
-      this.nativeSessionId = newSession.sessionId;
-    }
+    this.supportsMetrics = connectionCapabilities.includes("session.metrics");
+    this.supportsSessionInfo = connectionCapabilities.includes("session.info");
+    this.uploadsDirectory = input.config.uploadsDirectory;
+    this.storedHistory = input.config.storedHistory;
+    this.restoreConversationRebuild(input.persistence);
+    const { setup, nativeSessionId } = this.sessionSetup(input);
+    this.restartSession = () => this.restartNativeSession(setup, input.config);
+    const response = nativeSessionId
+      ? await this.loadNativeSession(nativeSessionId, setup, input.history)
+      : await this.startNativeSession(setup);
     this.modes = response.modes ?? null;
     this.configOptions = response.configOptions ?? [];
     await this.applyInitialConfig(input.config);
@@ -871,13 +967,211 @@ class AcpRuntime {
       sessionId: input.sessionId,
       capabilities: sessionCapabilities,
       restoration: "core",
-      persistence: nativePersistence(this.nativeSessionId),
+      persistence: this.sessionPersistence(),
       title: input.config.title,
       cwd: input.config.cwd,
     });
     this.emitConfig();
     await this.finishSessionOpen(isConnectionClosed);
+    this.readyForAutonomousTurns = true;
+    this.emitSessionInfo();
     return sessionCapabilities;
+  }
+
+  private sessionPersistence(): ProviderPersistence {
+    const rebuild = this.conversationRebuild;
+    if (!rebuild) return nativePersistence(this.nativeSessionId);
+    return {
+      version: 1,
+      data: {
+        sessionId: this.nativeSessionId,
+        rewindId: rebuild.id,
+        rewindContext: rebuild.context ?? null,
+      },
+    };
+  }
+
+  private restoreConversationRebuild(persistence: ProviderPersistence | undefined): void {
+    if (!this.options.options.acpOptions?.rebuildConversation) return;
+    const rebuilt = z
+      .object({ rewindId: z.uuid(), rewindContext: z.string().max(100000).nullable() })
+      .safeParse(persistence?.data).data;
+    if (rebuilt) {
+      this.conversationRebuild = {
+        id: rebuilt.rewindId,
+        context: rebuilt.rewindContext ?? undefined,
+      };
+      this.recoveryContext = this.conversationRebuild.context;
+    }
+  }
+
+  async rebuildConversation(token: JsonValue): Promise<void> {
+    const input = z.object({ rewindId: z.uuid(), context: z.string().max(100000) }).parse(token);
+    if (this.activePrompt) await this.activePrompt.settled;
+    if (this.activePrompt || !this.restartSession || this.closing || this.processFailed)
+      throw new Error("Antigravity session is not idle");
+    await this.restartSession();
+    this.storedHistory = undefined;
+    this.brokenSession = undefined;
+    this.recoveryContext = input.context || undefined;
+    this.conversationRebuild = { id: input.rewindId, context: this.recoveryContext };
+    this.emitPersistence();
+  }
+
+  private emitPersistence(): void {
+    this.emit({
+      type: "session.persistence",
+      sessionId: this.options.boundarySessionId,
+      persistence: this.sessionPersistence(),
+    });
+  }
+
+  private sessionSetup(input: Extract<ProviderInput, { type: "session.open" }>) {
+    const mcpServers = toAcpMcpServers(input.config);
+    this.mcpServerNames = mcpServers.map((server) => server.name);
+    let nativeSessionId = readNativeSessionId(input.persistence);
+    const metadata: Record<string, unknown> = {};
+    for (const transformer of this.transformers) {
+      const prepared = transformer.sessionOpen?.({
+        persistence: input.persistence,
+        systemPrompt: input.config.systemPrompt,
+        agentMetadata: jsonValue(this.agentCapabilities._meta ?? null),
+      });
+      nativeSessionId ??= prepared?.sessionId ?? null;
+      Object.assign(metadata, prepared?.metadata);
+    }
+    const meta = Object.keys(metadata).length > 0 ? metadata : undefined;
+    this.configureAdditionalDirectories(input.config);
+    this.fileReadRoots = [input.config.cwd, ...this.extraDirectories];
+    const setup = {
+      cwd: input.config.cwd,
+      mcpServers,
+      ...(meta ? { _meta: meta } : {}),
+      ...(this.extraDirectories.length
+        ? { additionalDirectories: [...this.extraDirectories] }
+        : {}),
+    };
+    return { setup, nativeSessionId };
+  }
+
+  private configureAdditionalDirectories(config: ProviderSessionConfig): void {
+    const directoriesKey = this.options.options.acpOptions?.additionalDirectoriesSetting;
+    const configuredDirectories = directoriesKey ? config.settings[directoriesKey] : undefined;
+    if (configuredDirectories !== undefined) {
+      if (
+        !Array.isArray(configuredDirectories) ||
+        !configuredDirectories.every(
+          (entry): entry is string => typeof entry === "string" && isAbsolute(entry),
+        )
+      ) {
+        throw new Error("ACP additionalDirectories requires absolute paths");
+      }
+      if (
+        configuredDirectories.length > 0 &&
+        this.agentCapabilities.sessionCapabilities?.additionalDirectories == null
+      ) {
+        throw new Error("This ACP agent does not support additional workspace directories");
+      }
+      this.extraDirectories = [...new Set(configuredDirectories)].filter(
+        (entry) => entry !== config.cwd,
+      );
+    }
+  }
+
+  private async startNativeSession(setup: NativeSessionSetup): Promise<NewSessionResponse> {
+    const session = await this.call(this.connection.newSession(setup));
+    this.nativeSessionId = session.sessionId;
+    return session;
+  }
+
+  private async restartNativeSession(
+    setup: NativeSessionSetup,
+    initialConfig: ProviderSessionConfig,
+  ) {
+    const current = toProviderConfigState(this.modes, this.configOptions);
+    const config = {
+      ...initialConfig,
+      model: current.model,
+      mode: this.autoAccept
+        ? this.options.options.acpOptions?.autoAcceptMode?.mode.id
+        : current.mode,
+      thinkingOption: current.thinkingOption,
+      settings: Object.fromEntries(
+        (current.settings ?? []).flatMap((setting) =>
+          setting.value === null ? [] : [[setting.id, setting.value]],
+        ),
+      ),
+    };
+    const previous = {
+      id: this.nativeSessionId,
+      modes: this.modes,
+      config: this.configOptions,
+      autoAccept: this.autoAccept,
+    };
+    const previousInfo = this.sessionInfo;
+    const session = await this.startNativeSession(setup);
+    this.sessionInfo = { title: null, updatedAt: null };
+    this.replayWindow = "skip";
+    this.modes = session.modes ?? null;
+    this.configOptions = session.configOptions ?? [];
+    try {
+      await this.applyInitialConfig(config);
+    } catch (error) {
+      this.nativeSessionId = previous.id;
+      this.sessionInfo = previousInfo;
+      this.modes = previous.modes;
+      this.configOptions = previous.config;
+      this.autoAccept = previous.autoAccept;
+      await this.closeNativeSession(session.sessionId);
+      throw error;
+    } finally {
+      this.replayWindow = null;
+    }
+    if (previous.id && previous.id !== session.sessionId)
+      await this.closeNativeSession(previous.id);
+    this.closeObservedChildren();
+    this.messages.clear();
+    this.replayUserMessage = undefined;
+    this.toolCalls.clear();
+    this.liveOpenToolIds.clear();
+    this.canceledToolCallIds.clear();
+    this.emitConfig();
+    this.emitSessionInfo();
+  }
+
+  private async loadNativeSession(
+    nativeSessionId: string,
+    setup: NativeSessionSetup,
+    history: "replay" | "skip",
+  ): Promise<Pick<NewSessionResponse, "modes" | "configOptions">> {
+    let response: Pick<NewSessionResponse, "modes" | "configOptions">;
+    // ACP agents replay the loaded session's updates before session/load resolves,
+    // so the native id must be registered first for them to pass the session filter.
+    this.nativeSessionId = nativeSessionId;
+    this.replayWindow = history === "replay" ? "replay" : "skip";
+    const request = { ...setup, sessionId: nativeSessionId };
+    const resume =
+      (history === "skip" || this.storedHistory !== undefined) &&
+      this.options.options.acpOptions?.preferResume &&
+      this.agentCapabilities.sessionCapabilities?.resume != null;
+    if (resume) this.replayWindow = "skip";
+    try {
+      response = await this.call(
+        resume ? this.connection.resumeSession(request) : this.connection.loadSession(request),
+      );
+    } catch (error) {
+      const context =
+        history === "skip" || this.storedHistory !== undefined
+          ? await this.recoverContext({ message: describeError(error) })
+          : undefined;
+      if (context === undefined) throw error;
+      this.replayWindow = null;
+      response = await this.startNativeSession(setup);
+      this.recoveryContext = context;
+    }
+    await this.drainNotifications();
+    if (!this.options.options.acpOptions?.loadReplayQuietPeriodMs) this.replayWindow = null;
+    return response;
   }
 
   private async finishSessionOpen(isConnectionClosed: () => boolean): Promise<void> {
@@ -889,6 +1183,7 @@ class AcpRuntime {
       await this.waitForLoadReplay(quietPeriod, isConnectionClosed);
       this.replayWindow = "skip";
     }
+    this.flushReplayUserMessage();
     if (this.processFailed && !isConnectionClosed()) {
       throw new Error(this.processFailureMessage ?? "ACP process exited during session open");
     }
@@ -949,7 +1244,7 @@ class AcpRuntime {
       throw new Error("ACP session is closed");
     }
     if (input.prompt.delivery === "steer") {
-      this.steerDeferredPrompt(input);
+      await this.steerPrompt(input);
       return;
     }
     const active = this.activePrompt;
@@ -973,7 +1268,7 @@ class AcpRuntime {
         throw new Error("ACP session is closed");
       }
     }
-    const prompt = toAcpPrompt(input.prompt);
+    const prompt = await this.encodePrompt(input.prompt);
     this.replayWindow = null;
     const turnId = `acp:${input.prompt.clientMessageId}`;
     this.fallbackChunkIds.clear();
@@ -1002,56 +1297,92 @@ class AcpRuntime {
       turnId,
       state: "started",
     });
-    const activePrompt: ActivePrompt = {
+    const activePrompt = this.createActivePrompt(turnId, 1);
+    const goal = this.goalObjective(input.prompt);
+    if (goal) {
+      activePrompt.goal = goal;
+      this.emitGoal(goal);
+    }
+    // The SDK dispatches notifications without awaiting them, so the prompt response can resolve
+    // while earlier session updates are still queued. Apply them before the turn ends.
+    let markDispatched = () => {};
+    activePrompt.dispatchLane = new Promise<void>((resolve) => {
+      markDispatched = resolve;
+    });
+    this.trackPrompt(activePrompt, this.runPrompt(activePrompt, prompt, markDispatched));
+  }
+
+  private goalObjective(
+    prompt: Extract<ProviderInput, { type: "session.prompt" }>["prompt"],
+  ): string | undefined {
+    const command = this.options.options.acpOptions?.goalCommand;
+    if (!command || prompt.input.type !== "command" || prompt.input.name !== command)
+      return undefined;
+    const objective = prompt.input.arguments.trim();
+    return objective && !/^(?:status|clear|stop|pause|resume)$/i.test(objective)
+      ? objective.slice(0, 512)
+      : undefined;
+  }
+
+  private emitGoal(goal?: string): void {
+    if (!this.supportsMetrics) return;
+    this.emit({
+      type: "session.metrics",
+      sessionId: this.options.boundarySessionId,
+      metrics: goal ? [{ label: "Goal", value: goal }] : [],
+    });
+  }
+
+  private createActivePrompt(turnId: string, wirePromptsInFlight: number): ActivePrompt {
+    return {
       turnId,
       settled: Promise.resolve(),
       cancelling: false,
       retired: false,
-      wirePromptsInFlight: 1,
+      wirePromptsInFlight,
       wirePromptLane: Promise.resolve(),
+      dispatchLane: Promise.resolve(),
+      primaryDispatched: false,
+      finalizing: false,
       lastPromptResponseWireSeq: null,
       crossedEndTurn: false,
       replyState: "idle",
       deferred: null,
     };
-    // The SDK dispatches notifications without awaiting them, so the prompt response can resolve
-    // while earlier session updates are still queued. Apply them before the turn ends.
-    const settled = this.call(
-      this.connection.prompt({ sessionId: this.nativeSessionId, prompt }),
-    ).then(
-      async (response): Promise<void> => {
-        await this.drainNotifications();
-        activePrompt.wirePromptsInFlight -= 1;
-        if (activePrompt.retired) return undefined;
-        if (response.usage) this.recordTurnUsage(turnId, response.usage);
-        const state = response.stopReason === "cancelled" ? "canceled" : "completed";
-        if (state === "completed") {
-          const turnFailure = this.evaluateTurnEnd(activePrompt, response.stopReason);
-          if (turnFailure) {
-            this.finishPromptTurn(turnId, "failed", turnFailure.error);
-            return undefined;
-          }
-        }
-        if (response.stopReason === "end_turn" && this.shouldDeferTurn(activePrompt)) {
-          await this.settleDeferredPrompt(activePrompt);
-          return undefined;
-        }
-        this.finishPromptTurn(turnId, state);
-        return undefined;
-      },
-      async (error): Promise<void> => {
-        await this.drainNotifications();
-        activePrompt.wirePromptsInFlight -= 1;
-        if (activePrompt.retired) return undefined;
-        this.finishPromptTurn(turnId, "failed", { message: describeError(error) });
-        return undefined;
-      },
-    );
+  }
+
+  private trackPrompt(activePrompt: ActivePrompt, settled: Promise<void>): void {
     activePrompt.settled = settled;
     this.activePrompt = activePrompt;
     void settled.finally(() => {
-      if (this.activePrompt?.turnId === turnId) this.activePrompt = null;
+      if (this.activePrompt === activePrompt) this.activePrompt = null;
     });
+  }
+
+  private startAutonomousTurn(wireSeq = this.incomingWireSeq): void {
+    if (
+      !this.options.options.acpOptions?.autonomousTurns ||
+      !this.options.options.acpOptions.deferTurnOnRunningTools ||
+      !this.readyForAutonomousTurns ||
+      this.replayWindow !== null ||
+      this.activePrompt ||
+      this.activeRetirement ||
+      this.activeInterrupt ||
+      this.closing ||
+      this.processFailed
+    ) {
+      return;
+    }
+    const active = this.createActivePrompt(`acp:wake:${randomUUID()}`, 0);
+    active.lastPromptResponseWireSeq = wireSeq - 1;
+    this.activePrompt = active;
+    this.emit({
+      type: "session.turn",
+      sessionId: this.options.boundarySessionId,
+      turnId: active.turnId,
+      state: "started",
+    });
+    this.trackPrompt(active, this.settleDeferredPrompt(active));
   }
 
   async interrupt(): Promise<InterruptResult> {
@@ -1107,10 +1438,10 @@ class AcpRuntime {
   private finalizeRetiredTurn(turnId: string, emitRetired: boolean, error?: ProviderError): void {
     if (this.retirementFinalized) return;
     this.retirementFinalized = true;
-    if (this.activePrompt?.turnId === turnId) this.activePrompt = null;
     this.finishPromptTurn(turnId, "canceled", undefined, {
       suppressTrailingToolEcho: true,
     });
+    if (this.activePrompt?.turnId === turnId) this.activePrompt = null;
     if (emitRetired) this.options.onRetired?.(error);
   }
 
@@ -1220,19 +1551,26 @@ class AcpRuntime {
     await this.notificationLane;
   }
 
-  respondToPermission(
+  async respondToPermission(
     permissionId: string,
     response: Extract<ProviderInput, { type: "session.permission" }>["response"],
-  ): void {
+  ): Promise<void> {
     const pending = this.permissions.get(permissionId);
     if (!pending) return;
     const active = this.activePrompt;
     if (active?.cancelling && pending.turnId === active.turnId) return;
     if (pending.kind === "elicitation") {
-      this.resolveElicitation(permissionId, pending, pending.form.respond(response));
+      const answer = pending.form.respond(response);
+      if (answer.action === "accept") await this.admitQuestionUploads(response);
+      if (this.permissions.get(permissionId) === pending) {
+        this.resolveElicitation(permissionId, pending, answer);
+      }
       return;
     }
-    const selected = selectPermissionOption(pending.request.options, response);
+    const selectedId = pending.select?.(response);
+    const selected = pending.select
+      ? pending.request.options.find((option) => option.optionId === selectedId)
+      : selectPermissionOption(pending.request.options, response);
     if (response.selectedActionId !== undefined && !selected) {
       throw new Error(
         `ACP permission action '${response.selectedActionId}' does not exist or does not match '${response.behavior}' behavior`,
@@ -1243,6 +1581,35 @@ class AcpRuntime {
         ? { outcome: "selected", optionId: selected.optionId }
         : { outcome: "cancelled" },
     });
+  }
+
+  private async admitQuestionUploads(response: ProviderPermissionResponse): Promise<void> {
+    if (
+      !this.uploadsDirectory ||
+      !this.options.options.acpOptions?.questionAttachments ||
+      response.behavior !== "allow" ||
+      !Array.isArray(response.updatedInput?.questionUploads)
+    )
+      return;
+    const root = await realpath(this.uploadsDirectory).catch(() => undefined);
+    if (!root) return;
+    for (const value of response.updatedInput.questionUploads.slice(0, 32)) {
+      const upload = z.object({ id: z.string(), path: z.string() }).safeParse(value).data;
+      if (!upload || this.uploadedFiles.size >= 512) return;
+      const file = await realpath(upload.path).catch(() => undefined);
+      if (!file) continue;
+      const name = relative(root, file);
+      if (
+        !name ||
+        isAbsolute(name) ||
+        name === ".." ||
+        name.startsWith(`..${sep}`) ||
+        name.split(sep)[0] !== upload.id
+      )
+        continue;
+      const info = await lstat(file).catch(() => undefined);
+      if (info?.isFile() && info.nlink === 1) this.uploadedFiles.add(file);
+    }
   }
 
   private finishTurnPermissions(turnId: string): void {
@@ -1307,6 +1674,9 @@ class AcpRuntime {
       requested.push({ target: "thinking", value: changes.thinkingOption });
     }
     for (const [id, value] of Object.entries(changes.settings ?? {})) {
+      if (id === this.options.options.acpOptions?.additionalDirectoriesSetting) {
+        throw new Error("Additional directories are selected when the ACP session opens");
+      }
       requested.push({ target: "setting", id, value });
     }
     const ordered = this.inAgentOrder(requested);
@@ -1353,14 +1723,16 @@ class AcpRuntime {
       // Let the ACP SDK flush the cancel response on the wire before closing the session/stream.
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    if (this.nativeSessionId) {
-      await withTimeout(
-        this.call(this.connection.closeSession({ sessionId: this.nativeSessionId })),
-        1_000,
-        `ACP session ${this.nativeSessionId} did not close`,
-      ).catch(() => undefined);
-    }
+    if (this.nativeSessionId) await this.closeNativeSession(this.nativeSessionId);
     await this.close();
+  }
+
+  private async closeNativeSession(sessionId: string) {
+    await withTimeout(
+      this.call(this.connection.closeSession({ sessionId })),
+      1_000,
+      `ACP session ${sessionId} did not close`,
+    ).catch(() => undefined);
   }
 
   close(options?: { force?: boolean; timeoutMs?: number; killGraceMs?: number }): Promise<void> {
@@ -1380,6 +1752,7 @@ class AcpRuntime {
     killGraceMs?: number;
   }): Promise<void> {
     this.settlePendingWork();
+    this.closeObservedChildren();
     await this.closeConnector(options);
     const child = this.child;
     if (!child || this.processFailed) return;
@@ -1410,6 +1783,7 @@ class AcpRuntime {
       requested.push({ target: "thinking", value: config.thinkingOption });
     }
     for (const [id, value] of Object.entries(settings)) {
+      if (id === this.options.options.acpOptions?.additionalDirectoriesSetting) continue;
       requested.push({ target: "setting", id, value });
     }
     for (const change of this.inAgentOrder(requested)) await this.applyConfigChange(change);
@@ -1617,9 +1991,14 @@ class AcpRuntime {
     if (this.closing || this.processFailed || this.activePrompt?.cancelling) {
       return { outcome: { outcome: "cancelled" } };
     }
+    if (request.sessionId !== this.nativeSessionId) return { outcome: { outcome: "cancelled" } };
+    this.startAutonomousTurn();
+    const custom = this.transformers
+      .map((transformer) => transformer.permission?.(request))
+      .find(Boolean);
     if (
       this.autoAccept &&
-      request.sessionId === this.nativeSessionId &&
+      custom?.request.kind !== "question" &&
       this.nativeModeId() === this.options.options.acpOptions?.autoAcceptMode?.nativeMode
     ) {
       const allowOptions = request.options.filter((option) => option.kind.startsWith("allow"));
@@ -1637,6 +2016,7 @@ class AcpRuntime {
       this.permissions.set(permissionId, {
         kind: "tool",
         request,
+        select: custom?.select,
         resolve,
         turnId: this.activePrompt?.turnId,
       });
@@ -1656,6 +2036,7 @@ class AcpRuntime {
             label: option.name,
             behavior: option.kind.startsWith("allow") ? "allow" : "deny",
           })),
+          ...custom?.request,
         },
       });
     });
@@ -1668,10 +2049,7 @@ class AcpRuntime {
     if (this.closing || this.processFailed || this.activePrompt?.cancelling) {
       return { action: "cancel" };
     }
-    // Forms are only answerable during an active turn of this session; declining out-of-turn
-    // or mismatched requests avoids hanging session open, discovery, or idle connections.
     if (
-      !this.activePrompt ||
       request.mode !== "form" ||
       !("sessionId" in request) ||
       typeof request.sessionId !== "string" ||
@@ -1685,10 +2063,16 @@ class AcpRuntime {
         ? request.toolCallId
         : undefined;
     const toolName = toolCallId ? this.toolCalls.get(toolCallId)?.presentation.name : undefined;
-    const form = AcpFormElicitation.parse(request, { toolName });
+    const form = AcpFormElicitation.parse(request, {
+      toolName,
+      allowAttachments:
+        !!this.uploadsDirectory && this.options.options.acpOptions?.questionAttachments,
+    });
     if (!form) {
       return { action: "decline" };
     }
+    this.startAutonomousTurn();
+    if (!this.activePrompt) return { action: "decline" };
     const permissionId = toolCallId
       ? `elicitation:${toolCallId}:${++this.elicitationSequence}`
       : `elicitation:${++this.elicitationSequence}`;
@@ -1710,6 +2094,7 @@ class AcpRuntime {
   }
 
   private observeWireMessage(message: unknown): void {
+    this.lastWireAt = performance.now();
     if (typeof message !== "object" || message === null) return;
     const record = message as Record<string, unknown>;
     if (record.method === "session/update") {
@@ -1733,7 +2118,7 @@ class AcpRuntime {
     return active.lastPromptResponseWireSeq !== null && wireSeq > active.lastPromptResponseWireSeq;
   }
 
-  private sessionUpdate(notification: SessionNotification, wireSeq: number): void {
+  private async sessionUpdate(notification: SessionNotification, wireSeq: number): Promise<void> {
     if (notification.sessionId !== this.nativeSessionId) return;
     if (this.replayWindow && isReplayHistoryUpdate(notification.update)) {
       this.lastLoadHistoryAt = performance.now();
@@ -1748,13 +2133,14 @@ class AcpRuntime {
       this.replayWindow === "replay" &&
       notification.update.sessionUpdate === "user_message_chunk"
     ) {
-      this.reduceUserMessageChunk(notification.update);
+      await this.reduceUserMessageChunk(notification.update);
       return;
     }
-    this.reduceUpdate(notification.update, wireSeq);
+    if (isReplayHistoryUpdate(notification.update)) this.flushReplayUserMessage();
+    await this.reduceUpdate(notification.update, wireSeq);
   }
 
-  private reduceUpdate(update: SessionUpdate, wireSeq: number): void {
+  private async reduceUpdate(update: SessionUpdate, wireSeq: number): Promise<void> {
     if (
       update.sessionUpdate === "agent_message_chunk" ||
       update.sessionUpdate === "agent_thought_chunk" ||
@@ -1764,38 +2150,16 @@ class AcpRuntime {
         this.fallbackChunkIds.clear();
         return;
       }
-      // A chunk of one kind ends every other kind's open item, whatever its
-      // content or id: reasoning, then text, then reasoning again are three items.
-      this.fallbackChunkIds.delete(
-        update.sessionUpdate === "agent_message_chunk"
-          ? "agent_thought_chunk"
-          : "agent_message_chunk",
-      );
-      this.fallbackChunkIds.delete("user_message_chunk");
-      if (update.content.type !== "text") return;
-      const id = this.resolveChunkId(update.sessionUpdate, update.messageId);
-      const text = `${this.messages.get(id) ?? ""}${update.content.text}`;
-      this.messages.set(id, text);
-      this.recordLastAssistantMessage(
-        update.sessionUpdate === "agent_message_chunk" ? text : undefined,
-      );
-      this.emit({
-        type: "timeline.item",
-        sessionId: this.options.boundarySessionId,
-        item: {
-          type: update.sessionUpdate === "agent_message_chunk" ? "assistant_message" : "reasoning",
-          id,
-          text,
-          ...(update.sessionUpdate === "agent_message_chunk"
-            ? { messageId: update.messageId ?? undefined }
-            : {}),
-        },
-      });
-      this.noteDeferredChunk(update.sessionUpdate, wireSeq);
+      await this.reduceReplyChunk(update, wireSeq);
       return;
     }
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-      if (update.sessionUpdate === "tool_call") this.fallbackChunkIds.clear();
+      if (update.sessionUpdate === "tool_call") {
+        this.fallbackChunkIds.clear();
+        if (update.status === "pending" || update.status === "in_progress") {
+          this.startAutonomousTurn(wireSeq);
+        }
+      }
       this.recordLastAssistantMessage(undefined);
       this.reduceToolCall(update, wireSeq);
       return;
@@ -1804,30 +2168,132 @@ class AcpRuntime {
       this.fallbackChunkIds.clear();
       this.recordLastAssistantMessage(undefined);
     }
+    if (update.sessionUpdate === "compaction_summary_chunk") {
+      this.reduceCompactionSummary(update);
+      return;
+    }
     this.reduceStateUpdate(update, wireSeq);
   }
 
-  // Historical user messages arrive only as replayed chunks; a live prompt
-  // already echoes its own user message when it is admitted.
-  private reduceUserMessageChunk(
-    update: Extract<SessionUpdate, { sessionUpdate: "user_message_chunk" }>,
-  ): void {
-    this.fallbackChunkIds.delete("agent_message_chunk");
-    this.fallbackChunkIds.delete("agent_thought_chunk");
-    if (update.content.type !== "text") return;
-    const id = this.resolveChunkId("user_message_chunk", update.messageId);
-    const text = `${this.messages.get(id) ?? ""}${update.content.text}`;
+  private async reduceReplyChunk(
+    update: Extract<
+      SessionUpdate,
+      { sessionUpdate: "agent_message_chunk" | "agent_thought_chunk" }
+    >,
+    wireSeq: number,
+  ): Promise<void> {
+    // A chunk of one kind ends every other kind's open item, whatever its
+    // content or id: reasoning, then text, then reasoning again are three items.
+    this.fallbackChunkIds.delete(
+      update.sessionUpdate === "agent_message_chunk"
+        ? "agent_thought_chunk"
+        : "agent_message_chunk",
+    );
+    this.fallbackChunkIds.delete("user_message_chunk");
+    const chunk =
+      update.content.type === "text" ? update.content.text : await this.renderNativeReply(update);
+    if (chunk === undefined) return;
+    if (chunk) this.startAutonomousTurn(wireSeq);
+    const id = this.resolveChunkId(update.sessionUpdate, update.messageId);
+    const text = `${this.messages.get(id) ?? ""}${chunk}`;
     this.messages.set(id, text);
+    this.recordLastAssistantMessage(
+      update.sessionUpdate === "agent_message_chunk" ? text : undefined,
+    );
     this.emit({
       type: "timeline.item",
       sessionId: this.options.boundarySessionId,
       item: {
-        type: "user_message",
+        type: update.sessionUpdate === "agent_message_chunk" ? "assistant_message" : "reasoning",
         id,
         text,
-        ...(update.messageId ? { messageId: update.messageId } : {}),
+        ...(update.sessionUpdate === "agent_message_chunk"
+          ? { messageId: update.messageId ?? undefined }
+          : {}),
       },
     });
+    this.noteDeferredChunk(update.sessionUpdate, wireSeq);
+  }
+
+  private reduceCompactionSummary(
+    update: Extract<SessionUpdate, { sessionUpdate: "compaction_summary_chunk" }>,
+  ): void {
+    if (update.content.type === "text") {
+      const id = `acp:compaction-summary:${update.compactionId}`;
+      const text = ((this.messages.get(id) ?? "") + update.content.text).slice(0, 64 * 1024);
+      this.messages.set(id, text);
+      this.emit({
+        type: "timeline.item",
+        sessionId: this.options.boundarySessionId,
+        item: { type: "reasoning", id, text },
+      });
+      return;
+    }
+  }
+
+  private async renderNativeReply(
+    update: SessionUpdate & { sessionUpdate: "agent_message_chunk" | "agent_thought_chunk" },
+  ) {
+    if (!this.options.options.acpOptions?.nativeContent || update.content.type === "text") return;
+    if (update.sessionUpdate !== "agent_message_chunk") return;
+    const file = await this.materializeNativeContent(update.content);
+    return file ? attachmentMarkdown(file) : describeResource(update.content, true);
+  }
+
+  private async materializeNativeContent(content: Exclude<ContentBlock, { type: "text" }>) {
+    if (this.nativeMediaBudget <= 0) return;
+    const file = await storeContentAttachment(content, this.uploadsDirectory);
+    if (file) this.nativeMediaBudget -= 1;
+    return file;
+  }
+
+  // Historical user messages arrive only as replayed chunks; a live prompt
+  // already echoes its own user message when it is admitted.
+  private async reduceUserMessageChunk(
+    update: Extract<SessionUpdate, { sessionUpdate: "user_message_chunk" }>,
+  ): Promise<void> {
+    this.fallbackChunkIds.delete("agent_message_chunk");
+    this.fallbackChunkIds.delete("agent_thought_chunk");
+    const { content } = update;
+    const id = this.resolveChunkId("user_message_chunk", update.messageId);
+    const nativeContent = this.options.options.acpOptions?.nativeContent === true;
+    if (this.replayUserMessage?.id !== id) this.flushReplayUserMessage();
+    let files = this.replayUserMessage?.files;
+    let chunk = "";
+    if (content.type === "text") {
+      chunk = content.text;
+    } else if (nativeContent) {
+      const file = await this.materializeNativeContent(content);
+      if (file) {
+        files ??= [];
+        if (files.length >= 16 || files.some((candidate) => candidate.path === file.path)) return;
+        files = [...files, file];
+      } else {
+        chunk = describeResource(content, false);
+      }
+    } else {
+      return;
+    }
+    const text = `${this.messages.get(id) ?? ""}${chunk}`;
+    this.messages.set(id, text);
+    const item = {
+      type: "user_message" as const,
+      id,
+      text,
+      ...(files?.length ? { files } : {}),
+      ...(update.messageId ? { messageId: update.messageId } : {}),
+    };
+    // Replayed attachments often follow the text in separate chunks. Publish the whole message
+    // together so the host can reconcile it as one timeline row with all its attachments.
+    if (nativeContent) this.replayUserMessage = item;
+    else this.emit({ type: "timeline.item", sessionId: this.options.boundarySessionId, item });
+  }
+
+  private flushReplayUserMessage(): void {
+    const item = this.replayUserMessage;
+    if (!item) return;
+    this.replayUserMessage = undefined;
+    this.emit({ type: "timeline.item", sessionId: this.options.boundarySessionId, item });
   }
 
   private resolveChunkId(
@@ -1848,7 +2314,37 @@ class AcpRuntime {
     return id;
   }
 
+  private updateSessionInfo(
+    update: Extract<SessionUpdate, { sessionUpdate: "session_info_update" }>,
+  ): void {
+    if (!this.supportsSessionInfo) return;
+    const title =
+      update.title === undefined
+        ? this.sessionInfo.title
+        : update.title?.trim().slice(0, 512) || null;
+    let updatedAt = this.sessionInfo.updatedAt;
+    if (update.updatedAt === null) updatedAt = null;
+    if (update.updatedAt && Number.isFinite(Date.parse(update.updatedAt)))
+      updatedAt = new Date(update.updatedAt).toISOString();
+    if (title === this.sessionInfo.title && updatedAt === this.sessionInfo.updatedAt) return;
+    this.sessionInfo = { title, updatedAt };
+    if (this.readyForAutonomousTurns) this.emitSessionInfo();
+  }
+
+  private emitSessionInfo(): void {
+    if (!this.supportsSessionInfo || !Object.keys(this.sessionInfo).length) return;
+    this.emit({
+      type: "session.info",
+      sessionId: this.options.boundarySessionId,
+      ...this.sessionInfo,
+    });
+  }
+
   private reduceStateUpdate(update: SessionUpdate, wireSeq: number): void {
+    if (update.sessionUpdate === "session_info_update") {
+      this.updateSessionInfo(update);
+      return;
+    }
     if (update.sessionUpdate === "plan") {
       this.emit({
         type: "timeline.item",
@@ -1950,11 +2446,13 @@ class AcpRuntime {
         source: { ...tool.source, status: completed.status },
         presentation: completed,
       });
-      this.emit({
-        type: "timeline.item",
-        sessionId: this.options.boundarySessionId,
-        item: terminalToolItem(toolTimelineItem(snapshot), state),
-      });
+      const item = this.toolPresentationItem(snapshot);
+      if (item?.type === "tool_call")
+        this.emit({
+          type: "timeline.item",
+          sessionId: this.options.boundarySessionId,
+          item: terminalToolItem(item, state),
+        });
     }
     for (const item of this.vendorToolCalls.values()) {
       this.emit({
@@ -1981,12 +2479,163 @@ class AcpRuntime {
     const context = {
       sessionId: this.options.boundarySessionId,
       mcpServerNames: this.mcpServerNames,
+      cwd: this.options.cwd,
       previous: tool?.presentation,
     };
     let presentation: AcpToolCallSnapshot = source;
     for (const transformer of this.transformers)
       presentation = transformer.toolCall?.(presentation, context) ?? presentation;
     return { source, presentation };
+  }
+
+  private monitorChildWork(call: AcpToolCallSnapshot): void {
+    for (const transformer of this.transformers) {
+      const reader = transformer.childWork?.(call);
+      if (!reader) continue;
+      if (!this.childMonitors.has(call.id) && this.childMonitors.size >= 16) return;
+      if (this.activePrompt && this.options.options.acpOptions?.detailedTurnUsage) {
+        const usage = (this.activePrompt.detailedUsage ??= {
+          reasoning: undefined,
+          cachedWrite: undefined,
+          partial: false,
+        });
+        usage.hasSubagents = true;
+      }
+      this.childMonitors.set(call.id, { reader, deadline: Date.now() + 10 * 60_000 });
+      this.scheduleChildPoll(0);
+      return;
+    }
+  }
+
+  private scheduleChildPoll(delayMs: number): void {
+    if (
+      this.closing ||
+      this.processFailed ||
+      this.childReadInProgress ||
+      this.childPoll ||
+      !this.options.cwd ||
+      this.childMonitors.size === 0
+    )
+      return;
+    this.childPoll = setTimeout(() => {
+      this.childPoll = undefined;
+      void this.readChildren();
+    }, delayMs);
+    this.childPoll.unref();
+  }
+
+  private async readChildren(): Promise<void> {
+    const launch = this.actualLaunch();
+    const cwd = this.options.cwd;
+    const nativeSessionId = this.nativeSessionId;
+    if (!launch || !cwd || !nativeSessionId) return;
+    this.childReadInProgress = true;
+    try {
+      for (const [callId, monitor] of this.childMonitors) {
+        const children = await monitor.reader({ launch, nativeSessionId }).catch(() => []);
+        if (this.closing || this.processFailed || this.nativeSessionId !== nativeSessionId) return;
+        if (this.childMonitors.get(callId) !== monitor) continue;
+        for (const child of children) this.publishChild(callId, cwd, child);
+        this.finishChildMonitor(callId, monitor, children);
+      }
+    } finally {
+      this.childReadInProgress = false;
+      this.scheduleChildPoll(2_000);
+    }
+  }
+
+  private finishChildMonitor(
+    callId: string,
+    monitor: ChildMonitor,
+    children: readonly AcpChildSnapshot[],
+  ): void {
+    if (children.length > 0 && children.every((child) => child.state !== "running")) {
+      this.childMonitors.delete(callId);
+      return;
+    }
+    if (Date.now() < monitor.deadline) return;
+    this.childMonitors.delete(callId);
+    for (const [sessionId, history] of this.childHistory) {
+      if (history.toolCallId !== callId || history.state !== "running") continue;
+      history.state = "failed";
+      this.emit({
+        type: "session.turn",
+        sessionId,
+        turnId: sessionId,
+        state: "failed",
+        error: {
+          message: "Antigravity did not report a terminal child state before monitoring timed out.",
+        },
+      });
+    }
+  }
+
+  private publishChild(callId: string, cwd: string, child: AcpChildSnapshot): void {
+    const parentSessionId = this.options.boundarySessionId;
+    const sessionId = `acp-child:${parentSessionId}:${child.id}`;
+    let history = this.childHistory.get(sessionId);
+    if (!history) {
+      if (this.childHistory.size >= 128) return;
+      history = { toolCallId: callId, items: new Map() };
+      this.childHistory.set(sessionId, history);
+      this.emit({
+        type: "session.opened",
+        sessionId,
+        parentSessionId,
+        toolCallId: callId,
+        capabilities: [],
+        restoration: "parent",
+        cwd,
+        title: child.title,
+        description: child.description,
+      });
+    }
+    for (const item of child.items) {
+      const signature = JSON.stringify(item);
+      if (history.items.get(item.id) === signature) continue;
+      if (history.items.size >= 2_000 && !history.items.has(item.id)) continue;
+      history.items.set(item.id, signature);
+      this.emit({ type: "timeline.item", sessionId, item });
+    }
+    if (history.state === child.state) return;
+    history.state = child.state;
+    if (child.state === "failed") {
+      this.emit({
+        type: "session.turn",
+        sessionId,
+        turnId: sessionId,
+        state: "failed",
+        error: { message: "Antigravity reported that the child session stopped or failed." },
+      });
+    } else {
+      this.emit({
+        type: "session.turn",
+        sessionId,
+        turnId: sessionId,
+        state: child.state === "running" ? "started" : child.state,
+      });
+    }
+  }
+
+  private closeObservedChildren(): void {
+    if (this.childPoll) clearTimeout(this.childPoll);
+    this.childPoll = undefined;
+    this.childMonitors.clear();
+    for (const [sessionId, history] of this.childHistory) {
+      if (history.state === "running") {
+        this.emit({ type: "session.turn", sessionId, turnId: sessionId, state: "canceled" });
+      }
+      this.emit({ type: "session.closed", sessionId });
+    }
+    this.childHistory.clear();
+  }
+
+  private toolPresentationItem(snapshot: AcpToolCallSnapshot): ProviderTimelineItem | null {
+    for (const transformer of this.transformers) {
+      const item = transformer.toolTimeline?.(snapshot);
+      if (item !== undefined) return item;
+    }
+    return toolTimelineItem(snapshot);
   }
 
   private reduceToolCall(
@@ -2010,16 +2659,19 @@ class AcpRuntime {
       this.toolKeepsTurnOpen(current);
     const { source, presentation: snapshot } = this.presentToolCall(update);
     this.toolCalls.set(snapshot.id, { source, presentation: snapshot });
+    this.monitorChildWork(snapshot);
     const isOpen = snapshot.status === "pending" || snapshot.status === "in_progress";
     if (this.replayWindow === null) {
       if (isOpen) this.liveOpenToolIds.add(snapshot.id);
       else this.liveOpenToolIds.delete(snapshot.id);
     }
-    this.emit({
-      type: "timeline.item",
-      sessionId: this.options.boundarySessionId,
-      item: toolTimelineItem(snapshot),
-    });
+    const item = this.toolPresentationItem(snapshot);
+    if (item)
+      this.emit({
+        type: "timeline.item",
+        sessionId: this.options.boundarySessionId,
+        item,
+      });
     const isOpenQualifying =
       this.liveOpenToolIds.has(snapshot.id) && this.toolKeepsTurnOpen(snapshot);
     this.noteDeferredToolTransition(wasOpenQualifying, isOpenQualifying, isOpen, snapshot, wireSeq);
@@ -2077,7 +2729,7 @@ class AcpRuntime {
     ]);
   }
 
-  private enqueueNotification(operation: () => void): Promise<void> {
+  private enqueueNotification(operation: () => void | Promise<void>): Promise<void> {
     const result = this.notificationLane.then(operation);
     this.notificationLane = result.catch(() => undefined);
     return result;
@@ -2126,11 +2778,16 @@ class AcpRuntime {
     turnId: string,
     state: "completed" | "failed" | "canceled",
     error?: ProviderError,
-    options?: { preserveQualifyingOpenTools?: boolean; suppressTrailingToolEcho?: boolean },
+    options?: {
+      preserveQualifyingOpenTools?: boolean;
+      suppressTrailingToolEcho?: boolean;
+      metrics?: readonly ProviderMetric[];
+    },
   ): void {
     this.fallbackChunkIds.clear();
     this.terminalizeTransientItems(state, options);
     this.finishTurnPermissions(turnId);
+    if (this.activePrompt?.turnId === turnId && this.activePrompt.goal) this.emitGoal();
     if (state === "failed") {
       this.emit({
         type: "session.turn",
@@ -2146,13 +2803,25 @@ class AcpRuntime {
       sessionId: this.options.boundarySessionId,
       turnId,
       state,
+      ...(state === "completed" && options?.metrics ? { metrics: options.metrics } : {}),
+      usage: state === "completed" ? this.completedTurnUsage(turnId) : undefined,
     });
   }
 
-  private steerDeferredPrompt(input: Extract<ProviderInput, { type: "session.prompt" }>): void {
+  private async steerPrompt(
+    input: Extract<ProviderInput, { type: "session.prompt" }>,
+  ): Promise<void> {
     const active = this.activePrompt;
     const deferred = active?.deferred;
-    if (!active || !deferred || active.cancelling || this.closing || this.processFailed) {
+    const foreground = this.options.options.acpOptions?.steerWithPrompt === true;
+    if (
+      !active ||
+      (!deferred && !foreground) ||
+      active.cancelling ||
+      active.retired ||
+      this.closing ||
+      this.processFailed
+    ) {
       this.emit({
         type: "session.prompt_result",
         sessionId: this.options.boundarySessionId,
@@ -2160,16 +2829,26 @@ class AcpRuntime {
         result: {
           type: "failed",
           error: {
-            message: "ACP session can only steer while waiting on deferred background tools",
+            message: foreground
+              ? "There is no active ACP turn to steer"
+              : "ACP session can only steer while waiting on deferred background tools",
           },
         },
       });
       return;
     }
+    const prompt = await this.encodePrompt(input.prompt);
+    if (
+      this.activePrompt !== active ||
+      active.cancelling ||
+      active.retired ||
+      (active.finalizing && !active.deferred)
+    ) {
+      throw new Error("The ACP turn ended before the follow-up could be sent");
+    }
     if (input.prompt.clearPendingPermissions) {
       this.finishTurnPermissions(active.turnId);
     }
-    const prompt = toAcpPrompt(input.prompt);
     active.wirePromptsInFlight += 1;
     this.scheduleDeferredSettle();
     this.replayWindow = null;
@@ -2193,6 +2872,13 @@ class AcpRuntime {
       clientMessageId: input.prompt.clientMessageId,
       result: { type: "steer", turnId: active.turnId },
     });
+    if (!deferred) {
+      const outcome: NonNullable<ActivePrompt["foregroundSteer"]> = {};
+      active.foregroundSteer = outcome;
+      const steer = this.runForegroundSteer(active, prompt, outcome, input.prompt.clientMessageId);
+      active.wirePromptLane = Promise.all([active.wirePromptLane, steer]).then(() => undefined);
+      return;
+    }
     const runSteer = async (): Promise<void> => {
       try {
         if (
@@ -2212,7 +2898,7 @@ class AcpRuntime {
         );
         await this.drainNotifications();
         if (this.closing || this.activeRetirement || active.deferred !== deferred) return;
-        if (response.usage) this.recordTurnUsage(active.turnId, response.usage);
+        this.recordPromptUsage(active, response.usage);
         this.settleSteerResponse(active, input.prompt.clientMessageId, response.stopReason);
       } catch (error) {
         await this.drainNotifications();
@@ -2236,6 +2922,367 @@ class AcpRuntime {
     active.wirePromptLane = active.wirePromptLane.then(runSteer);
   }
 
+  private async runPrompt(
+    active: ActivePrompt,
+    prompt: ContentBlock[],
+    markDispatched: () => void,
+  ): Promise<void> {
+    let outcome: PromptOutcome;
+    try {
+      await this.restoreBrokenSession();
+      const content: ContentBlock[] = this.recoveryContext
+        ? [{ type: "text", text: this.recoveryContext }, ...prompt]
+        : prompt;
+      outcome = await this.runObservedPrompt(active, content, markDispatched);
+    } catch (error) {
+      await this.drainNotifications();
+      outcome = { error: { message: describeError(this.diagnosticError(error)) } };
+    } finally {
+      markDispatched();
+      active.wirePromptsInFlight -= 1;
+    }
+    await this.waitForSteers(active);
+    if (active.retired) return;
+
+    const original = this.primaryOutcome(active, outcome);
+    const steer = active.foregroundSteer;
+    const retried = await this.retryObservedFailure(active, original);
+    while (!active.retired && active.wirePromptsInFlight > 0) await active.wirePromptLane;
+    if (active.retired) return;
+    const final = active.foregroundSteer === steer ? retried : this.primaryOutcome(active, outcome);
+    active.metrics = final.metrics;
+    active.finalizing = true;
+    await this.finishPrimaryPrompt(active, final);
+  }
+
+  private primaryOutcome(active: ActivePrompt, outcome: PromptOutcome): PromptOutcome {
+    if (this.processFailed || !active.primaryDispatched) return outcome;
+    return active.foregroundSteer ?? outcome;
+  }
+
+  private async waitForSteers(active: ActivePrompt): Promise<void> {
+    // The latest accepted steer owns the outcome, including when an older reply arrives last.
+    while (!active.retired && active.wirePromptsInFlight > 0) await active.wirePromptLane;
+  }
+
+  private async restoreBrokenSession(): Promise<void> {
+    if (!this.brokenSession) return;
+    const context = await this.recoverContext(this.brokenSession);
+    if (context === undefined || !this.restartSession) throw new Error(this.brokenSession.message);
+    await this.restartSession();
+    this.recoveryContext = context;
+    this.brokenSession = undefined;
+    this.emitPersistence();
+  }
+
+  private async runObservedPrompt(
+    active: ActivePrompt,
+    content: ContentBlock[],
+    markDispatched: () => void,
+  ): Promise<PromptOutcome> {
+    const observation = await this.observeTurn();
+    if (active.retired || active.cancelling || this.closing) return { stopReason: "cancelled" };
+    const response = this.promptWithObservation(active, content, observation);
+    active.primaryDispatched = true;
+    markDispatched();
+    const result = await response;
+    if ("state" in result) {
+      if (result.state === "completed") this.consumeRecoveryContext();
+      await this.retireObservedTurn(active, result);
+      return { stopReason: "cancelled" };
+    }
+    await this.drainNotifications();
+    const outcome = await this.readPromptOutcome(active, result, observation);
+    if (!outcome.error && outcome.stopReason === "end_turn") this.consumeRecoveryContext();
+    return outcome;
+  }
+
+  private consumeRecoveryContext() {
+    this.recoveryContext = undefined;
+    if (!this.conversationRebuild?.context) return;
+    this.conversationRebuild.context = undefined;
+    this.emitPersistence();
+  }
+
+  private async retryObservedFailure(
+    active: ActivePrompt,
+    outcome: PromptOutcome,
+  ): Promise<PromptOutcome> {
+    if (!outcome.continueWith) return outcome;
+    const steer = active.foregroundSteer;
+    const observation = await this.observeTurn();
+    if (!observation || steer !== active.foregroundSteer || !this.mayContinue(active))
+      return outcome;
+
+    this.fallbackChunkIds.clear();
+    active.lastPromptResponseWireSeq = null;
+    active.lastAssistantMessage = undefined;
+    active.crossedEndTurn = false;
+    active.wirePromptsInFlight += 1;
+    try {
+      const response = await this.promptWithObservation(
+        active,
+        [{ type: "text", text: outcome.continueWith }],
+        observation,
+        () => active.foregroundSteer === steer,
+      );
+      if ("state" in response) {
+        await this.retireObservedTurn(active, response);
+        return outcome;
+      }
+      await this.drainNotifications();
+      return await this.readPromptOutcome(active, response, observation);
+    } catch (error) {
+      return { error: { message: describeError(this.diagnosticError(error)) } };
+    } finally {
+      active.wirePromptsInFlight -= 1;
+    }
+  }
+
+  private mayContinue(active: ActivePrompt): boolean {
+    return (
+      !active.cancelling &&
+      !active.retired &&
+      !this.closing &&
+      !this.processFailed &&
+      active.wirePromptsInFlight === 0 &&
+      !this.hasQualifyingOpenTools() &&
+      this.permissions.size === 0 &&
+      this.pendingCompactions.size === 0 &&
+      !this.hasRunningChildren()
+    );
+  }
+
+  private async readPromptOutcome(
+    active: ActivePrompt,
+    response: PromptResponse,
+    observation: AcpTurnObservation | undefined,
+  ): Promise<PromptOutcome> {
+    this.recordPromptUsage(active, response.usage);
+    const { stopReason } = response;
+    if (stopReason === "cancelled") return { stopReason };
+    const observed = await observation?.inspect({ waiting: false, stopReason });
+    if (observed?.state === "completed") {
+      return {
+        stopReason,
+        metrics: observed.metrics,
+        error: this.evaluateTurnEnd(active, stopReason)?.error,
+      };
+    }
+    if (observed?.state === "failed") {
+      return { stopReason, error: observed.error, continueWith: observed.continueWith };
+    }
+    return { stopReason, error: this.evaluateTurnEnd(active, stopReason)?.error };
+  }
+
+  private async finishPrimaryPrompt(active: ActivePrompt, outcome: PromptOutcome): Promise<void> {
+    const recoverable =
+      outcome.error && !active.cancelling ? await this.recoverContext(outcome.error) : undefined;
+    if (active.retired) return;
+    if (active.cancelling || outcome.stopReason === "cancelled") {
+      this.finishPromptTurn(active.turnId, "canceled");
+    } else if (outcome.error) {
+      if (recoverable !== undefined) this.brokenSession = outcome.error;
+      this.finishPromptTurn(active.turnId, "failed", outcome.error);
+    } else if (outcome.stopReason === "end_turn" && this.shouldDeferTurn(active)) {
+      await this.settleDeferredPrompt(active);
+    } else {
+      this.finishPromptTurn(active.turnId, "completed", undefined, {
+        metrics: this.turnMetrics(active),
+      });
+    }
+  }
+
+  private async encodePrompt(prompt: Extract<ProviderInput, { type: "session.prompt" }>["prompt"]) {
+    for (const transformer of this.transformers) {
+      if (!transformer.prompt) continue;
+      const encoded = await transformer.prompt({
+        prompt,
+        capabilities: this.agentCapabilities.promptCapabilities ?? {},
+        uploadsDirectory: this.uploadsDirectory,
+      });
+      for (const block of encoded) {
+        let uri: string | undefined;
+        if (block.type === "resource_link") uri = block.uri;
+        else if (block.type === "resource") uri = block.resource.uri;
+        if (uri?.startsWith("file:") && this.uploadedFiles.size < 512) {
+          this.uploadedFiles.add(fileURLToPath(uri));
+        }
+      }
+      return encoded;
+    }
+    return toAcpPrompt(prompt);
+  }
+
+  private async recoverContext(error: ProviderError): Promise<string | undefined> {
+    const launch = this.actualLaunch();
+    if (!launch) return undefined;
+    for (const transformer of this.transformers) {
+      try {
+        const context = await transformer.recoverSession?.({
+          launch,
+          nativeSessionId: this.nativeSessionId,
+          error,
+          storedHistory: this.storedHistory,
+        });
+        if (context !== undefined) {
+          const retained = this.conversationRebuild?.context;
+          return retained
+            ? [retained, context].filter(Boolean).join("\n\n").slice(0, 100000)
+            : context;
+        }
+      } catch {
+        // Older or unavailable native data leaves ACP's original error intact.
+      }
+    }
+    return undefined;
+  }
+
+  private actualLaunch(): ProviderLaunch | undefined {
+    const launch = this.options.launch;
+    return launch && { ...launch, env: { ...launch.env, ...this.options.env } };
+  }
+
+  async skills(previewPath: string | undefined, signal: AbortSignal): Promise<JsonValue> {
+    const launch = this.actualLaunch();
+    const cwd = this.options.cwd;
+    const reader = this.transformers.find((transformer) => transformer.skills)?.skills;
+    if (!launch || !cwd || !reader) throw new Error("Provider skill discovery is unavailable");
+    return reader({ launch, cwd, previewPath, signal });
+  }
+
+  private async observeTurn(): Promise<AcpTurnObservation | undefined> {
+    const launch = this.actualLaunch();
+    if (!launch) return undefined;
+    for (const transformer of this.transformers) {
+      try {
+        const observation = await transformer.observeTurn?.({
+          launch,
+          nativeSessionId: this.nativeSessionId,
+        });
+        if (observation) return observation;
+      } catch {
+        // Use the ACP response if native records cannot be opened.
+      }
+    }
+    return undefined;
+  }
+
+  private async promptWithObservation(
+    active: ActivePrompt,
+    prompt: ContentBlock[],
+    observation: AcpTurnObservation | undefined,
+    ownsOutcome = () => !active.foregroundSteer || !!active.foregroundSteer.stopReason,
+  ) {
+    this.lastWireAt = performance.now();
+    const response = this.call(this.connection.prompt({ sessionId: this.nativeSessionId, prompt }));
+    if (!observation) return response;
+    const controller = new AbortController();
+    const canSettle = () =>
+      !active.cancelling &&
+      !active.retired &&
+      !this.closing &&
+      active.wirePromptsInFlight === 1 &&
+      ownsOutcome() &&
+      this.permissions.size === 0 &&
+      !this.hasQualifyingOpenTools() &&
+      this.pendingCompactions.size === 0 &&
+      !this.hasRunningChildren() &&
+      performance.now() - this.lastWireAt >= 15_000;
+    const inspect = async () => {
+      while (true) {
+        await delay(2_000, undefined, { signal: controller.signal, ref: false });
+        if (canSettle()) {
+          const result = await observation.inspect({ waiting: true });
+          if (result && canSettle()) return result;
+        }
+      }
+    };
+    try {
+      return await Promise.race([response, inspect()]);
+    } finally {
+      controller.abort();
+    }
+  }
+
+  private async retireObservedTurn(
+    active: ActivePrompt,
+    outcome: NonNullable<Awaited<ReturnType<AcpTurnObservation["inspect"]>>>,
+  ): Promise<void> {
+    if (active.retired || active.cancelling || this.closing) return;
+    active.retired = true;
+    this.recordPromptUsage(active, undefined);
+    const retirement = this.close().then<InterruptResult, InterruptResult>(
+      () => {
+        if (outcome.state === "completed") {
+          this.finishPromptTurn(active.turnId, "completed", undefined, {
+            metrics: this.turnMetrics(active, outcome.metrics),
+          });
+        } else this.finishPromptTurn(active.turnId, "failed", outcome.error);
+        return { retired: true };
+      },
+      (error: unknown) => {
+        const failure = { message: describeError(error) };
+        this.finishPromptTurn(active.turnId, "failed", failure);
+        return { retired: true, error: failure };
+      },
+    );
+    this.activeRetirement = retirement;
+    const result = await retirement;
+    if (result.retired) this.options.onRetired?.(result.error);
+  }
+
+  private async runForegroundSteer(
+    active: ActivePrompt,
+    prompt: ContentBlock[],
+    outcome: NonNullable<ActivePrompt["foregroundSteer"]>,
+    clientMessageId: string,
+  ) {
+    const dispatched = active.dispatchLane.then(async () => {
+      if (active.cancelling || active.retired || this.closing) return undefined;
+      if (!active.primaryDispatched) {
+        this.emitSteerFailure(clientMessageId, "The preceding Antigravity prompt could not start.");
+        return undefined;
+      }
+      const observation = await this.observeTurn();
+      if (active.cancelling || active.retired || this.closing) return undefined;
+      active.lastAssistantMessage = undefined;
+      return {
+        observation,
+        response: this.promptWithObservation(
+          active,
+          prompt,
+          observation,
+          () => outcome === active.foregroundSteer,
+        ),
+      };
+    });
+    active.dispatchLane = dispatched.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      const sent = await dispatched;
+      if (!sent) return;
+      const response = await sent.response;
+      if ("state" in response) {
+        await this.retireObservedTurn(active, response);
+        return;
+      }
+      await this.drainNotifications();
+      if (active.retired || this.closing) return;
+      Object.assign(outcome, await this.readPromptOutcome(active, response, sent.observation));
+    } catch (error) {
+      if (active.retired || this.closing) return;
+      outcome.error = { message: describeError(error) };
+    } finally {
+      active.wirePromptsInFlight -= 1;
+    }
+    if (outcome.error && outcome !== active.foregroundSteer && !active.cancelling) {
+      this.emitSteerFailure(clientMessageId, outcome.error.message);
+    }
+  }
+
   private async settleDeferredPrompt(active: ActivePrompt): Promise<void> {
     this.fallbackChunkIds.clear();
     const outcome = await new Promise<DeferredTurnOutcome>((resolve) => {
@@ -2254,6 +3301,7 @@ class AcpRuntime {
       {
         preserveQualifyingOpenTools: outcome.type === "complete" && !outcome.terminalizeTools,
         suppressTrailingToolEcho: outcome.type === "cancel",
+        metrics: this.turnMetrics(active),
       },
     );
   }
@@ -2270,6 +3318,10 @@ class AcpRuntime {
       if (snapshot && this.toolKeepsTurnOpen(snapshot)) return true;
     }
     return false;
+  }
+
+  private hasRunningChildren(): boolean {
+    return [...this.childHistory.values()].some((child) => child.state === "running");
   }
 
   private hasDeferredBlockers(): boolean {
@@ -2381,15 +3433,91 @@ class AcpRuntime {
     this.finishDeferredTurn(active, { type: "complete", terminalizeTools: true });
   }
 
-  private recordTurnUsage(
-    turnId: string,
-    usage: { inputTokens?: number; outputTokens?: number; cachedReadTokens?: number | null },
-  ): void {
+  private recordPromptUsage(active: ActivePrompt, usage: PromptResponse["usage"]): void {
+    if (usage) this.recordTurnUsage(active.turnId, usage);
+    if (!this.options.options.acpOptions?.detailedTurnUsage) return;
+    const details = active.detailedUsage ?? {
+      reasoning: undefined,
+      cachedWrite: undefined,
+      partial: false,
+    };
+    if (!usage) details.partial = true;
+    if (usage?.thoughtTokens != null) {
+      details.reasoning =
+        (details.reasoning ?? 0) + Math.min(usage.thoughtTokens, usage.outputTokens);
+    }
+    if (usage?.cachedWriteTokens != null) {
+      const uncached = this.inputTokens(usage) - (usage.cachedReadTokens ?? 0);
+      details.cachedWrite =
+        (details.cachedWrite ?? 0) + Math.min(usage.cachedWriteTokens, Math.max(0, uncached));
+    }
+    active.detailedUsage = details;
+  }
+
+  private completedTurnUsage(turnId: string): ProviderUsage | undefined {
+    const active = this.activePrompt;
+    if (active?.turnId !== turnId || !active.detailedUsage) return undefined;
+    const { reasoning, cachedWrite, partial, hasSubagents } = active.detailedUsage;
+    return {
+      ...active.promptUsage,
+      reasoningTokens: reasoning,
+      cacheCreationInputTokens: cachedWrite,
+      usageScope: "main_agent",
+      usageStatus: partial || !active.promptUsage ? "partial" : "complete",
+      hasSubagents: hasSubagents ?? false,
+    };
+  }
+
+  private turnMetrics(
+    active: ActivePrompt,
+    nativeMetrics: readonly ProviderMetric[] | undefined = active.metrics,
+  ): readonly ProviderMetric[] | undefined {
+    const { detailedUsage } = active;
+    if (!detailedUsage) return nativeMetrics;
+    const metrics = [...(nativeMetrics ?? [])];
+    if (detailedUsage.reasoning !== undefined) {
+      metrics.push({ label: "Reasoning tokens", value: String(detailedUsage.reasoning) });
+    }
+    if (detailedUsage.cachedWrite !== undefined) {
+      metrics.push({ label: "Cache write tokens", value: String(detailedUsage.cachedWrite) });
+    }
+    if (active.promptUsage) {
+      metrics.push({
+        label: "Usage scope",
+        value: [
+          detailedUsage.partial ? "Main agent (partial)" : "Main agent",
+          detailedUsage.hasSubagents ? "subagent activity detected" : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      });
+    }
+    return metrics.length ? metrics : undefined;
+  }
+
+  private inputTokens(usage: NonNullable<PromptResponse["usage"]>): number {
+    const cached = this.options.options.acpOptions?.cachedReadsOutsideInput
+      ? (usage.cachedReadTokens ?? 0)
+      : 0;
+    return usage.inputTokens + cached;
+  }
+
+  private recordTurnUsage(turnId: string, usage: NonNullable<PromptResponse["usage"]>): void {
+    const active = this.activePrompt;
+    const aggregate = this.options.options.acpOptions?.steerWithPrompt && active?.turnId === turnId;
+    const cachedInputTokens = usage.cachedReadTokens ?? undefined;
+    const prior = aggregate ? active.promptUsage : undefined;
+    const add = (a?: number, b?: number) =>
+      a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
+    const totals = {
+      inputTokens: add(prior?.inputTokens, this.inputTokens(usage)),
+      outputTokens: add(prior?.outputTokens, usage.outputTokens),
+      cachedInputTokens: add(prior?.cachedInputTokens, cachedInputTokens),
+    };
+    if (aggregate) active.promptUsage = totals;
     this.lastUsage = {
       ...this.lastUsage,
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      cachedInputTokens: usage.cachedReadTokens ?? undefined,
+      ...totals,
     };
     this.emit({
       type: "session.usage",
@@ -2472,6 +3600,7 @@ class AcpRuntime {
   }
 
   private notePartialWireRead(): void {
+    this.lastWireAt = performance.now();
     if (this.replayWindow) this.lastPartialWireAt = performance.now();
   }
 
@@ -2547,7 +3676,8 @@ function isSessionStateUpdate(update: SessionUpdate): boolean {
     update.sessionUpdate === "available_commands_update" ||
     update.sessionUpdate === "config_option_update" ||
     update.sessionUpdate === "current_mode_update" ||
-    update.sessionUpdate === "usage_update"
+    update.sessionUpdate === "usage_update" ||
+    update.sessionUpdate === "session_info_update"
   );
 }
 
@@ -2758,10 +3888,7 @@ function toProviderConfigState(
       label: option.label,
     })),
     settings: options
-      .filter(
-        (option) =>
-          option !== model && option.category !== "thought_level" && option !== modeConfig,
-      )
+      .filter((option) => option !== model && option !== thinking && option !== modeConfig)
       .map(toProviderSetting),
   };
 }

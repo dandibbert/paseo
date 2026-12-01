@@ -91,6 +91,8 @@ export interface UsageSourceRegistration {
   provider?: string;
   /** Provider IDs associated with this source, used as a hint for default visibility. */
   providers?: readonly string[];
+  /** Fetch only in response to an explicit usage refresh. Passive reads serve the last result. */
+  manual?: boolean;
   input: ZodType;
   /** Accounts for this scope only. The same key in any scope identifies the same account. */
   discover(scope: UsageScope): Promise<UsageAccount[]>;

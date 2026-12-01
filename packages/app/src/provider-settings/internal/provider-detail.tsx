@@ -23,6 +23,7 @@ import {
   readShownInstallation,
   type DetailPresence,
 } from "./detail-sections";
+import { AntigravityAccountSignIn } from "./antigravity-account";
 import { DiagnosticSheet } from "./diagnostic-sheet";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
 import { ProviderModels } from "./provider-models";
@@ -123,6 +124,7 @@ export function ProviderDetail({
     <View testID="provider-detail">
       {sections.error !== null ? <ProviderErrorAlert label={label} error={sections.error} /> : null}
       <EnabledCard serverId={serverId} entry={entry} />
+      <AntigravityAccountSignIn serverId={serverId} provider={provider} />
       <ProviderInstallationSection
         state={shownInstallation}
         updates={installation.updates}

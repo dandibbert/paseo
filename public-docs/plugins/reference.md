@@ -616,6 +616,7 @@ interface UsageSourceRegistration {
   icon?: string;
   provider?: string;
   providers?: readonly string[];
+  manual?: boolean;
   input: ZodType;
   discover(scope: UsageScope): Promise<UsageAccount[]>;
   fetch(input: unknown): Promise<UsageReport>;
@@ -662,6 +663,10 @@ Inputs name credential stores; never put credentials in inputs or reports. Paseo
 input against your schema before calling `fetch()`. The same key in any scope is the same report;
 fetches share a five-minute cache only when their ordered login inputs match. Each login fetch
 has a 20-second deadline.
+
+Set `manual: true` for a source whose fetch should run only on an explicit **Refresh**.
+Passive reads use its last result until the daemon restarts. A manual source that declares a
+provider receives a global discovery call for each enabled profile of that provider.
 
 Built-in session routes:
 

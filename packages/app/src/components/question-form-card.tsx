@@ -1,4 +1,8 @@
 import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { useFilePicker } from "@/hooks/use-file-picker";
+import { uploadFileAttachments } from "@/composer/actions";
+import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useState, useCallback, useMemo, useRef, type RefObject } from "react";
 import {
@@ -10,7 +14,7 @@ import {
 } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { Check, X } from "lucide-react-native";
+import { Check, Paperclip, X } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import type { PendingPermission } from "@/types/shared";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
@@ -32,6 +36,7 @@ import {
 } from "./question-form-card-core";
 
 interface QuestionFormCardProps {
+  client?: Parameters<typeof uploadFileAttachments>[0]["client"] | null;
   permission: PendingPermission;
   onRespond: (response: AgentPermissionResponse) => void;
   isResponding: boolean;
@@ -353,7 +358,160 @@ function QuestionOtherInput({
   );
 }
 
+function QuestionAttachmentRow({
+  file,
+  disabled,
+  onRemove,
+}: {
+  file: UploadedFileAttachment;
+  disabled: boolean;
+  onRemove: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const remove = useCallback(() => onRemove(file.id), [onRemove, file.id]);
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      disabled={disabled}
+      onPress={remove}
+      accessibilityLabel={t("composer.attachments.removeFile")}
+    >
+      {file.fileName}
+    </Button>
+  );
+}
+
+function QuestionAttachments({
+  enabled,
+  files,
+  error,
+  disabled,
+  onAttach,
+  onRemove,
+}: {
+  enabled: boolean;
+  files?: UploadedFileAttachment[];
+  error: string | null;
+  disabled: boolean;
+  onAttach: () => Promise<void>;
+  onRemove: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const attach = useCallback(() => void onAttach(), [onAttach]);
+  if (!enabled) return null;
+  return (
+    <View style={styles.questionBlock}>
+      {files?.map((file) => (
+        <QuestionAttachmentRow key={file.id} file={file} disabled={disabled} onRemove={onRemove} />
+      ))}
+      <Button size="sm" variant="outline" onPress={attach} disabled={disabled} leftIcon={Paperclip}>
+        {t("composer.attachments.addFile")}
+      </Button>
+      {error ? <Alert variant="error" description={error} size="sm" /> : null}
+    </View>
+  );
+}
+
+function activeQuestionState(
+  questions: ReturnType<typeof parseQuestionFormQuestions>,
+  activeQuestionIndex: number,
+) {
+  const resolvedActiveQuestionIndex = questions
+    ? Math.min(activeQuestionIndex, questions.length - 1)
+    : 0;
+  return {
+    activeQuestion: questions?.[resolvedActiveQuestionIndex],
+    resolvedActiveQuestionIndex,
+    isLastQuestion: questions ? resolvedActiveQuestionIndex === questions.length - 1 : true,
+  };
+}
+
+function useQuestionAttachments({
+  client,
+  isResponding,
+  question,
+  resolvedActiveQuestionIndex,
+  setSelections,
+}: {
+  client: QuestionFormCardProps["client"];
+  isResponding: boolean;
+  question?: NonNullable<ReturnType<typeof parseQuestionFormQuestions>>[number];
+  resolvedActiveQuestionIndex: number;
+  setSelections: React.Dispatch<React.SetStateAction<Record<number, Set<number>>>>;
+}) {
+  const { t } = useTranslation();
+  const [filesByQuestion, setFilesByQuestion] = useState<Record<number, UploadedFileAttachment[]>>(
+    {},
+  );
+  const [isUploading, setIsUploading] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const { pickFiles } = useFilePicker();
+  const canAttach = Boolean(client && question?.allowAttachments);
+  const attachmentsDisabled = isResponding || isUploading;
+  const handleAttach = useCallback(async () => {
+    if (!client || !canAttach || attachmentsDisabled) return;
+    setIsUploading(true);
+    setAttachmentError(null);
+    try {
+      const selection = await pickFiles();
+      if (!selection?.length) return;
+      const uploaded = await uploadFileAttachments({ client, files: selection });
+      setFilesByQuestion((prev) => ({
+        ...prev,
+        [resolvedActiveQuestionIndex]: [
+          ...(prev[resolvedActiveQuestionIndex] ?? []),
+          ...uploaded.map((item) => item.attachment),
+        ],
+      }));
+      if (!question?.multiSelect) {
+        setSelections((prev) => ({ ...prev, [resolvedActiveQuestionIndex]: new Set<number>() }));
+      }
+    } catch {
+      setAttachmentError(t("composer.errors.uploadFailed"));
+    } finally {
+      setIsUploading(false);
+    }
+  }, [
+    question,
+    attachmentsDisabled,
+    canAttach,
+    client,
+    pickFiles,
+    resolvedActiveQuestionIndex,
+    setSelections,
+    t,
+  ]);
+
+  const handleRemoveFile = useCallback(
+    (fileId: string) => {
+      setFilesByQuestion((previous) => ({
+        ...previous,
+        [resolvedActiveQuestionIndex]: (previous[resolvedActiveQuestionIndex] ?? []).filter(
+          (file) => file.id !== fileId,
+        ),
+      }));
+    },
+    [resolvedActiveQuestionIndex],
+  );
+
+  const clearFiles = useCallback((questionIndex: number) => {
+    setFilesByQuestion((previous) => ({ ...previous, [questionIndex]: [] }));
+  }, []);
+  return {
+    filesByQuestion,
+    clearFiles,
+    handleAttach,
+    handleRemoveFile,
+    canAttach,
+    attachmentsDisabled,
+    attachmentError,
+    isUploading,
+  };
+}
+
 export function QuestionFormCard({
+  client,
   permission,
   onRespond,
   isResponding,
@@ -373,6 +531,26 @@ export function QuestionFormCard({
   const [respondingAction, setRespondingAction] = useState<"submit" | "dismiss" | null>(null);
   const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
 
+  const { activeQuestion, resolvedActiveQuestionIndex, isLastQuestion } = activeQuestionState(
+    questions,
+    activeQuestionIndex,
+  );
+  const {
+    filesByQuestion,
+    clearFiles,
+    handleAttach,
+    handleRemoveFile,
+    canAttach,
+    attachmentsDisabled,
+    attachmentError,
+    isUploading,
+  } = useQuestionAttachments({
+    client,
+    isResponding,
+    question: activeQuestion,
+    resolvedActiveQuestionIndex,
+    setSelections,
+  });
   const toggleOption = useCallback(
     (qIndex: number, optIndex: number, multiSelect: boolean) => {
       const current = selections[qIndex] ?? new Set<number>();
@@ -391,6 +569,9 @@ export function QuestionFormCard({
       }
 
       setSelections((prev) => ({ ...prev, [qIndex]: next }));
+      if (!multiSelect && next.size > 0) {
+        clearFiles(qIndex);
+      }
 
       // Single-select: an option and a custom answer replace each other, as in Claude Code.
       // Multi-select keeps both. The editing surface owns its text and never replays state
@@ -405,7 +586,7 @@ export function QuestionFormCard({
         otherInputRef.current?.replaceText("");
       }
     },
-    [otherTexts, selections],
+    [clearFiles, otherTexts, selections],
   );
 
   const setOtherText = useCallback(
@@ -422,24 +603,37 @@ export function QuestionFormCard({
     [questions],
   );
 
-  const allAnswered = areQuestionsAnswered(questions, selections, otherTexts);
-  const resolvedActiveQuestionIndex = questions
-    ? Math.min(activeQuestionIndex, questions.length - 1)
-    : 0;
-  const activeQuestion = questions?.[resolvedActiveQuestionIndex];
+  const answersWithFiles = useMemo(() => {
+    const texts = { ...otherTexts };
+    for (const [index, files] of Object.entries(filesByQuestion)) {
+      const questionIndex = Number(index);
+      if (files.length === 0) continue;
+      texts[questionIndex] = [
+        texts[questionIndex],
+        ...files.map((file) => `Attachment ${file.fileName}: ${JSON.stringify(file.path)}`),
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    return texts;
+  }, [filesByQuestion, otherTexts]);
+  const allAnswered = areQuestionsAnswered(questions, selections, answersWithFiles);
   const activeQuestionAnswered = activeQuestion
-    ? isQuestionAnswered(activeQuestion, resolvedActiveQuestionIndex, selections, otherTexts)
+    ? isQuestionAnswered(activeQuestion, resolvedActiveQuestionIndex, selections, answersWithFiles)
     : false;
-  const isLastQuestion = questions ? resolvedActiveQuestionIndex === questions.length - 1 : true;
 
   const handleSubmit = useCallback(() => {
-    if (!questions || !allAnswered || isResponding) return;
+    if (!questions || !allAnswered || isResponding || isUploading) return;
     setRespondingAction("submit");
+    const questionUploads = Object.values(filesByQuestion)
+      .flat()
+      .map(({ id, path }) => ({ id, path }));
     onRespond({
       behavior: "allow",
       updatedInput: {
         ...permission.request.input,
-        answers: buildQuestionFormAnswers(questions, selections, otherTexts),
+        answers: buildQuestionFormAnswers(questions, selections, answersWithFiles),
+        ...(questionUploads.length ? { questionUploads } : {}),
       },
     });
   }, [
@@ -447,7 +641,9 @@ export function QuestionFormCard({
     allAnswered,
     isResponding,
     selections,
-    otherTexts,
+    answersWithFiles,
+    filesByQuestion,
+    isUploading,
     onRespond,
     permission.request.input,
   ]);
@@ -477,18 +673,27 @@ export function QuestionFormCard({
 
   const navIsAnswered = useCallback(
     (qIndex: number) =>
-      questions ? isQuestionAnswered(questions[qIndex], qIndex, selections, otherTexts) : false,
-    [questions, selections, otherTexts],
+      questions
+        ? isQuestionAnswered(questions[qIndex], qIndex, selections, answersWithFiles)
+        : false,
+    [questions, selections, answersWithFiles],
   );
 
   const handlePrimaryAction = useCallback(() => {
     if (!isLastQuestion) {
-      if (!activeQuestionAnswered || isResponding) return;
+      if (!activeQuestionAnswered || isResponding || isUploading) return;
       setActiveQuestionIndex((index) => Math.min(index + 1, (questions?.length ?? 1) - 1));
       return;
     }
     handleSubmit();
-  }, [activeQuestionAnswered, handleSubmit, isLastQuestion, isResponding, questions?.length]);
+  }, [
+    activeQuestionAnswered,
+    handleSubmit,
+    isLastQuestion,
+    isResponding,
+    isUploading,
+    questions?.length,
+  ]);
 
   const dismissButtonStyle = useCallback(
     ({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
@@ -503,7 +708,8 @@ export function QuestionFormCard({
   );
 
   const pendingAction = isResponding ? respondingAction : null;
-  const primaryDisabled = isResponding || (isLastQuestion ? !allAnswered : !activeQuestionAnswered);
+  const primaryDisabled =
+    isResponding || isUploading || (isLastQuestion ? !allAnswered : !activeQuestionAnswered);
   const primaryActionLabel = isLastQuestion
     ? t("message.question.submit")
     : t("message.question.next");
@@ -613,6 +819,14 @@ export function QuestionFormCard({
               onSubmit={handlePrimaryAction}
             />
           ) : null}
+          <QuestionAttachments
+            enabled={canAttach}
+            files={filesByQuestion[resolvedActiveQuestionIndex]}
+            error={attachmentError}
+            disabled={attachmentsDisabled}
+            onAttach={handleAttach}
+            onRemove={handleRemoveFile}
+          />
         </View>
       ) : null}
 

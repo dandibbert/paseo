@@ -1,5 +1,6 @@
 import { execCommand } from "@getpaseo/plugin/server";
 import type { ProviderLaunch } from "@getpaseo/plugin/server/provider";
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -231,13 +232,13 @@ export class CredentialStore {
 
   async write(credentials: T3Credentials): Promise<void> {
     await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const temporary = `${this.file}.${process.pid}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(credentials)}\n`, { mode: 0o600 });
-    await chmod(temporary, 0o600).catch(() => undefined);
-    await rename(temporary, this.file);
-  }
-
-  async clear(): Promise<void> {
-    await rm(this.file, { force: true });
+    const temporary = `${this.file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, `${JSON.stringify(credentials)}\n`, { mode: 0o600, flag: "wx" });
+      await chmod(temporary, 0o600).catch(() => undefined);
+      await rename(temporary, this.file);
+    } finally {
+      await rm(temporary, { force: true });
+    }
   }
 }

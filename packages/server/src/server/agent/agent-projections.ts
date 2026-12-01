@@ -168,6 +168,11 @@ function projectUsageScopeKey(agent: ManagedAgent): string | undefined {
   return usageSession ? `${usageSession.sessionKey}:${usageSession.model ?? ""}` : undefined;
 }
 
+function providerTitle(runtimeInfo: AgentRuntimeInfo | undefined): string | null {
+  const title = runtimeInfo?.extra?.providerTitle;
+  return typeof title === "string" ? title : null;
+}
+
 export function toAgentPayload(
   agent: ManagedAgent,
   options?: ProjectionOptions,
@@ -209,7 +214,7 @@ export function toAgentPayload(
     controls: normalizeControls(agent.controls),
     pendingPermissions: sanitizePendingPermissions(agent.pendingPermissions),
     persistence: projectPersistenceHandleForWire(agent.persistence),
-    title: options?.title ?? null,
+    title: options?.title ?? providerTitle(runtimeInfo),
     labels: agent.labels,
     metadata: agent.metadata,
     archivedAt: options?.archivedAt ?? null,
@@ -370,7 +375,7 @@ export function buildStoredAgentPayload(
     ...optionControls,
     pendingPermissions: [],
     persistence,
-    title: record.title ?? null,
+    title: record.title ?? providerTitle(runtimeInfo),
     requiresAttention: record.requiresAttention ?? false,
     attentionReason: record.attentionReason ?? null,
     attentionTimestamp: record.attentionTimestamp ?? null,
@@ -677,7 +682,7 @@ function projectSessionMetrics(metrics: AgentMetric[] | undefined): {
   return metrics?.length ? { sessionMetrics: metrics.map((metric) => ({ ...metric })) } : {};
 }
 
-type UsageNumericField = Exclude<keyof AgentUsage, never>;
+type UsageNumericField = Exclude<keyof AgentUsage, "usageScope" | "usageStatus" | "hasSubagents">;
 
 function assignFiniteNumber(
   source: { [key: string]: JsonValue },
@@ -698,6 +703,10 @@ export function sanitizeUsage(value: unknown): AgentUsage | undefined {
     return undefined;
   }
   const result: AgentUsage = {};
+  if (sanitized.usageScope === "main_agent") result.usageScope = sanitized.usageScope;
+  if (sanitized.usageStatus === "partial" || sanitized.usageStatus === "complete")
+    result.usageStatus = sanitized.usageStatus;
+  if (typeof sanitized.hasSubagents === "boolean") result.hasSubagents = sanitized.hasSubagents;
   const fields: UsageNumericField[] = [
     "inputTokens",
     "cachedInputTokens",

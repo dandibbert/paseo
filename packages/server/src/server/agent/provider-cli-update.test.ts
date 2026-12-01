@@ -245,19 +245,26 @@ interface NativeFixtureOptions {
 }
 
 async function nativeInstallation(
-  provider: "claude" | "opencode" | "cursor",
+  provider: "claude" | "opencode" | "cursor" | "antigravity",
   options: NativeFixtureOptions = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), "paseo-native-update-"));
   directories.push(home);
-  const name = provider === "cursor" ? "cursor-agent" : provider;
+  const names = {
+    antigravity: "agy",
+    claude: "claude",
+    opencode: "opencode",
+    cursor: "cursor-agent",
+  };
+  const name = names[provider];
   const root = provider === "opencode" ? join(home, ".opencode") : join(home, ".local/share", name);
   const bin = provider === "opencode" ? join(root, "bin") : join(home, ".local/bin");
   const versions = join(root, "versions");
   await mkdir(bin, { recursive: true });
   await mkdir(versions, { recursive: true });
   const binary = join(bin, name);
-  const target = provider === "opencode" ? binary : join(versions, "1.0.0");
+  const direct = provider === "opencode" || provider === "antigravity";
+  const target = direct ? binary : join(versions, "1.0.0");
   await writeFile(target, "native binary", { mode: 0o755 });
   if (binary !== target) await symlink(target, binary);
   let version = "1.0.0";
@@ -272,7 +279,7 @@ async function nativeInstallation(
       if (options.fail) throw new Error("Official updater failed: network unavailable");
       if (options.noChange) return { stdout: "Already up to date", stderr: "" };
       version = "1.1.0";
-      if (provider !== "opencode") {
+      if (!direct) {
         const next = join(versions, version);
         await writeFile(next, "updated native binary", { mode: 0o755 });
         await rm(binary);
@@ -285,7 +292,7 @@ async function nativeInstallation(
 }
 
 describe.skipIf(process.platform === "win32")("official CLI self-updates", () => {
-  it.each(["claude", "opencode", "cursor"] as const)(
+  it.each(["claude", "opencode", "cursor", "antigravity"] as const)(
     "runs %s's official update command without npm",
     async (provider) => {
       const { updater, binary, calls } = await nativeInstallation(provider);

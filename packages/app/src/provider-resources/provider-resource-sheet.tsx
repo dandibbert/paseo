@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
+import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type {
   ProviderPlugin,
@@ -117,34 +118,76 @@ function ProviderSkillRow({
   working,
   onToggle,
   onOpenPlugins,
+  onPreview,
 }: {
   skill: ProviderSkill;
   withBorder: boolean;
   working: boolean;
   onToggle: ProviderSkillToggle;
   onOpenPlugins?: () => void;
+  onPreview: (path: string) => Promise<string>;
 }) {
   return (
-    <View style={[settingsStyles.row, withBorder ? settingsStyles.rowBorder : null]}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>/{skill.name}</Text>
-        {skill.description ? (
-          <Text style={settingsStyles.rowHint} numberOfLines={2}>
-            {skill.description}
+    <View>
+      <View style={[settingsStyles.row, withBorder ? settingsStyles.rowBorder : null]}>
+        <View style={settingsStyles.rowContent}>
+          <Text style={settingsStyles.rowTitle}>/{skill.name}</Text>
+          {skill.description ? (
+            <Text style={settingsStyles.rowHint} numberOfLines={2}>
+              {skill.description}
+            </Text>
+          ) : null}
+          <Text style={styles.meta} numberOfLines={1}>
+            {[skill.scope, skill.source, skill.pluginId ? `plugin: ${skill.pluginId}` : null]
+              .filter(Boolean)
+              .join(" · ")}
           </Text>
-        ) : null}
-        <Text style={styles.meta} numberOfLines={1}>
-          {[skill.scope, skill.source, skill.pluginId ? `plugin: ${skill.pluginId}` : null]
-            .filter(Boolean)
-            .join(" · ")}
-        </Text>
+        </View>
+        <ProviderSkillAction
+          skill={skill}
+          working={working}
+          onToggle={onToggle}
+          onOpenPlugins={onOpenPlugins}
+        />
       </View>
-      <ProviderSkillAction
-        skill={skill}
-        working={working}
-        onToggle={onToggle}
-        onOpenPlugins={onOpenPlugins}
-      />
+      {skill.previewSupported && skill.path ? (
+        <SkillPreview path={skill.path} load={onPreview} />
+      ) : null}
+    </View>
+  );
+}
+
+function SkillPreview({ path, load }: { path: string; load: (path: string) => Promise<string> }) {
+  const { t } = useTranslation();
+  const [preview, setPreview] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = useCallback(() => {
+    if (preview !== null) {
+      setPreview(null);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    void load(path)
+      .then(setPreview, (cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      })
+      .finally(() => setLoading(false));
+  }, [load, path, preview]);
+  return (
+    <View style={settingsStyles.row}>
+      <View style={settingsStyles.rowContent}>
+        <Button size="sm" variant="outline" loading={loading} onPress={toggle}>
+          {preview === null ? t("panels.file.editor.preview") : t("common.actions.close")}
+        </Button>
+        {preview === null ? null : (
+          <Text selectable style={settingsStyles.rowHint}>
+            {preview}
+          </Text>
+        )}
+        {error ? <Text style={settingsStyles.rowError}>{error}</Text> : null}
+      </View>
     </View>
   );
 }
@@ -249,6 +292,18 @@ export function ProviderResourceSheet({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const label = providerLabel(provider);
+
+  const previewSkill = useCallback(
+    async (path: string) => {
+      if (!client) throw new Error("The host is disconnected");
+      const result = await client.listProviderSkills(agentId, { previewPath: path });
+      const preview = result.skills.find((skill) => skill.path === path)?.preview;
+      if (result.error || preview === undefined)
+        throw new Error(result.error ?? "Skill preview is unavailable");
+      return preview;
+    },
+    [agentId, client],
+  );
 
   const load = useCallback(
     async (forceReload: boolean) => {
@@ -425,6 +480,7 @@ export function ProviderResourceSheet({
                 withBorder={index > 0}
                 working={workingId === (skill.path ?? skill.name)}
                 onToggle={handleSkillToggle}
+                onPreview={previewSkill}
                 onOpenPlugins={onOpenPlugins}
               />
             ))

@@ -1094,14 +1094,15 @@ function appendUserMessage(
   timelineCursor?: TimelinePosition,
   turnId?: string,
   images?: UserMessageImageAttachment[],
+  attachments?: AgentAttachment[],
 ): StreamItem[] {
   const { chunk, hasContent } = normalizeChunk(text);
   const hasImages = Boolean(images && images.length > 0);
-  if (!hasContent && !hasImages) {
+  if (!hasContent && !hasImages && !attachments?.length) {
     return state;
   }
 
-  const chunkSeed = chunk.trim() || chunk || images?.[0]?.id || "image";
+  const chunkSeed = chunk.trim() || chunk || images?.[0]?.id || "attachment";
   const nextItem = createUserMessage({
     id: clientMessageId || messageId || createUniqueTimelineId(state, "user", chunkSeed, timestamp),
     clientMessageId,
@@ -1110,6 +1111,7 @@ function appendUserMessage(
     turnId,
     text: chunk,
     images,
+    attachments,
     timestamp,
   });
   return upsertUserMessage(state, nextItem);
@@ -1824,6 +1826,7 @@ function reduceTimelineEvent(
         timelineCursor,
         event.turnId,
         toDaemonUploadedImageAttachments(item.images),
+        item.files?.map((file) => ({ ...file, type: "uploaded_file" })),
       );
     case "assistant_message":
       return appendAssistantMessage(
@@ -2271,7 +2274,11 @@ function buildCanonicalUserMessage(params: {
   const { tail, head, item, turnId, timestamp, timelineCursor } = params;
   const normalized = normalizeChunk(item.text);
   const images = toDaemonUploadedImageAttachments(item.images);
-  const hasContent = normalized.hasContent || Boolean(images?.length);
+  const attachments: AgentAttachment[] | undefined = item.files?.map((file) => ({
+    ...file,
+    type: "uploaded_file",
+  }));
+  const hasContent = normalized.hasContent || Boolean(images?.length || attachments?.length);
   const fallbackKey = normalized.chunk.trim() || images?.[0]?.id || "image";
   const canonical = createUserMessage({
     id:
@@ -2284,6 +2291,7 @@ function buildCanonicalUserMessage(params: {
     timelineCursor,
     text: normalized.chunk,
     images,
+    attachments,
     timestamp,
   });
   return { canonical, hasContent };

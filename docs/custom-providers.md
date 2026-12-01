@@ -79,7 +79,10 @@ per-agent examples and provider-specific keys.
 
 ## Extending a built-in provider
 
-Use `extends` to create a new provider entry that inherits from a built-in provider (claude, codex, copilot, opencode, pi, omp). The new provider gets its own entry in the provider list, with its own label, environment, and model definitions.
+Use `extends` to create a provider entry that inherits from Claude, Codex, Copilot, OpenCode, Pi,
+OMP, or the bundled Antigravity provider. Each profile has its own label, environment, and model
+definitions. See [Antigravity accounts](../public-docs/supported-providers/antigravity.md#accounts-and-handoff)
+for the profile directory and file-token setup.
 
 ```json
 {

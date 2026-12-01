@@ -260,6 +260,9 @@ export interface AgentUsage {
   cacheCreationInputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
+  usageScope?: "main_agent";
+  usageStatus?: "complete" | "partial";
+  hasSubagents?: boolean;
   totalCostUsd?: number;
   contextWindowMaxTokens?: number;
   contextWindowUsedTokens?: number;
@@ -438,7 +441,7 @@ export interface PluginTimelineItem {
 }
 
 export type AgentTimelineItem =
-  | { type: "user_message"; text: string; messageId?: string; clientMessageId?: string }
+  | Extract<import("@getpaseo/protocol/agent-types").AgentTimelineItem, { type: "user_message" }>
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
@@ -812,6 +815,8 @@ export type AgentResumePurpose = "interactive" | "history";
 
 /** Runtime-only intent for a persisted-session resume. Never persist this option. */
 export interface AgentResumeSessionOptions {
+  /** Bounded context from the daemon’s stored timeline for a provider that can safely recover. */
+  storedHistory?: string;
   /** Defaults to interactive. History loading may be read-only for archived native sessions. */
   purpose?: AgentResumePurpose;
   /** See AgentCreateSessionOptions.configuredModelIds. */
@@ -909,7 +914,10 @@ export interface AgentSession {
   /** Release live runtime resources without archiving or deleting the durable native session. */
   close(): Promise<void>;
   listCommands?(): Promise<AgentSlashCommand[]>;
-  listProviderSkills?(options?: { forceReload?: boolean }): Promise<ProviderSkill[]>;
+  listProviderSkills?(options?: {
+    forceReload?: boolean;
+    previewPath?: string;
+  }): Promise<ProviderSkill[]>;
   setProviderSkillEnabled?(input: {
     name: string;
     path?: string | null;
@@ -949,6 +957,8 @@ export interface AgentSession {
    * rejection leaves the outcome unknown, and Paseo judges it later from the prompts `streamHistory`
    * replays once the session is resumed.
    */
+  rebuildConversation?(input: { rewindId: string; context: string }): Promise<void>;
+  conversationRebuildId?(): string | undefined;
   revertConversation?(input: { messageId: string }): Promise<ConversationRewindResult | void>;
   revertFiles?(input: { messageId: string }): Promise<void>;
   /** `revertConversation` plus file changes, with the same outcome contract. */

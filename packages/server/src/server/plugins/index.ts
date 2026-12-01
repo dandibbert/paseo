@@ -843,7 +843,29 @@ export class PluginService {
           label: source.label,
           icon: source.icon,
           providers: source.providers ?? (source.provider ? [source.provider] : undefined),
+          manual: source.manual,
           discover: async (scope) => {
+            if (scope.kind === "global" && source.manual && source.provider) {
+              const launches = await this.dependencies.usageAgents?.resolveLaunches?.(
+                source.provider,
+              );
+              if (launches) {
+                const results = await Promise.all(
+                  launches.map(async ({ provider, label, launch }) => {
+                    const accounts = await this.runtime.discoverUsage(pluginId, source.id, {
+                      ...scope,
+                      launch,
+                    });
+                    if (!Array.isArray(accounts))
+                      throw new Error(`Invalid usage discovery from ${source.id}`);
+                    return accounts.map((account) =>
+                      Object.assign({}, account, { provider, label: account.label ?? label }),
+                    );
+                  }),
+                );
+                return results.flat();
+              }
+            }
             const launch =
               scope.kind === "global" && source.provider
                 ? await this.dependencies.usageAgents?.resolveLaunch?.(source.provider)

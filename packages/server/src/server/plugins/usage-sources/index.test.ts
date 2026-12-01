@@ -16,6 +16,40 @@ import {
 } from "../../../../../../plugins/cursor-usage-source/server/usage.js";
 import { inputSchema as cursorInputSchema } from "../../../../../../plugins/cursor-usage-source/shared/input.js";
 
+test("manual usage sources are read only on explicit refresh and retain the result across polls", async () => {
+  let now = 0;
+  const registry = new UsageSourceRegistry(() => now, 100);
+  const fetch = vi.fn(async () => ({
+    status: "available",
+    windows: [{ id: "week", label: "Weekly", usedPct: 25 }],
+  }));
+  registry.register({
+    id: "manual",
+    label: "Manual",
+    manual: true,
+    discover: async () => [{ key: "account", input: null }],
+    fetch,
+  });
+  registry.register({
+    id: "auto",
+    label: "Automatic",
+    discover: async () => [{ key: "account", input: null }],
+    fetch: async () => ({ status: "available", windows: [] }),
+  });
+  const findManual = (reports: UsageReportEntry[]) =>
+    reports.find((entry) => entry.sourceId === "manual")?.report;
+  expect(findManual(await registry.listReports())).toEqual({
+    status: "unavailable",
+    problem: { kind: "no_quota", detail: "Select Refresh to check usage." },
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  const result = findManual(await registry.listReports({ forceRefresh: true }));
+  expect(result).toEqual(await fetch.mock.results[0]?.value);
+  now += 101;
+  expect(findManual(await registry.listReports())).toEqual(result);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 test("switching a shared Claude home replaces the account without borrowing its usage", async () => {
   const root = await mkdtemp(join(tmpdir(), "claude-accounts-"));
   try {

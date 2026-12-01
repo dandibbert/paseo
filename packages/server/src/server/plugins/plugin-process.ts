@@ -620,6 +620,7 @@ export function createPluginWorker(options: {
           label: source.label,
           provider: source.provider,
           providers: source.providers ? [...source.providers] : undefined,
+          manual: source.manual,
           icon: source.icon
             ? await readPluginProviderIcon(message.pluginDirectory, source.icon)
             : undefined,

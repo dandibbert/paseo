@@ -41,9 +41,12 @@ function wrapHandoffContextText(input: {
   toProvider: AgentProvider;
   agentTitle?: string | null;
   cwd?: string | null;
+  rewind?: boolean;
 }): string {
   const header = [
-    `Chat history from this Paseo conversation before switching from ${input.fromProvider} to ${input.toProvider}.`,
+    input.rewind
+      ? "Chat history retained after rewinding this Paseo conversation."
+      : `Chat history from this Paseo conversation before switching from ${input.fromProvider} to ${input.toProvider}.`,
   ];
   const agentTitle = trimMetadata(input.agentTitle);
   const cwd = trimMetadata(input.cwd);
@@ -103,6 +106,7 @@ export function buildProviderSwitchHandoff(input: {
   toProvider: AgentProvider;
   agentTitle?: string | null;
   cwd?: string | null;
+  rewind?: boolean;
   budgetChars?: number;
 }): ProviderSwitchHandoffResult {
   const budgetChars = input.budgetChars ?? MAX_HANDOFF_CONTEXT_CHARS;
@@ -137,6 +141,7 @@ export function buildProviderSwitchHandoff(input: {
     toProvider: input.toProvider,
     agentTitle: input.agentTitle,
     cwd: input.cwd,
+    rewind: input.rewind,
   }).length;
   const bodyBudget = Math.max(0, budgetChars - wrapperOverhead);
 
@@ -155,6 +160,7 @@ export function buildProviderSwitchHandoff(input: {
     toProvider: input.toProvider,
     agentTitle: input.agentTitle,
     cwd: input.cwd,
+    rewind: input.rewind,
   });
 
   return {

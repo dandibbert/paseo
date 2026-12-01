@@ -7,7 +7,11 @@ import type {
   ProviderRegistration,
 } from "@getpaseo/plugin/server/provider";
 import { z } from "zod";
-import { mapToolCall } from "./tool-calls.js";
+import { listAntigravitySkills } from "./skills.js";
+import { prepareAgyLaunch } from "./launch.js";
+import { encodeAntigravityPrompt } from "./prompt.js";
+import { observeSessionTurn, readChildWork, recoverAntigravitySession } from "./session-records.js";
+import { mapToolCall, mapToolTimeline, mapPermission } from "./tool-calls.js";
 
 const legacySession = z.object({
   version: z.literal(1),
@@ -36,14 +40,37 @@ const builtInCommands = new Set([
   "teamwork",
   "learn",
   "boost",
+  "usage",
 ]);
 
 const antigravity: AcpTransformer = {
+  prompt: encodeAntigravityPrompt,
+  skills: listAntigravitySkills,
+  diagnostic(stderr) {
+    if (
+      /not logged in|login required|no credentials|not authenticated|no browser is available here/i.test(
+        stderr,
+      )
+    ) {
+      return "Antigravity needs sign-in for this profile. Run agy acp --login with this profile’s directory flags.";
+    }
+    if (/certificate verify failed|unable to get local issuer certificate/i.test(stderr)) {
+      return "Antigravity could not verify a TLS certificate. Check the host’s certificate trust configuration.";
+    }
+    return undefined;
+  },
+  observeTurn: observeSessionTurn,
+  childWork: readChildWork,
+  recoverSession: recoverAntigravitySession,
+  toolTimeline: mapToolTimeline,
+  permission: mapPermission,
   command(command) {
     return { ...command, kind: builtInCommands.has(command.name) ? "command" : "skill" };
   },
   toolCall: mapToolCall,
   turnEnd({ stopReason, lastAssistantMessage }) {
+    const unfinished = unfinishedTurnMessages.get(stopReason);
+    if (unfinished) return { state: "failed", error: { message: unfinished } };
     if (stopReason !== "end_turn" || !lastAssistantMessage) return null;
     const match =
       trailingExecutorError.exec(lastAssistantMessage) ??
@@ -83,6 +110,12 @@ const antigravity: AcpTransformer = {
     return "pass";
   },
 };
+
+const unfinishedTurnMessages = new Map([
+  ["refusal", "Antigravity declined to complete the request."],
+  ["max_tokens", "Antigravity reached its token limit before finishing."],
+  ["max_turn_requests", "Antigravity reached its request limit before finishing."],
+]);
 
 const MIN_AGY_VERSION = [1, 5, 1] as const;
 const MIN_AGY_VERSION_LABEL = "1.5.1";
@@ -145,7 +178,7 @@ async function readAgyVersion(
     if (existing) return existing;
   }
   const run = execCommand(launch.command, [...prefix, "--version"], {
-    env: launch.env,
+    env: { ...launch.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
     timeout: 5000,
     maxBuffer: 8192,
     signal,
@@ -174,10 +207,15 @@ async function readAgyVersion(
 const sshSessionVariables = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"];
 
 /**
- * Report rows that say whether agy runs in an SSH session, because that decides which sign-in it
- * uses. The report does not wrap, so each row stays short enough to read without scrolling.
+ * The report does not wrap, so each row stays short enough to read without scrolling.
  */
-function describeSignIn(env: Readonly<Record<string, string>>): string {
+function describeSignIn({ env, args }: ProviderLaunch): string {
+  if (
+    env.GEMINI_HOME ||
+    env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "1" ||
+    args.some((arg) => /^--(?:gemini-dir|app-data-dir)(?:=|$)/.test(arg))
+  )
+    return "Sign-in: profile files";
   const variable = sshSessionVariables.find((name) => env[name]);
   return variable
     ? `SSH session: yes (${variable})\nSign-in: can differ from agy outside SSH`
@@ -194,11 +232,25 @@ export function createAntigravityProvider(): ProviderRegistration {
     acpOptions: {
       // agy 1.5.14 lists thinking options for the selected model only, and none for Orchestrator.
       perModelThinkingOptions: true,
+      steerWithPrompt: true,
+      autonomousTurns: true,
+      preferResume: true,
+      rebuildConversation: true,
+      nativeSessionInfo: true,
+      nativeContent: true,
+      questionAttachments: true,
+      detailedTurnUsage: true,
+      cachedReadsOutsideInput: true,
+      goalCommand: "goal",
+      readTextFile: true,
+      additionalDirectoriesSetting: "additionalDirectories",
       waitForInitialCommands: true,
       loadReplayQuietPeriodMs: 200,
       // COMPAT(antigravityAcpV1DeferredTurn): added in v0.18.0, remove once Antigravity CLI supports ACP v2 state_update.
       deferTurnOnRunningTools: {
         keepsTurnOpen(toolCall) {
+          if (toolCall.name === "update_steps" || toolCall.title === "Run update_steps")
+            return false;
           const input = toolCall.input;
           if (typeof input !== "object" || input === null || Array.isArray(input)) return true;
           if (input.IsDaemon === true) return false;
@@ -227,14 +279,18 @@ export function createAntigravityProvider(): ProviderRegistration {
   });
   return {
     ...provider,
-    // Fork policy: Paseo reaches Antigravity through T3 (`antigravity-t3`) unless this direct
-    // `agy` integration is added in Settings → Providers. While it is absent, Paseo never starts
-    // `agy`, including the usage probe, which only runs with this provider's launch.
+    // Add the default profile in Settings → Providers. Custom profiles opt in individually.
     requiresConfiguration: true,
+    async connect(request) {
+      return provider.connect({
+        ...request,
+        launch: request.launch ? await prepareAgyLaunch(request.launch) : undefined,
+      });
+    },
     docsUrl: "https://paseo.sh/docs/supported-providers/antigravity#troubleshooting",
-    // agy documents no update command and no release source, so there is nothing to check or run.
     installation: {
       installUrl: "https://antigravity.google/docs/getting-started?tab=cli",
+      updateUrl: "https://antigravity.google/docs/cli/troubleshooting",
       async inspect({ launch, signal }) {
         if (!launch?.resolved) return { status: "not_installed" };
         const version = await readAgyVersion(launch, signal);
@@ -249,7 +305,7 @@ export function createAntigravityProvider(): ProviderRegistration {
         };
       }
       // A sign-in problem can stop ACP from starting, so the report says which sign-in either way.
-      const signIn = describeSignIn(launch.env);
+      const signIn = describeSignIn(launch);
       let version: string | undefined;
       try {
         version = await readAgyVersion(launch);

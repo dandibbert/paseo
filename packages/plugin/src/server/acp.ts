@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import type {
+  ContentBlock,
+  PromptCapabilities,
+  RequestPermissionRequest,
+} from "@agentclientprotocol/sdk";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type {
   ProviderCatalog,
@@ -7,9 +12,14 @@ import type {
   ProviderCommand,
   ProviderConfigState,
   ProviderError,
+  ProviderLaunch,
+  ProviderMetric,
   ProviderMode,
   ProviderNotice,
   ProviderPersistence,
+  ProviderPermissionRequest,
+  ProviderPermissionResponse,
+  ProviderPrompt,
   ProviderRegistration,
   ProviderTimelineItem,
   ProviderToolCallDetail,
@@ -70,6 +80,30 @@ export interface AcpOptions {
    * as ready once this long passes without a history update.
    */
   loadReplayQuietPeriodMs?: number;
+  /** Use session/resume when the daemon already owns the history and the agent advertises it. */
+  preferResume?: boolean;
+  /** Rebuilds a conversation on rewind using retained history from Paseo. */
+  rebuildConversation?: boolean;
+  /** Consume title and activity updates published by the native session. */
+  nativeSessionInfo?: boolean;
+  /** Materialize media and surface resource blocks from native replies and replay. */
+  nativeContent?: boolean;
+  /** Upload references can be included in free-text answers. */
+  questionAttachments?: boolean;
+  /** Include per-turn cache write and reasoning details in the turn footer. */
+  detailedTurnUsage?: boolean;
+  /** The CLI reports its cached reads outside the prompt input counter. */
+  cachedReadsOutsideInput?: boolean;
+  /** The CLI treats a goal as a prompt that stays active for one turn. */
+  goalCommand?: string;
+  /** Enable the ACP read-only text file handler for the workspace and session attachments. */
+  readTextFile?: boolean;
+  /** Launch setting with an array of absolute additional directories, when supported by the CLI. */
+  additionalDirectoriesSetting?: string;
+  /** The CLI accepts a concurrent session/prompt as a follow-up to the current turn. */
+  steerWithPrompt?: boolean;
+  /** Live tool requests or reply chunks can start a turn without a session/prompt. */
+  autonomousTurns?: boolean;
   /**
    * Keep a turn open after `end_turn` while qualifying tool calls are still running,
    * settling once those tools finish and the agent finishes its follow-up reply.
@@ -102,6 +136,25 @@ export interface AcpTurnEndContext extends AcpContext {
    * thought or plan came after the last message, or when the reply had no message.
    */
   lastAssistantMessage?: string;
+}
+
+export interface AcpTurnObservation {
+  inspect(options: {
+    waiting: boolean;
+    stopReason?: string;
+  }): Promise<
+    | { state: "completed"; metrics?: readonly ProviderMetric[] }
+    | { state: "failed"; error: ProviderError; continueWith?: string }
+    | undefined
+  >;
+}
+
+export interface AcpChildSnapshot {
+  id: string;
+  title?: string;
+  description?: string;
+  state: "running" | "completed" | "failed";
+  items: readonly ProviderTimelineItem[];
 }
 
 export interface AcpConfigAccess {
@@ -154,6 +207,46 @@ export type AcpVendorUpdate =
   | { type: "notice"; notice: ProviderNotice };
 
 export interface AcpTransformer {
+  permission?(request: RequestPermissionRequest):
+    | {
+        request: Partial<Omit<ProviderPermissionRequest, "id">>;
+        select?(response: ProviderPermissionResponse): string | undefined;
+      }
+    | undefined;
+  toolTimeline?(call: AcpToolCallSnapshot): ProviderTimelineItem | null | undefined;
+  /** Read children owned by a native tool call without opening their sessions. */
+  childWork?(
+    call: AcpToolCallSnapshot,
+  ):
+    | ((context: {
+        launch: ProviderLaunch;
+        nativeSessionId: string;
+      }) => Promise<readonly AcpChildSnapshot[]>)
+    | undefined;
+  skills?(context: {
+    launch: ProviderLaunch;
+    cwd: string;
+    previewPath?: string;
+    signal: AbortSignal;
+  }): Promise<JsonValue>;
+  prompt?(context: {
+    prompt: ProviderPrompt;
+    capabilities: PromptCapabilities;
+    uploadsDirectory?: string;
+  }): Promise<ContentBlock[]>;
+  /** Interprets bounded stderr without exposing arbitrary process output. */
+  diagnostic?(stderr: string): string | undefined;
+  recoverSession?(context: {
+    launch: ProviderLaunch;
+    nativeSessionId: string;
+    error: ProviderError;
+    storedHistory?: string;
+  }): Promise<string | undefined>;
+  /** Observes native records created by this prompt. A missing record leaves ACP in charge. */
+  observeTurn?(context: {
+    launch: ProviderLaunch;
+    nativeSessionId: string;
+  }): Promise<AcpTurnObservation | undefined>;
   /** Decode an older saved session and supply extension metadata for session/new or session/load. */
   sessionOpen?(context: {
     persistence?: ProviderPersistence;
@@ -179,6 +272,7 @@ export interface AcpTransformer {
     toolCall: AcpToolCallSnapshot,
     context: AcpContext & {
       mcpServerNames?: readonly string[];
+      cwd?: string;
       /** The call as Paseo last presented it, after every transformer. Absent on its first update. */
       previous?: AcpToolCallSnapshot;
     },

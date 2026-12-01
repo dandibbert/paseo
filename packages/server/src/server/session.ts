@@ -25,8 +25,7 @@ import type {
   UsageReportEntry,
   ProviderUsage,
 } from "@getpaseo/protocol/messages";
-import { relative } from "node:path";
-import { isAbsolute } from "node:path";
+import { relative, isAbsolute } from "node:path";
 import { CreationService, type CreatedAgent } from "./creation/index.js";
 import type {
   AgentActiveTurnBehavior,
@@ -133,6 +132,11 @@ import {
   createWorkspaceScriptsService,
   type WorkspaceScriptsService,
 } from "./session/workspace-scripts/workspace-scripts-service.js";
+import {
+  AntigravityAccountLogin,
+  createAntigravityAccount,
+  saveAntigravityAccountApiKey,
+} from "./agent/antigravity-account.js";
 import { toWireDaemonConfig, type DaemonConfigStore } from "./daemon-config-store.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@getpaseo/protocol/error-utils";
@@ -971,6 +975,13 @@ export class Session {
   private readonly secureTerminalPromptBroker: SecureTerminalPromptBroker | undefined;
   private readonly terminalControlBroker: TerminalControlBroker | undefined;
   private readonly agentShellService: AgentShellService | null | undefined;
+  private readonly antigravityLogins = new Map<
+    object,
+    {
+      login: AntigravityAccountLogin;
+      lifetime: AbortController;
+    }
+  >();
   private readonly providerSnapshotManager: ProviderSnapshotManager;
   private readonly tunnelManager: TunnelManager | null;
   private readonly scriptRuntimeStore: WorkspaceScriptRuntimeStore | null;
@@ -1660,6 +1671,7 @@ export class Session {
       .detach(source)
       .catch((err) => this.sessionLogger.error({ err }, "Failed to release source subscriptions"));
     this.clientSources.delete(source);
+    void this.releaseAntigravityLogin(source);
     this.refreshObservationProducers();
   }
 
@@ -3668,6 +3680,8 @@ export class Session {
     source?: object,
   ): Promise<void> | undefined {
     switch (msg.type) {
+      case "provider.antigravity.configure.request":
+        return this.handleAntigravityAccount(msg);
       case "set_agent_mode_request":
         return this.agentConfigSession.handleSetAgentModeRequest(msg);
       case "set_agent_model_request":
@@ -5682,6 +5696,16 @@ export class Session {
     );
 
     try {
+      if (normalized.antigravityTranscript) {
+        const entry = this.daemonConfigStore.get().providers[provider];
+        if (
+          entry?.extends !== "antigravity" ||
+          !/^t3-transcript:[a-f0-9]{64}$/.test(providerHandleId)
+        )
+          throw new Error(
+            "T3 transcripts require a native Antigravity account and a valid import ID.",
+          );
+      }
       if (!normalized.cwd) {
         throw new Error("Import requires cwd from the selected provider session");
       }
@@ -6123,6 +6147,100 @@ export class Session {
     this.sessionLogger.info("Registered push token");
   }
 
+  private async handleAntigravityAccount(
+    request: Extract<SessionInboundMessage, { type: "provider.antigravity.configure.request" }>,
+  ): Promise<void> {
+    const source = this.delivery.currentSource ?? this;
+    const { requestId, provider } = request;
+    try {
+      const result = await this.configureAntigravityAccount(request, source);
+      this.emit({
+        type: "provider.antigravity.configure.response",
+        payload: { requestId, ...result, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "provider.antigravity.configure.response",
+        payload: {
+          requestId,
+          provider,
+          error: error instanceof Error ? error.message : "Antigravity account setup failed",
+        },
+      });
+    }
+  }
+
+  private async configureAntigravityAccount(
+    request: Extract<SessionInboundMessage, { type: "provider.antigravity.configure.request" }>,
+    source: object,
+  ) {
+    const { provider, flowId } = request;
+    switch (request.operation) {
+      case "create": {
+        if (!request.label || !request.method)
+          throw new Error("Enter an account name and sign-in method.");
+        if (!this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"))
+          throw new Error("Antigravity is unavailable on this host.");
+        const id = await createAntigravityAccount({
+          paseoHome: this.paseoHome,
+          label: request.label,
+          method: request.method,
+          apiKey: request.apiKey,
+          project: request.project,
+          location: request.location,
+          save: (patch) => this.daemonConfigStore.patch(patch),
+        });
+        return { provider: id };
+      }
+      case "save-api-key": {
+        if (!provider || !request.apiKey)
+          throw new Error("Choose an account and enter an API key.");
+        await saveAntigravityAccountApiKey({
+          paseoHome: this.paseoHome,
+          provider,
+          config: this.daemonConfigStore.get().providers[provider],
+          apiKey: request.apiKey,
+        });
+        return { provider };
+      }
+      case "start": {
+        const flow = this.getAntigravityLogin(source);
+        const launch =
+          provider && (await this.providerSnapshotManager.resolveAntigravityLoginLaunch(provider));
+        if (!launch) throw new Error("Install Antigravity on the host to sign in.");
+        const root = join(this.paseoHome, "antigravity", "profiles");
+        return { provider, ...(await flow.login.start(launch, root, flow.lifetime.signal)) };
+      }
+      case "submit": {
+        const flow = this.antigravityLogins.get(source);
+        if (!flow) throw new Error("Start Google sign-in again.");
+        if (!flowId || !request.code) throw new Error("Enter the Google sign-in code.");
+        await flow.login.submit(flowId, request.code, flow.lifetime.signal);
+        return { provider, signedIn: true };
+      }
+      case "cancel":
+        if (flowId) await this.antigravityLogins.get(source)?.login.cancel(flowId);
+        return { provider };
+    }
+  }
+
+  private getAntigravityLogin(source: object) {
+    let flow = this.antigravityLogins.get(source);
+    if (!flow) {
+      flow = { login: new AntigravityAccountLogin(), lifetime: new AbortController() };
+      this.antigravityLogins.set(source, flow);
+    }
+    return flow;
+  }
+
+  private async releaseAntigravityLogin(source: object) {
+    const flow = this.antigravityLogins.get(source);
+    if (!flow) return;
+    this.antigravityLogins.delete(source);
+    flow.lifetime.abort();
+    await flow.login.cancel();
+  }
+
   private async loadProviderResourceAgent(agentId: string) {
     const existing = this.agentManager.getAgent(agentId);
     const stored = existing ? null : await this.agentStorage.get(agentId);
@@ -6169,7 +6287,10 @@ export class Session {
       return;
     }
     try {
-      const skills = await agent.session.listProviderSkills({ forceReload: msg.forceReload });
+      const skills = await agent.session.listProviderSkills({
+        forceReload: msg.forceReload,
+        previewPath: msg.previewPath,
+      });
       this.emit({
         type: "agent.provider.skills.list.response",
         payload: {
@@ -11254,6 +11375,9 @@ export class Session {
   public async cleanup(): Promise<void> {
     this.sessionLogger.trace({}, "agent.session.lifecycle.cleanup");
     this.isCleanedUp = true;
+    await Promise.all(
+      [...this.antigravityLogins.keys()].map((source) => this.releaseAntigravityLogin(source)),
+    );
     this.daemonSession.dispose();
     this.unsubscribeSetupObservation();
     await this.delivery.close();

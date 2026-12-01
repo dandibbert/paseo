@@ -77,13 +77,19 @@ export const ProviderOverrideSchema = z.object({
 });
 
 const BUILTIN_PROVIDER_IDS = ["claude", "codex", "copilot", "opencode", "pi", "omp"] as const;
+/** Bundled plugins whose profiles can be configured before their registration loads. */
+export const CONFIGURABLE_PLUGIN_BASE_IDS = ["antigravity"] as const;
 const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 export const ProviderOverridesSchema = z
   .record(z.string(), ProviderOverrideSchema)
   .superRefine((providers, ctx) => {
     const builtinProviderIdSet = new Set<string>(BUILTIN_PROVIDER_IDS);
-    const validExtendsValues = new Set<string>([...BUILTIN_PROVIDER_IDS, "acp"]);
+    const validExtendsValues = new Set<string>([
+      ...BUILTIN_PROVIDER_IDS,
+      ...CONFIGURABLE_PLUGIN_BASE_IDS,
+      "acp",
+    ]);
 
     for (const [providerId, provider] of Object.entries(providers)) {
       if (!PROVIDER_ID_PATTERN.test(providerId)) {

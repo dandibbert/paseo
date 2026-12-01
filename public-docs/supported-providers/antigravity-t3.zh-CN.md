@@ -38,6 +38,7 @@ category: Providers
 
 助手回复、思考过程、命令、文件改动、搜索、待办、子 agent、上下文压缩、权限确认、提问和密钥请求都会显示在 Paseo 中。每轮的 token（输入、缓存命中、输出）和上下文用量来自 T3，账号额度也是。检查点、分叉、交接、设备预览等对话之外的 T3 功能留在 T3 里使用，同一个对话在那边也是打开的。
 
-## 关闭直接调用 `agy` {#turn-off-direct-agy-use}
+## 启用或关闭 Provider {#enable-or-disable-providers}
 
-直接调用的 [Antigravity](/docs/supported-providers/antigravity) provider 在你添加之前处于关闭状态：**设置 → Providers → 添加 Provider → Antigravity**。关闭时，Paseo 不会为对话或用量显示启动 `agy`。要再次关闭，在 **设置 → Providers** 中打开 **Antigravity** 并移除它。
+打开 **设置 → Providers → Antigravity (via T3)**，关闭 **启用** 开关即可从选择器隐藏 T3 中转。
+需要时可重新开启。同一台主机也可以启用[原生 Antigravity 账号](/docs/supported-providers/antigravity#accounts-and-handoff)。

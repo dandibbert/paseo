@@ -666,6 +666,9 @@ class ProviderImportHarness {
     this.storage = input.storage;
     this.snapshot = input.snapshot;
     this.manager = {
+      createAgentFromAntigravityTranscript: async () => {
+        throw new Error("This fixture only imports native sessions");
+      },
       importProviderSession: async (request: unknown) => {
         this.freshImports.push(request);
         this.activeAgent = this.snapshot;

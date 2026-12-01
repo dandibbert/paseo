@@ -46,10 +46,9 @@ Paseo shows the command rather than claiming an unknown target version. An exit-
 is valid when the CLI is already current. The selected installation is checked again after
 updating. npm and pinned `npx` updates resolve and display a specific target version.
 
-Antigravity's official installer provides background auto-updates, not a documented standalone
-update command. Paseo does not invent one; package-managed installations or an explicitly
-configured updater can still be used. Unrecognized installation layouts, system packages,
-Windows, and containers require their original updater. Paseo does not use `sudo` or execute
+For the official Antigravity CLI installed at `~/.local/bin/agy`, Paseo runs `agy update`.
+Unrecognized installation layouts, system packages, Windows, and containers require their
+original updater. Paseo does not use `sudo` or execute
 downloaded installer scripts. Every update requires confirmation.
 
 Wait for all running tasks, including profiles and subagents, to finish. Custom ACP entries

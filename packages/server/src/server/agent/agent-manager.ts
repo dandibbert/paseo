@@ -18,6 +18,14 @@ import type { AgentToolResult } from "@getpaseo/plugin/server";
 import type { RuntimeCleanupCandidate } from "./idle-runtime-cleanup/index.js";
 import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
 import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
+import {
+  resolveAntigravityWorktree,
+  rewindAntigravityFiles,
+  saveAntigravityFileCheckpoint,
+  snapshotAntigravityWorktree,
+  type AntigravityWorktree,
+} from "./rewind/antigravity-file-checkpoint.js";
+import { isPathInsideRoot } from "../../utils/path.js";
 import { lastAssistantMessageText, TimelineProjection } from "./timeline-projection.js";
 import { TurnTelemetryTracker } from "./turn-telemetry.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
@@ -798,6 +806,7 @@ interface ManagedAgentBase {
 
 type ManagedAgentWithSession = ManagedAgentBase & {
   session: AgentSession;
+  antigravityWorktree?: AntigravityWorktree;
 };
 
 type ManagedAgentInitializing = ManagedAgentWithSession & {
@@ -2452,7 +2461,9 @@ export class AgentManager {
     config: AgentSessionConfig,
     resolvedAgentId: string,
     options: CreateAgentOptions,
-    historyOptions: { history: "discard" | "keep" } = { history: "discard" },
+    historyOptions: { history: "discard" | "keep"; entries?: TimelineEntry[] } = {
+      history: "discard",
+    },
   ): Promise<ManagedAgent> {
     return this.launchAgent(resolvedAgentId, () =>
       this.createAgentSession(config, resolvedAgentId, options, historyOptions),
@@ -2463,7 +2474,9 @@ export class AgentManager {
     config: AgentSessionConfig,
     resolvedAgentId: string,
     options: CreateAgentOptions,
-    { history }: { history: "discard" | "keep" } = { history: "discard" },
+    { history, entries }: { history: "discard" | "keep"; entries?: TimelineEntry[] } = {
+      history: "discard",
+    },
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
     this.assertProviderCliIdle();
@@ -2525,6 +2538,7 @@ export class AgentManager {
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
     const agent = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
+      ...(entries ? { providerHistory: entries, publishWhenReady: true } : {}),
       labels: options.labels,
       metadata: options.metadata,
       initialTitle: options.initialTitle,
@@ -2615,7 +2629,12 @@ export class AgentManager {
     // agent whose working directory may be gone.
     const record = this.registry ? await this.registry.get(resolvedAgentId) : null;
     const purpose = await resolveResumePurpose(record, resumeOptions?.purpose, mergedConfig.cwd);
-    const currentResumeOptions = { purpose } satisfies AgentResumeSessionOptions;
+    const currentResumeOptions = await this.antigravityResumeOptions({
+      purpose,
+      agentId: resolvedAgentId,
+      provider: handle.provider,
+      cwd: mergedConfig.cwd,
+    });
 
     const launchEnv = record?.launchEnv;
     const workspaceId = resolveResumeWorkspaceId({ options, record });
@@ -2696,6 +2715,64 @@ export class AgentManager {
     const resolvedAgentId = validateAgentId(this.idFactory(), "importProviderSession");
     return this.trackAgentRegistrationOperation(
       this.launchAgent(resolvedAgentId, () => this.importAgentSession(input, resolvedAgentId)),
+    );
+  }
+
+  createAgentFromAntigravityTranscript(input: {
+    provider: AgentProvider;
+    cwd: string;
+    workspaceId: string;
+    labels: Record<string, string>;
+    transcript: {
+      title: string;
+      messages: readonly { role: "user" | "assistant"; text: string; timestamp: string }[];
+    };
+  }): Promise<ManagedAgent> {
+    const agentId = validateAgentId(this.idFactory(), "createAgentFromAntigravityTranscript");
+    const sourceProvider = "antigravity-t3";
+    const entries: TimelineEntry[] = input.transcript.messages.map((message) => ({
+      provider: sourceProvider,
+      timestamp: message.timestamp,
+      item: {
+        type: message.role === "user" ? "user_message" : "assistant_message",
+        text: message.text,
+      },
+    }));
+    const projection = new TimelineProjection();
+    for (const [index, entry] of entries.entries()) {
+      projection.append({ seq: index + 1, timestamp: entry.timestamp!, item: entry.item });
+    }
+    const { summary } = buildProviderSwitchHandoff({
+      rows: projection.getRows(),
+      hasOlder: false,
+      fromProvider: sourceProvider,
+      toProvider: input.provider,
+      agentTitle: input.transcript.title,
+      cwd: input.cwd,
+    });
+    entries.push({
+      provider: input.provider,
+      item: {
+        type: "provider_switch",
+        fromProvider: sourceProvider,
+        toProvider: input.provider,
+        context: summary,
+      },
+    });
+    const config = {
+      provider: input.provider,
+      cwd: input.cwd,
+      title: input.transcript.title || undefined,
+    };
+    return this.trackAgentRegistrationOperation(
+      this.runLifecycleMutation(agentId, () =>
+        this.createAgentInternal(
+          config,
+          agentId,
+          { workspaceId: input.workspaceId, labels: input.labels },
+          { history: "discard", entries },
+        ),
+      ),
     );
   }
 
@@ -3143,6 +3220,49 @@ export class AgentManager {
     return commitResult.row.seq;
   }
 
+  private async antigravityResumeOptions(input: {
+    purpose: NonNullable<AgentResumeSessionOptions["purpose"]>;
+    agentId: string;
+    provider: AgentProvider;
+    cwd: string;
+  }): Promise<AgentResumeSessionOptions> {
+    const storedHistory =
+      input.purpose === "interactive" ? await this.storedAntigravityContext(input) : undefined;
+    return { purpose: input.purpose, storedHistory };
+  }
+
+  private isNativeAntigravity(provider: AgentProvider): boolean {
+    return (
+      provider === "antigravity" ||
+      this.providerDefinitions.get(provider)?.derivedFromProviderId === "antigravity"
+    );
+  }
+
+  private async storedAntigravityContext(input: {
+    agentId: string;
+    provider: AgentProvider;
+    cwd: string;
+  }): Promise<string | undefined> {
+    const { agentId, provider, cwd } = input;
+    if (!this.isNativeAntigravity(provider)) return;
+    const scope = { agentId };
+    const head = await this.timeline.describe(scope);
+    if (!head?.size || head.rewind || head.providerSwitch) return;
+    const tail = await this.timeline.fetch(scope, {
+      direction: "tail",
+      limit: HANDOFF_TAIL_LIMIT,
+      wholeTurns: true,
+    });
+    const handoff = buildProviderSwitchHandoff({
+      rows: tail.rows,
+      hasOlder: tail.hasOlder,
+      fromProvider: provider,
+      toProvider: provider,
+      cwd,
+    });
+    return handoff.attachment?.text;
+  }
+
   private async buildActiveSwitchHandoff(
     scope: TimelineScope,
     existingLive: ActiveManagedAgent | null,
@@ -3479,9 +3599,20 @@ export class AgentManager {
 
       this.paseoToolPolicies.set(agentId, paseoToolPolicy);
       const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
-      session = handle
-        ? await client.resumeSession(handle, providerLaunchConfig, launchContext)
-        : await client.createSession(providerLaunchConfig, launchContext);
+      if (handle) {
+        const storedHistory = settleRewind
+          ? undefined
+          : await this.storedAntigravityContext({
+              agentId,
+              provider,
+              cwd: storedConfig.cwd,
+            });
+        session = storedHistory
+          ? await client.resumeSession(handle, providerLaunchConfig, launchContext, {
+              storedHistory,
+            })
+          : await client.resumeSession(handle, providerLaunchConfig, launchContext);
+      } else session = await client.createSession(providerLaunchConfig, launchContext);
       await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
       this.assertVoiceSpeakSupportIfRequired(session, providerLaunchConfig, launchContext, options);
       this.assertAcceptingAgentRegistrations();
@@ -5092,7 +5223,7 @@ export class AgentManager {
     promptStart?: ForegroundPromptStart;
   }): Promise<{ turnId: string; effectivePrompt: AgentPromptInput } | null> {
     const { agent, agentId, pendingRun, prompt, options, promptStart } = params;
-    if (promptStart?.admit?.() === false) {
+    if (pendingRun.settled || promptStart?.admit?.() === false) {
       this.runs.settleForegroundRun(agentId, pendingRun.token);
       return null;
     }
@@ -5332,7 +5463,7 @@ export class AgentManager {
     }
 
     const streamForwarder = async function* streamForwarder(this: AgentManager) {
-      let turnStream: ReturnType<AgentRunState["createTurnStream"]> | null = null;
+      const checkpoint = await this.startAntigravityCheckpoint(agent, options?.clientMessageId);
       const startedTurn = await this.startPendingForegroundTurn({
         agent,
         agentId,
@@ -5427,9 +5558,10 @@ export class AgentManager {
         "agent.manager.stream.start",
       );
 
-      turnStream = this.runs.createTurnStream(turnId);
+      const turnStream = this.runs.createTurnStream(turnId);
       this.runs.addWaiter(agent, turnStream.waiter);
 
+      let lastEvent: AgentStreamEvent | undefined;
       try {
         const acceptedTurnStartedEvent: AgentStreamEvent = {
           type: "turn_started",
@@ -5438,12 +5570,12 @@ export class AgentManager {
         };
         yield acceptedTurnStartedEvent;
         for await (const event of turnStream.events(isTurnTerminalEvent)) {
+          lastEvent = event;
           yield event;
         }
       } finally {
-        if (turnStream) {
-          this.runs.deleteWaiter(agent, turnStream.waiter);
-        }
+        this.runs.deleteWaiter(agent, turnStream.waiter);
+        await this.completeAntigravityCheckpoint(agent, checkpoint, lastEvent);
         this.runs.settleForegroundRun(agentId, pendingRun.token);
         if (!agent.activeForegroundTurnId) {
           await this.refreshRuntimeInfo(agent);
@@ -6103,6 +6235,10 @@ export class AgentManager {
     if (this.historySessions.has(agent.session)) {
       agent = await this.ensureInteractiveSession(agentId);
     }
+    if (mode === "files" && agent.antigravityWorktree) {
+      await this.rewindAntigravityWorktree(agent, messageId, agent.antigravityWorktree);
+      return;
+    }
     // An interactive session acquires its rewind lock without yielding: without an active run,
     // the rewind holds the run from its call, so no prompt starts while it reads the history.
     const heldFromCall = this.hasInFlightRun(agentId) ? null : this.runs.createPendingRun(agentId);
@@ -6115,7 +6251,10 @@ export class AgentManager {
       agent = this.requireSessionAgent(agentId);
       if (mode !== "files") await this.settleOpenRewind(agent, { judge: false });
       else await this.timeline.assertRewindTargetInActiveSegment(scope, messageId);
-      providerMessageId = await this.resolveRewindTarget(agentId, messageId);
+      providerMessageId =
+        mode === "conversation" && agent.session.rebuildConversation
+          ? messageId
+          : await this.resolveRewindTarget(agentId, messageId);
       if (mode !== "files") intent = await this.timeline.beginRewind(scope, messageId);
       if (!heldFromCall) await this.cancelAgentRunBefore(agentId, "rewind");
     } catch (error) {
@@ -6160,6 +6299,68 @@ export class AgentManager {
     }
   }
 
+  private hasOtherWorktreeRun(agentId: string, root: string): boolean {
+    for (const agent of this.agents.values()) {
+      if (
+        agent.id !== agentId &&
+        isPathInsideRoot(root, agent.cwd) &&
+        (this.hasInFlightRun(agent.id) || this.runningProviderSubagents.get(agent.id)?.size)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private startAntigravityCheckpoint(agent: ActiveManagedAgent, messageId: string | undefined) {
+    const folder = agent.antigravityWorktree;
+    if (!folder || !messageId || this.hasOtherWorktreeRun(agent.id, folder.cwd)) return undefined;
+    return snapshotAntigravityWorktree(folder)
+      .then((before) => ({ folder, agentId: agent.id, messageId, before }))
+      .catch((err: unknown) => {
+        this.logger.debug({ err, agentId: agent.id }, "Could not capture the AGY file checkpoint");
+      });
+  }
+
+  private async completeAntigravityCheckpoint(
+    agent: ActiveManagedAgent,
+    checkpoint: Awaited<ReturnType<AgentManager["startAntigravityCheckpoint"]>>,
+    event: AgentStreamEvent | undefined,
+  ) {
+    if (
+      !checkpoint ||
+      event?.type !== "turn_completed" ||
+      this.hasOtherWorktreeRun(agent.id, checkpoint.folder.cwd) ||
+      this.runningProviderSubagents.get(agent.id)?.size
+    ) {
+      return;
+    }
+    await saveAntigravityFileCheckpoint(checkpoint).catch((err: unknown) => {
+      this.logger.debug({ err, agentId: agent.id }, "Could not save the AGY file checkpoint");
+    });
+  }
+
+  private async rewindAntigravityWorktree(
+    agent: ActiveManagedAgent,
+    messageId: string,
+    folder: AntigravityWorktree,
+  ): Promise<void> {
+    if (this.hasInFlightRun(agent.id) || this.runningProviderSubagents.get(agent.id)?.size)
+      throw new Error(
+        "Wait for Antigravity and its child sessions to finish before rewinding files.",
+      );
+    const lock = this.runs.createPendingRun(agent.id);
+    try {
+      await this.timeline.assertRewindTargetInActiveSegment({ agentId: agent.id }, messageId);
+      if (this.hasOtherWorktreeRun(agent.id, folder.cwd))
+        throw new Error("Wait for other agents in this worktree before rewinding files.");
+      await rewindAntigravityFiles({ folder, agentId: agent.id, messageId });
+      this.onWorkspaceStateMayHaveChanged?.({ cwd: folder.cwd });
+    } finally {
+      this.runs.settleForegroundRun(agent.id, lock.token);
+    }
+  }
+
   /**
    * Provider outcome, then the persisted handle, then the retirement. A known failure abandons the
    * rewind; an unknown one leaves it open. An unreported one stays open for the resumed session's
@@ -6171,6 +6372,10 @@ export class AgentManager {
     target: { providerMessageId: string; mode: RewindMode },
   ): Promise<"retired" | "unreported"> {
     const scope: TimelineScope = { agentId: agent.id };
+    if (target.mode === "conversation" && agent.session.rebuildConversation) {
+      await this.rebuildRewoundConversation(agent, intent, agent.session.rebuildConversation);
+      return "retired";
+    }
     let result: ConversationRewindResult;
     try {
       result = (await invokeRewindCapability(agent.session, {
@@ -6196,6 +6401,43 @@ export class AgentManager {
     await this.timeline.recordRewindCut(scope, intent.id, result);
     await this.completeRewind(agent, intent.id);
     return "retired";
+  }
+
+  private async rebuildRewoundConversation(
+    agent: ActiveManagedAgent,
+    intent: TimelineRewindIntent,
+    rebuild: NonNullable<AgentSession["rebuildConversation"]>,
+  ): Promise<void> {
+    const scope = { agentId: agent.id };
+    try {
+      const head = await this.timeline.describe(scope);
+      if (!head) throw new Error("Conversation history is unavailable");
+      const retained = await this.timeline.fetch(scope, {
+        direction: "before",
+        cursor: { epoch: head.epoch, seq: intent.targetSeq },
+        limit: HANDOFF_TAIL_LIMIT,
+        wholeTurns: false,
+      });
+      const handoff = buildProviderSwitchHandoff({
+        rows: retained.rows,
+        hasOlder: retained.hasOlder,
+        fromProvider: agent.provider,
+        toProvider: agent.provider,
+        cwd: agent.cwd,
+        rewind: true,
+      });
+      await rebuild({ rewindId: intent.id, context: handoff.attachment?.text ?? "" });
+    } catch (error) {
+      if (agent.session.conversationRebuildId?.() !== intent.id) {
+        await this.timeline.abandonRewind(scope, intent.id);
+      }
+      throw error;
+    }
+    // The replacement's persisted rebuild ID can settle an unfinished cut after daemon restart.
+    this.refreshSessionPersistence(agent);
+    await this.persistSnapshot(agent);
+    await this.timeline.recordRewindCut(scope, intent.id, { kind: "at_target" });
+    await this.completeRewind(agent, intent.id);
   }
 
   /**
@@ -6256,6 +6498,15 @@ export class AgentManager {
       return "retired";
     }
     if (!options.judge) throw new RewindOutcomeUnknownError();
+    if (agent.session.rebuildConversation) {
+      if (agent.session.conversationRebuildId?.() === intent.id) {
+        await this.timeline.recordRewindCut(scope, intent.id, { kind: "at_target" });
+        await this.completeRewind(agent, intent.id);
+        return "retired";
+      }
+      await this.timeline.abandonRewind(scope, intent.id);
+      return "abandoned";
+    }
     const verdict = await this.timeline.judgeRewind(
       scope,
       intent.id,
@@ -6689,6 +6940,13 @@ export class AgentManager {
             ? { ...options, sessionMetrics: timelineInit.sessionMetrics }
             : options,
       });
+      if (!managed.internal && this.isNativeAntigravity(config.provider)) {
+        const folder = await resolveAntigravityWorktree(config.cwd).catch(() => null);
+        if (folder) {
+          managed.antigravityWorktree = folder;
+          managed.capabilities = { ...managed.capabilities, supportsRewindFiles: true };
+        }
+      }
 
       this.assertAcceptingAgentRegistrations();
       this.runtimeCleanupIdentities.set(session, Object.freeze({ openedAt: Date.now() }));
@@ -7471,6 +7729,7 @@ export class AgentManager {
 
     if (!options?.fromHistory) {
       if (isTurnTerminalEvent(event)) {
+        this.settleStreamTerminalPersistence(agent, terminalDisposition);
         this.runs.settleTerminalRun(agent.id, eventTurnId);
         if (isForegroundEvent) {
           this.finalizeForegroundTurn(agent, eventTurnId);
@@ -7723,6 +7982,13 @@ export class AgentManager {
     this.emitState(agent);
   }
 
+  private settleStreamTerminalPersistence(
+    agent: ActiveManagedAgent,
+    disposition: ActiveTurnTerminalDisposition,
+  ): void {
+    if (disposition !== "stale") this.refreshSessionPersistence(agent);
+  }
+
   private onStreamThreadStarted(agent: ActiveManagedAgent): void {
     const previousSessionId = agent.persistence?.sessionId ?? null;
     this.refreshSessionPersistence(agent);
@@ -7775,6 +8041,16 @@ export class AgentManager {
    * Decides what a completed turn shows and records it on the turn's footer row, so
    * the live event and a later timeline fetch agree.
    */
+  private mergeCompletedTurnUsage(previous: AgentUsage | undefined, usage: AgentUsage): AgentUsage {
+    if (!usage.usageScope) return { ...previous, ...usage };
+    return {
+      contextWindowUsedTokens: previous?.contextWindowUsedTokens,
+      contextWindowMaxTokens: previous?.contextWindowMaxTokens,
+      totalCostUsd: previous?.totalCostUsd,
+      ...usage,
+    };
+  }
+
   private onStreamTurnCompleted(params: {
     agent: ActiveManagedAgent;
     event: Extract<AgentStreamEvent, { type: "turn_completed" }>;
@@ -7798,9 +8074,7 @@ export class AgentManager {
     );
     if (terminalDisposition === "stale") return undefined;
     const previousLastUsage = agent.lastUsage;
-    if (event.usage) {
-      agent.lastUsage = { ...agent.lastUsage, ...event.usage };
-    }
+    if (event.usage) agent.lastUsage = this.mergeCompletedTurnUsage(agent.lastUsage, event.usage);
     if (event.telemetry?.usage) {
       agent.lastUsage = { ...agent.lastUsage, ...event.telemetry.usage };
     }
@@ -8734,6 +9008,7 @@ export class AgentManager {
         agentId,
         mcpBaseUrl: generalEnabled || voiceActive ? this.mcpBaseUrl : null,
         mcpAuthToken: this.mcpAuthToken,
+        deferTools: this.isNativeAntigravity(storedConfig.provider),
       }),
       {
         renderUi:

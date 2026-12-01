@@ -495,6 +495,15 @@ describe("provider overrides (new format)", () => {
     expect(result.success).toBe(false);
   });
 
+  test("Antigravity account configuration can load before the bundled provider registers", () => {
+    const profile = { extends: "antigravity", label: "Work", env: { GEMINI_HOME: "/work" } };
+    expect(
+      PersistedConfigSchema.parse({
+        agents: { providers: { "agy-work": profile } },
+      }).agents?.providers,
+    ).toEqual({ "agy-work": profile });
+  });
+
   test("invalid provider ID format → error", () => {
     const result = PersistedConfigSchema.safeParse({
       agents: {

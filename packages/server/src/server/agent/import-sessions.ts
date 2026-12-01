@@ -31,6 +31,7 @@ export type ImportSessionAgentManager = AgentLoaderManager &
     AgentManager,
     | "archiveSnapshot"
     | "closeAgent"
+    | "createAgentFromAntigravityTranscript"
     | "getTimeline"
     | "importProviderSession"
     | "notifyAgentState"
@@ -48,6 +49,7 @@ export interface NormalizedImportAgentRequest {
   cwd?: string;
   workspaceId?: string;
   labels?: Record<string, string>;
+  antigravityTranscript?: ImportAgentRequestMessage["antigravityTranscript"];
   requestId: string;
 }
 
@@ -112,6 +114,7 @@ export function normalizeImportAgentRequest(
     cwd: msg.cwd,
     workspaceId: msg.workspaceId,
     labels: msg.labels,
+    antigravityTranscript: msg.antigravityTranscript,
     requestId: msg.requestId,
   };
 }
@@ -204,7 +207,24 @@ async function importProviderSessionNow(
   cwd: string,
   workspaceId: string,
 ): Promise<ImportedProviderSession> {
-  const { provider, providerHandleId, labels } = input.request;
+  const { provider, providerHandleId, labels, antigravityTranscript } = input.request;
+  if (antigravityTranscript) {
+    const imported = (await input.agentStorage.listAll()).some(
+      (record) => record.labels["t3.transcriptId"] === providerHandleId,
+    );
+    if (imported) throw new Error(`Provider session is already imported: ${providerHandleId}`);
+    const snapshot = await input.agentManager.createAgentFromAntigravityTranscript({
+      provider,
+      cwd,
+      workspaceId,
+      labels: { ...labels, "t3.transcriptId": providerHandleId },
+      transcript: antigravityTranscript,
+    });
+    return {
+      snapshot,
+      timelineSize: (await input.agentManager.getTimeline(snapshot.id)).length,
+    };
+  }
 
   const currentRecords = await input.agentStorage.listByProviderSession(provider, providerHandleId);
   const allMatchingRecords = await input.agentStorage.listByProviderSession(

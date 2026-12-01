@@ -23,6 +23,7 @@ export interface UsageSource {
   icon?: string;
   /** Provider IDs associated with this source, used for default visibility and scoped host discovery. */
   providers?: readonly string[];
+  manual?: boolean;
   discover(scope: UsageScope): Promise<unknown>;
   fetch(input: unknown): Promise<unknown>;
 }
@@ -47,6 +48,9 @@ export interface AgentUsageLookup {
   resolveLaunch?(
     provider: string,
   ): Promise<import("@getpaseo/plugin/server/provider").ProviderLaunch | undefined>;
+  resolveLaunches?(
+    provider: string,
+  ): Promise<Array<{ provider: string; label: string; launch: NonNullable<UsageScope["launch"]> }>>;
   /** Whether the provider (or a custom provider derived from it) is installed and enabled. */
   isProviderActive?(provider: string, options?: { forceRefresh?: boolean }): Promise<boolean>;
 }
@@ -182,6 +186,7 @@ export class UsageSourceRegistry {
     for (const [id, report] of reports) {
       if (
         report.source.id !== observation.sourceId ||
+        report.source.manual ||
         this.sources.get(report.source.id) !== report.source
       )
         continue;
@@ -566,6 +571,21 @@ export class UsageSourceRegistry {
     // Account identity groups cards; the ordered login set identifies a fetch result.
     const cacheKey = cacheIdentity(id, known);
     const cached = this.cache.get(cacheKey);
+    if (known.source.manual && !forceRefresh) {
+      return Promise.resolve(
+        cached?.entry ?? {
+          id,
+          sourceId: known.source.id,
+          sourceLabel: known.source.label,
+          account: { label: known.label },
+          fetchedAt: new Date(this.now()).toISOString(),
+          report: {
+            status: "unavailable",
+            problem: { kind: "no_quota", detail: "Select Refresh to check usage." },
+          },
+        },
+      );
+    }
     if (!forceRefresh && cached && this.now() - cached.at < this.freshFor(cacheKey, cached.entry))
       return Promise.resolve(cached.entry);
     const pending = this.pending.get(cacheKey);
@@ -622,7 +642,9 @@ export class UsageSourceRegistry {
   private writeCache(id: string, entry: UsageReportEntry): void {
     const at = this.now();
     for (const [cachedId, cached] of this.cache) {
-      if (at - cached.at >= this.ttlMs) this.cache.delete(cachedId);
+      if (at - cached.at >= this.ttlMs && !this.sources.get(cached.entry.sourceId)?.manual) {
+        this.cache.delete(cachedId);
+      }
     }
     this.cache.set(id, { at, entry });
   }

@@ -1,3 +1,4 @@
+import { ProviderSkillSchema } from "@getpaseo/protocol/messages";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -46,6 +47,7 @@ import type {
   AgentClientUpdateContext,
   AgentCreateSessionOptions,
   AgentLaunchContext,
+  AgentResumeSessionOptions,
   AgentMode,
   AgentModelDefinition,
   AgentOptionControl,
@@ -820,6 +822,7 @@ class ProviderRuntimeSession {
   private closePromise: Promise<void> | null = null;
   config: ProviderConfigState = { models: [], modes: [], thinkingOptions: [] };
   commands: ProviderCommand[] = [];
+  info?: { title?: string | null; updatedAt?: string | null };
   persistence: ProviderPersistence | null = null;
   historyReplay = true;
 
@@ -919,6 +922,20 @@ class ProviderRuntimeSession {
     };
     requireProviderCapabilities(this.capabilities, input);
     await this.connection.send(input);
+  }
+
+  async skills(previewPath?: string) {
+    if (this.terminal) throw new StaleProviderSessionError(this.id);
+    const input = {
+      type: "session.skills" as const,
+      requestId: randomUUID(),
+      sessionId: this.providerSessionId,
+      previewPath,
+    };
+    requireProviderCapabilities(this.capabilities, input);
+    const event = await this.runtime.complete(input, AbortSignal.timeout(5_000));
+    if (event.type !== "request.completed") throw new Error("Invalid provider skills response");
+    return ProviderSkillSchema.array().parse(event.data);
   }
 
   async revert(token: ProviderInput & { type: "session.revert" }): Promise<void> {
@@ -1056,6 +1073,10 @@ class ProviderRuntimeSession {
       else this.activeTurnIds.delete(event.turnId);
     }
     if (event.type === "session.config") this.config = event.config;
+    if (event.type === "session.info") {
+      const { title, updatedAt } = event;
+      this.info = { title, updatedAt };
+    }
     if (event.type === "session.commands") this.commands = [...event.commands];
     if (event.type === "session.persistence" && this.restoration === "core") {
       this.persistence = event.persistence;
@@ -1094,7 +1115,10 @@ interface AdaptedPluginProvider {
 export class PluginAgentClientRegistry {
   private readonly providers = new Map<string, AdaptedPluginProvider>();
 
-  constructor(private readonly logger: Logger) {}
+  constructor(
+    private readonly logger: Logger,
+    private readonly uploadsDirectory?: string,
+  ) {}
 
   replace(registrations: readonly ProviderRegistration[]): void {
     const incoming = new Map<string, ProviderRegistration>();
@@ -1115,12 +1139,16 @@ export class PluginAgentClientRegistry {
 
     for (const [id, registration] of incoming) {
       if (this.providers.has(id)) continue;
-      const client = new PluginAgentClient(registration);
+      const client = new PluginAgentClient(registration, undefined, this.uploadsDirectory);
       const clients = new Set([client]);
       const definition = createPluginProviderDefinition(
         registration,
         (_logger, runtimeSettings) => {
-          const configuredClient = new PluginAgentClient(registration, runtimeSettings);
+          const configuredClient = new PluginAgentClient(
+            registration,
+            runtimeSettings,
+            this.uploadsDirectory,
+          );
           clients.add(configuredClient);
           return configuredClient;
         },
@@ -1195,7 +1223,11 @@ class PluginAgentClient implements AgentClient {
   readonly installation?: AgentClientInstallation;
   readonly supportsLaunchWrap: boolean;
 
-  constructor(registration: ProviderRegistration, runtimeSettings?: ProviderRuntimeSettings) {
+  constructor(
+    registration: ProviderRegistration,
+    runtimeSettings?: ProviderRuntimeSettings,
+    private readonly uploadsDirectory?: string,
+  ) {
     this.provider = registration.id;
     this.label = registration.label;
     this.catalogRefresh = registration.catalogRefresh;
@@ -1253,6 +1285,7 @@ class PluginAgentClient implements AgentClient {
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
     launchContext?: AgentLaunchContext,
+    options?: AgentResumeSessionOptions,
   ): Promise<AgentSession> {
     if (!overrides?.cwd) {
       throw new Error(`Plugin provider '${this.provider}' requires cwd to resume a session`);
@@ -1261,6 +1294,7 @@ class PluginAgentClient implements AgentClient {
       config: { ...overrides, provider: this.provider, cwd: overrides.cwd },
       launchContext,
       persistence: decodePersistence(handle),
+      storedHistory: options?.storedHistory,
       history: "replay",
       persist: true,
     });
@@ -1375,12 +1409,18 @@ class PluginAgentClient implements AgentClient {
     launchContext?: AgentLaunchContext;
     persistence?: ProviderPersistence;
     history: "replay" | "skip";
+    storedHistory?: string;
     persist: boolean;
   }): Promise<PluginAgentSession> {
     const sessionId = randomUUID();
+    const config = {
+      ...mapSessionConfig(input.config, input.launchContext, input.persist),
+      uploadsDirectory: this.uploadsDirectory,
+      storedHistory: input.storedHistory,
+    };
     const bridge = await this.runtime.openSession({
       sessionId,
-      config: mapSessionConfig(input.config, input.launchContext, input.persist),
+      config,
       persistence: input.persistence,
       history: input.history,
     });
@@ -1393,7 +1433,6 @@ class PluginAgentClient implements AgentClient {
       this.rootsBySession.set(next.id, session);
       this.attachPendingChildren();
     };
-    const config = mapSessionConfig(input.config, input.launchContext, input.persist);
     const session = new PluginAgentSession(
       this.provider,
       bridge,
@@ -1465,6 +1504,7 @@ class PluginAgentClient implements AgentClient {
 interface TimelineTextSnapshot {
   type: "assistant_message" | "reasoning" | "user_message";
   text: string;
+  files?: Extract<ProviderTimelineItem, { type: "user_message" }>["files"];
 }
 
 function isTextSnapshotItem(
@@ -1558,7 +1598,8 @@ class PluginAgentSession implements AgentSession {
     const resumable = this.canReplayHistory;
     return {
       ...capabilities,
-      supportsRewindConversation: capabilities.supportsRewindConversation && resumable,
+      supportsRewindConversation:
+        capabilities.supportsRewindConversation && (resumable || !!this.rebuildConversation),
       supportsRewindBoth: capabilities.supportsRewindBoth && resumable,
     };
   }
@@ -1651,12 +1692,20 @@ class PluginAgentSession implements AgentSession {
   }
 
   async getRuntimeInfo() {
+    return this.runtimeInfo();
+  }
+
+  private runtimeInfo() {
+    const info = this.bridge.info;
     return {
       provider: this.provider,
       sessionId: this.id,
       model: this.bridge.config.model ?? null,
       modeId: this.bridge.config.mode ?? null,
       thinkingOptionId: this.bridge.config.thinkingOption ?? null,
+      ...(info
+        ? { extra: { providerTitle: info.title ?? null, updatedAt: info.updatedAt ?? null } }
+        : {}),
     };
   }
 
@@ -1715,6 +1764,11 @@ class PluginAgentSession implements AgentSession {
     await this.bridge.close();
   }
 
+  get listProviderSkills(): AgentSession["listProviderSkills"] {
+    if (!this.bridge.negotiatedCapabilities.includes("session.skills")) return undefined;
+    return (options) => this.bridge.skills(options?.previewPath);
+  }
+
   async listCommands(): Promise<AgentSlashCommand[]> {
     return this.bridge.commands.map((command) => ({
       ...command,
@@ -1767,6 +1821,26 @@ class PluginAgentSession implements AgentSession {
     const ended = this.optionChanges({ ...before, ...settings }, before);
     this.commitOptions(settings);
     return ended;
+  }
+
+  get rebuildConversation(): AgentSession["rebuildConversation"] {
+    if (!this.bridge.negotiatedCapabilities.includes("session.revert.rebuild")) return undefined;
+    return async (input) => {
+      await this.bridge.revert({
+        type: "session.revert",
+        requestId: randomUUID(),
+        sessionId: this.bridge.providerId,
+        token: input,
+        scope: "conversation",
+      });
+      this.history.clear();
+      this.timelineSnapshots.clear();
+      this.revertTokens.clear();
+    };
+  }
+
+  conversationRebuildId(): string | undefined {
+    return rebuiltPersistence(this.bridge.persistence)?.rewindId;
   }
 
   // Completing `session.revert` guarantees the plugin rewound to the supplied revert token. A
@@ -1855,6 +1929,10 @@ class PluginAgentSession implements AgentSession {
             turnId: event.turnId,
           },
         ];
+      case "session.info":
+        return [
+          { type: "model_changed", provider: this.provider, runtimeInfo: this.runtimeInfo() },
+        ];
       case "session.metrics":
         return [
           {
@@ -1894,6 +1972,7 @@ class PluginAgentSession implements AgentSession {
         provider: this.provider,
         turnId: event.turnId,
         ...(event.metrics ? { metrics: event.metrics.map((metric) => ({ ...metric })) } : {}),
+        ...(event.usage ? { usage: { ...event.usage } } : {}),
       };
     }
     if (event.state === "canceled") {
@@ -2031,13 +2110,7 @@ class PluginAgentSession implements AgentSession {
       {
         type: "model_changed",
         provider: this.provider,
-        runtimeInfo: {
-          provider: this.provider,
-          sessionId: this.id,
-          model: event.config.model ?? null,
-          modeId: event.config.mode ?? null,
-          thinkingOptionId: event.config.thinkingOption ?? null,
-        },
+        runtimeInfo: this.runtimeInfo(),
       },
       {
         type: "thinking_option_changed",
@@ -2354,7 +2427,11 @@ function mapTimelineItem(
 ): AgentTimelineItem | null {
   const previous = snapshots.get(item.id);
   if (isTextSnapshotItem(item)) {
-    snapshots.set(item.id, { type: item.type, text: item.text });
+    snapshots.set(item.id, {
+      type: item.type,
+      text: item.text,
+      files: item.type === "user_message" ? item.files : undefined,
+    });
   }
   const { id, revertToken: _revertToken, ...withoutIdentity } = item;
   rememberRevertToken(item, revertTokens);
@@ -2372,15 +2449,7 @@ function mapTimelineItem(
       ? { type: "assistant_message", text, messageId: item.messageId ?? id }
       : { type: "reasoning", text };
   }
-  if (item.type === "user_message") {
-    if (previous?.type === "user_message" && previous.text === item.text) return null;
-    return {
-      type: "user_message",
-      text: item.text,
-      messageId: item.messageId ?? id,
-      clientMessageId: item.clientMessageId,
-    };
-  }
+  if (item.type === "user_message") return mapUserMessage(item, previous);
   if (item.type === "plugin") {
     return {
       type: "plugin",
@@ -2392,6 +2461,29 @@ function mapTimelineItem(
     };
   }
   return withoutIdentity as AgentTimelineItem;
+}
+
+function mapUserMessage(
+  item: Extract<ProviderTimelineItem, { type: "user_message" }>,
+  previous: TimelineTextSnapshot | undefined,
+): AgentTimelineItem | null {
+  const { id } = item;
+  if (
+    previous?.type === "user_message" &&
+    previous.text === item.text &&
+    isDeepStrictEqual(previous.files, item.files)
+  )
+    return null;
+  const images = item.files?.filter((file) => file.mimeType.startsWith("image/"));
+  const files = item.files?.filter((file) => !file.mimeType.startsWith("image/"));
+  return {
+    type: "user_message",
+    text: item.text,
+    messageId: item.messageId ?? id,
+    clientMessageId: item.clientMessageId,
+    ...(images?.length ? { images } : {}),
+    ...(files?.length ? { files } : {}),
+  };
 }
 
 function rememberRevertToken(
@@ -2416,8 +2508,16 @@ function persistenceHandle(
   };
 }
 
+function rebuiltPersistence(persistence: ProviderPersistence | null | undefined) {
+  return z.object({ sessionId: z.string(), rewindId: z.uuid() }).safeParse(persistence?.data).data;
+}
+
 function encodePersistence(persistence: ProviderPersistence): string {
-  return `plugin:${JSON.stringify(persistence)}`;
+  const rebuilt = rebuiltPersistence(persistence);
+  const stable = rebuilt
+    ? { version: persistence.version, data: { sessionId: rebuilt.sessionId } }
+    : persistence;
+  return `plugin:${JSON.stringify(stable)}`;
 }
 
 // Providers whose agents were saved by the generic ACP provider before they became plugins.

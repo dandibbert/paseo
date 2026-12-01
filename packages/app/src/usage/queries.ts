@@ -109,13 +109,14 @@ async function listReports(
   queryClient: QueryClient,
   serverId: string,
   forceRefresh = false,
+  signal?: AbortSignal,
 ): Promise<UsageReportEntry[]> {
   const queryKey = usageReportsQueryKey(serverId);
   const attempted = queryClient.getQueryData<UsageReportEntry[]>(queryKey) ?? [];
   try {
-    return await streamReports({ queryClient, queryKey, serverId, forceRefresh });
+    return await streamReports({ queryClient, queryKey, serverId, forceRefresh, signal });
   } catch (error) {
-    recordUsageRefreshFailure(queryClient, queryKey, attempted);
+    if (!signal?.aborted) recordUsageRefreshFailure(queryClient, queryKey, attempted);
     throw error;
   }
 }
@@ -207,9 +208,11 @@ function supportsUsage(session: SessionState | undefined): boolean {
 }
 
 async function refreshReports(queryClient: QueryClient, serverId: string): Promise<void> {
+  const queryKey = usageReportsQueryKey(serverId);
+  await queryClient.cancelQueries({ queryKey, exact: true });
   await queryClient.fetchQuery({
-    queryKey: usageReportsQueryKey(serverId),
-    queryFn: () => listReports(queryClient, serverId, true),
+    queryKey,
+    queryFn: ({ signal }) => listReports(queryClient, serverId, true, signal),
     staleTime: 0,
   });
 }
@@ -230,7 +233,7 @@ export function useHostUsage(serverId: string): { view: UsageView; refresh: () =
   const isSupported = useSessionStore((state) => supportsUsage(state.sessions[serverId]));
   const query = useFetchQuery({
     queryKey: usageReportsQueryKey(serverId),
-    queryFn: () => listReports(queryClient, serverId),
+    queryFn: ({ signal }) => listReports(queryClient, serverId, false, signal),
     enabled: isConnected && isSupported && setting.enabled,
     dataShape: "value",
     staleTimeMs: REPORTS_STALE_TIME_MS,
@@ -275,7 +278,9 @@ export function useUsageHostReports({
   const query = useFetchQuery({
     enabled: setting.enabled,
     queryKey: usageReportsQueryKey(serverId ?? ""),
-    queryFn: serverId ? () => listReports(queryClient, serverId) : skipToken,
+    queryFn: serverId
+      ? ({ signal }) => listReports(queryClient, serverId, false, signal)
+      : skipToken,
     dataShape: "value",
     staleTimeMs: REPORTS_STALE_TIME_MS,
     // Respect `staleTimeMs` instead of `useFetchQuery`'s `"always"` default so hiding and

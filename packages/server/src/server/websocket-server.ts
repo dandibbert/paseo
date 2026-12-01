@@ -2441,6 +2441,14 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(providerRemoval): added in v0.1.105, drop the gate when floor >= v0.1.105.
         providerRemoval: true,
         providerCliUpdate: process.platform !== "win32",
+        antigravityAccounts:
+          this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"),
+        // COMPAT(antigravityAccountApiKey): fork, added in v0.17.1.
+        antigravityAccountApiKey:
+          this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"),
+        // COMPAT(antigravityTranscriptImport): fork, added in v0.18.2.
+        antigravityTranscriptImport:
+          this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"),
         hopliteProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("hoplite"),
         // COMPAT(fxProvider): added after v0.15.3, remove after 2027-05-09 once host floor includes the bundled adapter.
         fxProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("fx"),

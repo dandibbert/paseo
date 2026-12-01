@@ -21,6 +21,77 @@ Antigravity is built into Paseo, so you do not install a plugin. In this build i
 
 If `agy` is outside your daemon PATH, use a [command override](/docs/custom-providers#custom-binary) and keep `acp` in the arguments.
 
+### Install or pin the CLI on the host {#managed-cli}
+
+Run `paseo provider install-antigravity` on the daemon host to install the latest official AGY
+CLI. Pass `--release <tag>` to pin a release, or supply a native account's provider ID to select a
+version for that account. Paseo verifies the release archive's SHA-256 and stores each version in
+the host's Paseo data directory. The selection applies to new sessions.
+
+## Accounts and handoff {#accounts-and-handoff}
+
+Open **Settings → Providers → Add Provider → Add Antigravity account**. Name the account and choose its sign-in method. For Google or Gemini Enterprise sign-in, open the Google link in the account details and paste the sign-in code or callback URL into Paseo. Each account has its own login file.
+
+For each account, add a provider entry with `extends: "antigravity"`, its own label, and an
+absolute `GEMINI_HOME` directory in `env`. Paseo passes this directory to `agy` and sets
+`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. Sign in to that directory from a terminal:
+
+```sh
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --gemini-dir "/absolute/path/to/profile" --login
+```
+
+Use the chat's model selector to pick a different account and model. Your next message starts a
+session under that account with a handoff from the same Paseo chat. You can also hand off a chat
+from **Antigravity (via T3)** to a native account.
+
+### Import accounts from T3 {#import-accounts-from-t3}
+
+Run this on the daemon host:
+
+```sh
+paseo provider import-t3-antigravity
+```
+
+Use `--t3-state-dir` when `settings.json` lives outside `~/.t3/userdata` or
+`$T3CODE_HOME/userdata`. Paseo creates native providers for the T3 instances and copies their
+local OAuth token files or T3-managed API keys into separate Paseo profiles. It imports each
+sign-in method, Google Cloud settings, binary, custom models, environment, and enablement.
+If T3 uses its managed CLI, Paseo can launch that binary directly. Re-running the command preserves
+existing Paseo profiles and credentials.
+
+If the import reports that sign-in is required, use the imported provider's `GEMINI_HOME`:
+
+```sh
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp \
+  --gemini-dir "/absolute/path/to/imported/profile" --app-data-dir antigravity-acp --login
+```
+
+For an API key stored in an external secret provider, open the imported provider in Settings and
+select **Set API key**. Paseo saves the replacement in that account's private profile. Reload a
+running session to use the new key.
+
+To bring over resumable history, run the import with `--with-history` while the local Paseo daemon
+is running. Paseo reads T3's `statev2.sqlite`, copies the native AGY records into the corresponding
+profiles, and loads each session with its original working directory. If only the T3 conversation
+is available, Paseo imports its saved user and assistant text into a new native session. Your
+first message carries the imported context. Existing native records and imported Paseo chats are
+preserved on retry. The command reports unavailable profiles and working directories. For a
+bridged chat already in Paseo, you can hand off from **Antigravity (via T3)** in the chat.
+
+In a linked Git worktree, a completed native turn can record a checkpoint for changed files.
+Use the latest checkpoint's prompt to rewind files while the worktree still matches the
+checkpoint. Paseo leaves the staging area and conversation intact.
+
+## Account usage {#account-usage}
+
+Open **Usage** and select **Refresh** for an account or **Refresh all** for the host. Paseo runs
+`agy --prompt /usage --output-format json` with the selected profile and displays its quota.
+Passive reads use the last result for the lifetime of the daemon. When recent native records are
+available, the card also shows partial token totals from the past seven days. Paseo lists models
+by their recorded name when that information is available. The default account scans the
+standard CLI and IDE directories. Isolated accounts scan their profile and any linked T3
+records from the import.
+
 ## Permissions
 
 Paseo connects to `agy acp` and shows the permission modes that the CLI provides. **Full access** is the default mode.
@@ -38,11 +109,25 @@ Use personal Google sign-in (`oauth-personal`) for interactive sessions. For una
 
 ## Sessions and tools
 
-- Paseo can import CLI sessions and restore conversation history when it reopens a chat.
-- Antigravity publishes slash commands and skills, accepts image attachments, and receives the MCP servers configured for the agent.
-- Send a follow-up after the current turn finishes, or interrupt the turn to change direction.
+Paseo imports CLI history and uses ACP resume for a chat with saved Paseo history when the CLI
+advertises it. If the CLI reports that a native session has disappeared, Paseo can open a new
+session and carry over the saved context for the next message. Native child transcripts are
+available from the parent chat when the profile records identify the launch.
+
+Antigravity publishes slash commands and skills, accepts images, and receives the agent’s
+configured MCP servers. When the CLI advertises the corresponding capabilities, Paseo also sends
+audio, PDF, and text attachments as native ACP content. A question with a free-text answer can
+include a file uploaded to the host.
+
+Use **Steer** to send a follow-up during the current turn. To include additional project roots
+on CLI versions that support them, set the profile’s `options.additionalDirectories` to an
+array of absolute paths.
 
 After an upgrade, an older Hub trigger can report that its Antigravity model is unavailable. Open the trigger in Hub and select the model and thinking level again.
+
+Use **/skills** to preview skills discovered in the workspace and the current account. Paseo's own MCP tools support on-demand discovery, and Antigravity connects directly to your custom MCP servers.
+
+To start over from an earlier message, use conversation rewind on that message. Paseo creates a new native session and includes a summary of the retained conversation in your next message. Conversation rewind affects chat history only.
 
 ## Troubleshooting
 

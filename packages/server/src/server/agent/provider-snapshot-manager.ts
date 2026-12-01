@@ -1,5 +1,6 @@
 import { ProviderCliUpdater, ProviderCliUpdateError } from "./provider-cli-update.js";
 import { normalizeAgentModelCatalog, type ProviderOptions } from "@getpaseo/protocol/agent-types";
+import { CONFIGURABLE_PLUGIN_BASE_IDS } from "@getpaseo/protocol/provider-config";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { homedir } from "node:os";
@@ -64,6 +65,9 @@ import {
   systemProviderRefreshTimers,
   type ProviderRefreshTimers,
 } from "./provider-refresh-schedule.js";
+
+// Built-in account profiles load before their plugin registrations.
+const CONFIGURED_PLUGIN_BASES = new Set<string>(CONFIGURABLE_PLUGIN_BASE_IDS);
 
 const DEFAULT_REFRESH_TIMEOUT_MS = 120_000;
 const MAX_REFRESH_TIMEOUT_MS = 2_147_483_647;
@@ -141,6 +145,7 @@ export interface ProviderSnapshotManagerOptions {
   openCodeBridge?: OpenCodeBridge;
   /** Optional path to persist non-background provider catalogs across daemon restarts. */
   catalogCachePath?: string;
+  uploadsDirectory?: string;
   /** Refreshes enabled providers in the background; omitted, catalogues refresh only on request. */
   backgroundRefresh?: ProviderBackgroundRefreshOptions;
 }
@@ -320,6 +325,7 @@ export class ProviderSnapshotManager {
       : null;
     this.pluginProviders = new PluginAgentClientRegistry(
       options.logger.child({ module: "plugin-providers" }),
+      options.uploadsDirectory,
     );
     this.workspaceGitService = options.workspaceGitService;
     this.managedProcesses = options.managedProcesses;
@@ -509,8 +515,8 @@ export class ProviderSnapshotManager {
 
   private warnUnknownProviderOverrides(): void {
     if (!this.pluginProvidersSettled) return;
-    for (const [provider, override] of Object.entries(this.providerOverrides ?? {})) {
-      if (!override.extends && !this.generation.definitions[provider]) {
+    for (const provider of Object.keys(this.providerOverrides ?? {})) {
+      if (!this.generation.definitions[provider]) {
         this.logger.warn({ provider }, "Provider override matches no registered provider");
       }
     }
@@ -530,19 +536,16 @@ export class ProviderSnapshotManager {
     this.createAgentManagerState(this.generation.definitions, clients);
     this.pluginProviders.replace(registrations);
     const plugins = this.pluginProviders.definitions();
-    const retiredProviders = Object.keys(previousPlugins).filter(
-      (provider) =>
-        previousPlugins[provider] !== plugins[provider] &&
-        !this.providerOverrides?.[provider]?.extends,
-    );
     const definitions = this.buildRegistry(this.runtimeSettings, this.providerOverrides);
+    const retiredProviders: AgentProvider[] = [];
     const changed = new Set<AgentProvider>();
     for (const provider of new Set([...this.generation.order, ...Object.keys(definitions)])) {
       const before = this.generation.definitions[provider];
       const after = definitions[provider];
-      const registrationChanged =
-        previousPlugins[provider] !== plugins[provider] &&
-        !this.providerOverrides?.[provider]?.extends;
+      const base = this.providerOverrides?.[provider]?.extends ?? provider;
+      const previousRegistration = previousPlugins[base];
+      const registrationChanged = base !== "acp" && previousRegistration !== plugins[base];
+      if (registrationChanged && previousRegistration && before) retiredProviders.push(provider);
       if (
         registrationChanged ||
         !before ||
@@ -577,10 +580,34 @@ export class ProviderSnapshotManager {
     return client;
   }
 
+  async resolveAntigravityLoginLaunch(provider: string) {
+    const definition = this.generation.definitions[provider];
+    if (definition?.derivedFromProviderId !== "antigravity") return undefined;
+    return this.ensureClient(provider, definition).resolveUsageLaunch?.();
+  }
+
   async resolveUsageLaunch(provider: string) {
     const definition = this.generation.definitions[provider];
     if (!definition?.enabled) return undefined;
     return this.ensureClient(provider, definition).resolveUsageLaunch?.();
+  }
+
+  async resolveUsageLaunches(baseProvider: string) {
+    const providers = Object.values(this.generation.definitions).filter(
+      (entry) =>
+        entry.enabled &&
+        (entry.id === baseProvider || entry.derivedFromProviderId === baseProvider),
+    );
+    const launches = await Promise.all(
+      providers.map(async ({ id, label }) => ({
+        provider: id,
+        label,
+        launch: await this.resolveUsageLaunch(id),
+      })),
+    );
+    return launches.flatMap(({ provider, label, launch }) =>
+      launch ? [{ provider, label, launch }] : [],
+    );
   }
 
   /**
@@ -1001,6 +1028,7 @@ export class ProviderSnapshotManager {
       runtimeSettings,
       providerOverrides,
       pluginProviders: this.pluginProviders.definitions(),
+      unavailablePluginBases: CONFIGURED_PLUGIN_BASES,
       workspaceGitService: this.workspaceGitService,
       managedProcesses: this.managedProcesses,
       openCodeBridge: this.openCodeBridge,

@@ -585,6 +585,9 @@ export const AgentUsageSchema: z.ZodType<AgentUsage> = z.object({
   cacheCreationInputTokens: z.number().optional(),
   outputTokens: z.number().optional(),
   reasoningTokens: z.number().optional(),
+  usageScope: z.literal("main_agent").optional(),
+  usageStatus: z.enum(["complete", "partial"]).optional(),
+  hasSubagents: z.boolean().optional(),
   totalCostUsd: z.number().optional(),
   contextWindowMaxTokens: z.number().optional(),
   contextWindowUsedTokens: z.number().optional(),
@@ -902,6 +905,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     messageId: z.string().optional(),
     clientMessageId: z.string().optional(),
     images: z.array(UploadedImageSchema).optional(),
+    files: z.array(UploadedImageSchema).optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),
@@ -2027,6 +2031,8 @@ export const ProviderSkillSchema = z.object({
   pluginId: z.string().nullable().optional(),
   toggleSupported: z.boolean().default(false),
   visibilityCycleSupported: z.boolean().default(false),
+  previewSupported: z.boolean().optional(),
+  preview: z.string().optional(),
 });
 export type ProviderSkill = z.infer<typeof ProviderSkillSchema>;
 
@@ -2055,6 +2061,7 @@ export const ProviderSkillsListRequestSchema = z.object({
   requestId: z.string(),
   agentId: z.string(),
   forceReload: z.boolean().optional(),
+  previewPath: z.string().min(1).max(4096).optional(),
 });
 
 export const ProviderSkillSetEnabledRequestSchema = z.object({
@@ -2278,6 +2285,22 @@ export const ProviderCliUpdateRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
+export const AntigravityAccountConfigureRequestSchema = z.object({
+  type: z.literal("provider.antigravity.configure.request"),
+  requestId: z.string(),
+  operation: z.enum(["create", "start", "submit", "cancel", "save-api-key"]),
+  provider: z.string().min(1).max(128).optional(),
+  label: z.string().max(96).optional(),
+  method: z
+    .enum(["oauth-personal", "oauth-business", "gemini-api-key", "agent-platform"])
+    .optional(),
+  apiKey: z.string().max(8192).optional(),
+  project: z.string().max(256).optional(),
+  location: z.string().max(256).optional(),
+  flowId: z.uuid().optional(),
+  code: z.string().max(8192).optional(),
+});
+
 export const ProviderDiagnosticRequestMessageSchema = z.object({
   type: z.literal("provider_diagnostic_request"),
   provider: AgentProviderSchema,
@@ -2341,6 +2364,22 @@ export const ImportAgentRequestMessageSchema = z.object({
   cwd: z.string().optional(),
   workspaceId: z.string().optional(),
   labels: z.record(z.string(), z.string()).optional(),
+  // COMPAT(antigravityTranscriptImport): optional for native-session imports and older clients.
+  antigravityTranscript: z
+    .object({
+      title: z.string().max(256),
+      messages: z
+        .array(
+          z.object({
+            role: z.enum(["user", "assistant"]),
+            text: z.string().min(1).max(128_000),
+            timestamp: z.iso.datetime({ offset: true }),
+          }),
+        )
+        .min(1)
+        .max(2_000),
+    })
+    .optional(),
   requestId: z.string(),
 });
 
@@ -4260,6 +4299,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProviderDiagnosticRequestMessageSchema,
   ProviderCliInspectUpdateRequestMessageSchema,
   ProviderCliUpdateRequestMessageSchema,
+  AntigravityAccountConfigureRequestSchema,
   ProviderInstallationInspectRequestMessageSchema,
   ProviderInstallationCheckUpdatesRequestMessageSchema,
   ProviderInstallationUpdateRequestMessageSchema,
@@ -4834,6 +4874,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(providerRemoval): added in v0.1.105, drop the gate when floor >= v0.1.105.
         providerRemoval: z.boolean().optional(),
         providerCliUpdate: z.boolean().optional(),
+        antigravityAccounts: z.boolean().optional(),
+        antigravityAccountApiKey: z.boolean().optional(),
+        antigravityTranscriptImport: z.boolean().optional(),
         // COMPAT(hopliteProvider): added after v0.11.2, remove after 2027-04-15 once host floor includes the bundled adapter.
         hopliteProvider: z.boolean().optional(),
         // COMPAT(fxProvider): added after v0.15.3, remove after 2027-05-09 once host floor includes the bundled adapter.
@@ -7725,6 +7768,18 @@ export const ProviderCliUpdateResponseMessageSchema = z.object({
   payload: z.object({ result: ProviderCliUpdateResultSchema, requestId: z.string() }),
 });
 
+export const AntigravityAccountConfigureResponseSchema = z.object({
+  type: z.literal("provider.antigravity.configure.response"),
+  payload: z.object({
+    requestId: z.string(),
+    provider: z.string().optional(),
+    flowId: z.uuid().optional(),
+    authorizationUrl: z.string().optional(),
+    signedIn: z.boolean().optional(),
+    error: z.string().nullable(),
+  }),
+});
+
 // COMPAT(providersSnapshot): added in v0.1.48, remove gating when all clients use snapshot
 export const ProviderDiagnosticResponseMessageSchema = z.object({
   type: z.literal("provider_diagnostic_response"),
@@ -9036,6 +9091,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProviderDiagnosticResponseMessageSchema,
   ProviderCliInspectUpdateResponseMessageSchema,
   ProviderCliUpdateResponseMessageSchema,
+  AntigravityAccountConfigureResponseSchema,
   ProviderInstallationInspectResponseMessageSchema,
   ProviderInstallationCheckUpdatesResponseMessageSchema,
   ProviderInstallationUpdateResponseMessageSchema,

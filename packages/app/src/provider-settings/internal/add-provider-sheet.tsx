@@ -13,8 +13,10 @@ import {
   type AcpProviderCatalogItem,
 } from "@/hooks/use-acp-provider-catalog";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { useHostFeature } from "@/runtime/host-features";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { AntigravityAccountForm } from "./antigravity-account";
 import { useProviderConfigActions } from "./provider-config";
 import { OVERLAY_SHEET_FRAME, type ProviderSheetFrame } from "./sheet-frame";
 
@@ -42,6 +44,9 @@ export function AddProviderSheet({
   const { t } = useTranslation();
   const { entries: catalog } = useAcpProviderCatalog();
   const { entries: providers } = useProvidersSnapshot(serverId);
+  const accounts = useHostFeature(serverId, "antigravityAccounts");
+  const [addingAntigravity, setAddingAntigravity] = useState(false);
+  const toggleAntigravity = useCallback(() => setAddingAntigravity((value) => !value), []);
   const { add, addingProviderId } = useProviderConfigActions(serverId);
   const [search, setSearch] = useState("");
   // Each opening starts from an empty search; the field clears when this changes.
@@ -50,6 +55,7 @@ export function AddProviderSheet({
   const sessionRef = useRef(0);
   const endSession = useCallback(() => {
     setSearch("");
+    setAddingAntigravity(false);
     sessionRef.current += 1;
     setSession(sessionRef.current);
   }, []);
@@ -78,6 +84,14 @@ export function AddProviderSheet({
       });
     },
     [add, endSession, onAdded],
+  );
+
+  const handleAntigravityCreated = useCallback(
+    (id: string) => {
+      endSession();
+      onAdded(id);
+    },
+    [endSession, onAdded],
   );
 
   const header = useMemo<SheetHeader>(
@@ -110,6 +124,18 @@ export function AddProviderSheet({
       snapPoints={frame.snapPoints}
       testID="add-provider-sheet"
     >
+      {accounts && visible ? (
+        <SettingsCard>
+          <SettingsRow label={t("settings.providers.antigravity.add")}>
+            <Button variant="outline" onPress={toggleAntigravity}>
+              {addingAntigravity ? t("common.actions.close") : t("settings.providers.list.add")}
+            </Button>
+          </SettingsRow>
+          {addingAntigravity ? (
+            <AntigravityAccountForm serverId={serverId} onCreated={handleAntigravityCreated} />
+          ) : null}
+        </SettingsCard>
+      ) : null}
       <SettingsCard>
         {available.length === 0 ? (
           <View style={settingsStyles.row}>

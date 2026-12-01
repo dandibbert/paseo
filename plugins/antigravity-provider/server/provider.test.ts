@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import type { ProviderEvent } from "@getpaseo/plugin/server/provider";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAntigravityProvider } from "./provider.js";
+import { Usage } from "./usage.js";
 
 const directories: string[] = [];
 
@@ -32,6 +33,240 @@ it("uses clean agy acp command without --disable-telemetry and on_demand catalog
   expect(provider.command).toEqual(["agy", "acp"]);
   expect(provider.catalogRefresh).toBe("on_demand");
 });
+
+it("reads quota on demand in the same CLI profile as ACP", async () => {
+  const { launch, directory } = await launchAgent(`
+    const { readFileSync, writeFileSync } = require("node:fs");
+    const path = require("node:path");
+    const args = process.argv.slice(2);
+    writeFileSync(process.env.CAPTURE, JSON.stringify({
+      args,
+      forceFile: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
+      token: readFileSync(path.join(process.env.HOME, ".gemini", "antigravity-cli", "antigravity-oauth-token"), "utf8"),
+    }));
+    console.log(JSON.stringify({
+      status: "SUCCESS",
+      command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [{
+        id: "week", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.75,
+      }] }] } },
+    }));
+  `);
+  const data = path.join(directory, "antigravity-acp");
+  await mkdir(data);
+  await writeFile(path.join(data, "antigravity-oauth-token"), "profile fixture");
+  const registration = new Usage().registration();
+  const accounts = await registration.discover({
+    kind: "global",
+    launch: {
+      ...launch,
+      args: [...launch.args, "--app-data-dir=antigravity-acp"],
+      env: { ...launch.env, GEMINI_HOME: directory },
+    },
+  });
+  expect(registration.manual).toBe(true);
+  await expect(readFile(launch.env.CAPTURE, "utf8")).rejects.toHaveProperty("code", "ENOENT");
+  await expect(registration.fetch(accounts[0]?.input)).resolves.toEqual({
+    status: "available",
+    windows: [
+      {
+        id: "week",
+        label: "Gemini · Weekly",
+        shortLabel: "wk",
+        summary: true,
+        usedPct: 25,
+        remainingPct: 75,
+        resetsAt: null,
+        durationSeconds: 604800,
+        tone: "ok",
+      },
+    ],
+  });
+  expect(JSON.parse(await readFile(launch.env.CAPTURE, "utf8"))).toEqual({
+    args: ["--prompt", "/usage", "--output-format", "json"],
+    token: "profile fixture",
+    forceFile: "1",
+  });
+});
+
+it("deduplicates copied usage and reads the selected T3 account's retained records", async () => {
+  const { launch, directory } = await launchAgent("");
+  const native = path.join(directory, "antigravity-cli", "conversations");
+  const imported = path.join(directory, "t3-profile", "antigravity-acp");
+  const importedConversations = path.join(imported, "conversations");
+  await Promise.all([
+    mkdir(native, { recursive: true }),
+    mkdir(importedConversations, { recursive: true }),
+  ]);
+  seedGenerationUsage(path.join(native, "usage.db"), "response");
+  seedGenerationUsage(path.join(importedConversations, "usage.db"), "response");
+  seedGenerationUsage(path.join(importedConversations, "t3-only.db"), "another-response");
+  const { readProfileUsage } = await import("./session-records.js");
+  const env = { ...launch.env, GEMINI_HOME: directory, PASEO_AGY_T3_RECORDS_DIR: imported };
+  await expect(readProfileUsage({ ...launch, env })).resolves.toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "local-sessions", value: "1" }),
+      expect.objectContaining({ id: "local-model-gemini-3-pro", value: "70" }),
+    ]),
+  );
+  await expect(
+    readProfileUsage({ ...launch, env: { ...env, PASEO_AGY_IMPORTED_PROFILE: "1" } }),
+  ).resolves.toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "local-sessions", value: "2" }),
+      expect.objectContaining({ id: "local-input", value: "80" }),
+      expect.objectContaining({ id: "local-model-gemini-3-pro", value: "140" }),
+    ]),
+  );
+});
+
+it.each([false, true])(
+  "steers the same turn and accumulates usage with upstream 404 = %s",
+  async (recover) => {
+    const { launch, directory } = await launchAgent(`
+    const { createInterface } = require("node:readline");
+    const { appendFileSync, writeFileSync } = require("node:fs");
+    const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+    function reply(id, inputTokens, cachedReadTokens, outputTokens) {
+      send({ id, result: {
+        stopReason: "end_turn",
+        usage: {
+          inputTokens, cachedReadTokens, outputTokens,
+          thoughtTokens: 1, cachedWriteTokens: 1,
+          totalTokens: inputTokens + cachedReadTokens + outputTokens
+        },
+      } });
+    }
+    const prompts = [];
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const { id, method, params } = JSON.parse(line);
+      if (method === "initialize") {
+        if (process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "1" || !process.argv.includes(process.env.GEMINI_HOME)) {
+          process.exit(1);
+        }
+        send({ id, result: { protocolVersion: 1 } });
+      }
+      if (method === "session/new") {
+        send({ id, result: { sessionId: "active", configOptions: [
+          { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default",
+            options: [{ value: "default", name: "Default" }] },
+        ] } });
+        send({ method: "session/update", params: { sessionId: "active", update: {
+          sessionUpdate: "available_commands_update", availableCommands: [],
+        } } });
+      }
+      if (method === "session/prompt") {
+        prompts.push(id);
+        if (prompts.length === 2) reply(prompts[0], 11, 3, 4);
+        if (prompts.length === 3) {
+          if (process.env.FIXTURE_DB) {
+            const { DatabaseSync } = require("node:sqlite");
+            const db = new DatabaseSync(process.env.FIXTURE_DB);
+            db.prepare("INSERT INTO steps VALUES (1, 15, 3, ?)").run(Buffer.from("started model"));
+            db.prepare("INSERT INTO steps VALUES (2, 17, 3, ?)").run(Buffer.from("Error 404, Message: transient"));
+            db.close();
+          }
+          reply(prompts[2], 3, 2, 1);
+          reply(prompts[1], 7, 5, 6);
+        }
+        if (prompts.length === 4) {
+          writeFileSync(process.env.CAPTURE, params.prompt[0].text);
+          reply(id, 2, 1, 3);
+        }
+      }
+      if (method === "session/cancel") appendFileSync(process.env.CAPTURE, "cancel");
+    });
+  `);
+    const env = { ...launch.env, GEMINI_HOME: directory };
+    if (recover) {
+      const file = path.join(directory, "antigravity-cli", "conversations", "active.db");
+      await mkdir(path.dirname(file), { recursive: true });
+      const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as {
+        DatabaseSync: new (file: string) => { exec(sql: string): void; close(): void };
+      };
+      const database = new DatabaseSync(file);
+      database.exec(
+        "CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, step_payload BLOB)",
+      );
+      database.close();
+      Object.assign(env, { FIXTURE_DB: file });
+    }
+    const connection = await createAntigravityProvider().connect({
+      launch: { ...launch, env },
+      versions: [1],
+      capabilities: ["prompt.message", "prompt.steer"],
+    });
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    const sendPrompt = (clientMessageId: string, delivery: "auto" | "steer") =>
+      connection.send({
+        type: "session.prompt",
+        sessionId: "steer",
+        prompt: {
+          clientMessageId,
+          delivery,
+          input: { type: "message", content: [{ type: "text", text: clientMessageId }] },
+        },
+      });
+    try {
+      await connection.send({
+        type: "session.open",
+        requestId: "open",
+        sessionId: "steer",
+        history: "skip",
+        config: { cwd: directory, env: {}, mcpServers: {}, settings: {}, persist: false },
+      });
+      await expect.poll(() => events.some((event) => event.type === "session.ready")).toBe(true);
+      await sendPrompt("first", "auto");
+      await sendPrompt("steer-1", "steer");
+      await expect.poll(() => events.some((event) => event.type === "session.usage")).toBe(true);
+      expect(
+        events.filter((event) => event.type === "session.turn").map((event) => event.state),
+      ).toEqual(["started"]);
+      await sendPrompt("steer-2", "steer");
+      await expect
+        .poll(() =>
+          events.filter((event) => event.type === "session.turn").map((event) => event.state),
+        )
+        .toEqual(["started", "completed"]);
+      expect(
+        events
+          .filter((event) => event.type === "session.prompt_result")
+          .map((event) => event.result),
+      ).toEqual([
+        { type: "turn", turnId: "acp:first" },
+        { type: "steer", turnId: "acp:first" },
+        { type: "steer", turnId: "acp:first" },
+      ]);
+      expect(events.findLast((event) => event.type === "session.usage")).toEqual({
+        type: "session.usage",
+        sessionId: "steer",
+        turnId: "acp:first",
+        usage: recover
+          ? { inputTokens: 34, outputTokens: 14, cachedInputTokens: 11 }
+          : { inputTokens: 31, outputTokens: 11, cachedInputTokens: 10 },
+      });
+      expect(events.findLast((event) => event.type === "session.turn")).toMatchObject({
+        state: "completed",
+        usage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          reasoningTokens: recover ? 4 : 3,
+          cacheCreationInputTokens: recover ? 4 : 3,
+        },
+      });
+      if (recover) {
+        expect(await readFile(launch.env.CAPTURE, "utf8")).toMatch(
+          /^Continue from where you stopped/,
+        );
+      } else {
+        await expect(readFile(launch.env.CAPTURE, "utf8")).rejects.toHaveProperty("code", "ENOENT");
+      }
+    } finally {
+      await connection.close();
+    }
+  },
+);
 
 it("rejects agy versions older than 1.5.1 without spawning agy acp", async () => {
   const { launch } = await launchAgent(`
@@ -604,6 +839,9 @@ it("offers each model its own thinking options and opens Orchestrator with its d
       if (method === "session/new") {
         model = "gemini-4-neon";
         send({ id, result: { sessionId: "native", configOptions: configOptions() } });
+        send({ method: "session/update", params: { sessionId: "native", update: {
+          sessionUpdate: "available_commands_update", availableCommands: [],
+        } } });
       }
       if (method === "session/set_config_option") {
         if (params.configId === "thought_level" && !thinking[model]) {
@@ -787,6 +1025,7 @@ it("completes the turn when a recurring schedule stays in progress after end_tur
         sessionId: "test",
         turnId: "acp:schedule-turn",
         state: "completed",
+        usage: { usageScope: "main_agent", usageStatus: "partial", hasSubagents: false },
       });
   } finally {
     await connection.close();
@@ -1018,12 +1257,15 @@ child.on("exit", (code) => process.exit(code ?? 1));
   }
 });
 
-it("advertises form elicitation and bridges Antigravity ask_question into a question card even in default Full access mode", async () => {
-  const { directory, launch } = await launchAgent(`
+it.each(["foreground", "autonomous"])(
+  "answers an AGY form question during a %s turn",
+  async (kind) => {
+    const { directory, launch } = await launchAgent(`
     const { createInterface } = require("node:readline");
     const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
     let clientCapabilities = null;
     let promptId = null;
+    const autonomous = ${JSON.stringify(kind === "autonomous")};
     createInterface({ input: process.stdin }).on("line", (line) => {
       const message = JSON.parse(line);
       if (message.method === "initialize") {
@@ -1038,7 +1280,7 @@ it("advertises form elicitation and bridges Antigravity ask_question into a ques
             sessionId: "agy-q",
             modes: {
               currentModeId: "default",
-              availableModes: [{ id: "default", name: "Default" }],
+              availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }],
             },
           },
         });
@@ -1051,8 +1293,13 @@ it("advertises form elicitation and bridges Antigravity ask_question into a ques
         });
         return;
       }
-      if (message.method === "session/prompt") {
-        promptId = message.id;
+      if (message.method === "session/prompt" && autonomous) {
+        send({ id: message.id, result: { stopReason: "end_turn" } });
+        return;
+      }
+      if (message.method === "session/prompt" || (autonomous && message.method === "session/set_mode")) {
+        if (autonomous) send({ id: message.id, result: {} });
+        else promptId = message.id;
         if (!clientCapabilities?.elicitation?.form) {
           send({
             method: "session/update",
@@ -1138,94 +1385,118 @@ it("advertises form elicitation and bridges Antigravity ask_question into a ques
             },
           },
         });
-        send({ id: promptId, result: { stopReason: "end_turn" } });
+        if (autonomous) {
+          send({ method: "session/update", params: { sessionId: "agy-q", update: {
+            sessionUpdate: "usage_update", used: 14, size: 100,
+          } } });
+        } else {
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
         return;
       }
       if (message.method === "session/close") send({ id: message.id, result: {} });
     });
   `);
-  const connection = await createAntigravityProvider().connect({
-    launch,
-    versions: [1],
-    capabilities: ["prompt.message", "permission", "session.configure"],
-  });
-  const events: ProviderEvent[] = [];
-  connection.onEvent((event) => events.push(event));
-  try {
-    await connection.send({
-      type: "session.open",
-      requestId: "open",
-      sessionId: "test",
-      history: "skip",
-      config: { cwd: directory, env: {}, mcpServers: {}, settings: {}, persist: false },
+    const connection = await createAntigravityProvider().connect({
+      launch,
+      versions: [1],
+      capabilities: ["prompt.message", "permission", "session.configure"],
     });
-    await expect.poll(() => events.find((event) => event.type === "session.ready")).toBeDefined();
-    await connection.send({
-      type: "session.prompt",
-      sessionId: "test",
-      prompt: {
-        clientMessageId: "ask-turn",
-        delivery: "auto",
-        input: { type: "message", content: [{ type: "text", text: "Ask me a color" }] },
-      },
-    });
-    await expect
-      .poll(() => events.find((event) => event.type === "session.permission"))
-      .toMatchObject({
-        type: "session.permission",
-        request: {
-          name: "ask_question",
-          kind: "question",
-          input: {
-            questions: [
-              expect.objectContaining({
-                header: "Question",
-                question: "Pick a color:",
-                options: [{ label: "Red" }, { label: "Blue" }],
-                allowOther: true,
-                allowEmpty: false,
-                placeholder: "Optional free-form answer to: Pick a color:",
-              }),
-            ],
-          },
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    try {
+      await connection.send({
+        type: "session.open",
+        requestId: "open",
+        sessionId: "test",
+        history: "skip",
+        config: { cwd: directory, env: {}, mcpServers: {}, settings: {}, persist: false },
+      });
+      await expect.poll(() => events.find((event) => event.type === "session.ready")).toBeDefined();
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "test",
+        prompt: {
+          clientMessageId: "ask-turn",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "Ask me a color" }] },
         },
       });
-    const permission = events.find((event) => event.type === "session.permission");
-    if (permission?.type !== "session.permission") throw new Error("Expected permission");
-    await connection.send({
-      type: "session.permission",
-      sessionId: "test",
-      permissionId: permission.request.id,
-      response: { behavior: "allow", updatedInput: { answers: { Question: "Blue" } } },
-    });
-    await expect
-      .poll(() =>
-        events.find(
-          (event) =>
-            event.type === "session.permission_resolved" &&
-            event.permissionId === permission.request.id,
-        ),
-      )
-      .toBeDefined();
-    await expect
-      .poll(() =>
-        events.find(
-          (event) =>
-            event.type === "timeline.item" &&
-            event.item.type === "assistant_message" &&
-            event.item.text.includes('"q1":"2"'),
-        ),
-      )
-      .toBeDefined();
-    await expect
-      .poll(() =>
-        events.find((event) => event.type === "session.turn" && event.state === "completed"),
-      )
-      .toBeDefined();
-  } finally {
-    await connection.close();
-  }
-});
+      if (kind === "autonomous") {
+        await expect
+          .poll(() =>
+            events.some((event) => event.type === "session.turn" && event.state === "completed"),
+          )
+          .toBe(true);
+        await connection.send({
+          type: "session.configure",
+          requestId: "wake",
+          sessionId: "test",
+          changes: { mode: "plan" },
+        });
+      }
+      await expect
+        .poll(() => events.find((event) => event.type === "session.permission"))
+        .toMatchObject({
+          type: "session.permission",
+          request: {
+            name: "ask_question",
+            kind: "question",
+            input: {
+              questions: [
+                expect.objectContaining({
+                  header: "Question",
+                  question: "Pick a color:",
+                  options: [{ label: "Red" }, { label: "Blue" }],
+                  allowOther: true,
+                  allowEmpty: false,
+                  placeholder: "Optional free-form answer to: Pick a color:",
+                }),
+              ],
+            },
+          },
+        });
+      const permission = events.find((event) => event.type === "session.permission");
+      if (permission?.type !== "session.permission") throw new Error("Expected permission");
+      await connection.send({
+        type: "session.permission",
+        sessionId: "test",
+        permissionId: permission.request.id,
+        response: { behavior: "allow", updatedInput: { answers: { Question: "Blue" } } },
+      });
+      await expect
+        .poll(() =>
+          events.find(
+            (event) =>
+              event.type === "session.permission_resolved" &&
+              event.permissionId === permission.request.id,
+          ),
+        )
+        .toBeDefined();
+      await expect
+        .poll(() =>
+          events.find(
+            (event) =>
+              event.type === "timeline.item" &&
+              event.item.type === "assistant_message" &&
+              event.item.text.includes('"q1":"2"'),
+          ),
+        )
+        .toBeDefined();
+      await expect
+        .poll(() =>
+          events.filter((event) => event.type === "session.turn").map((event) => event.state),
+        )
+        .toEqual(
+          kind === "autonomous"
+            ? ["started", "completed", "started", "completed"]
+            : ["started", "completed"],
+        );
+    } finally {
+      await connection.close();
+    }
+  },
+);
 
 it("marks a turn failed when agy streams a silent agent executor error and resolves with end_turn", async () => {
   const { directory, launch } = await launchAgent(`
@@ -1430,6 +1701,7 @@ it("marks a turn failed when agy streams a silent agent executor error and resol
         sessionId: "agy-exec-err",
         turnId: "acp:exec-prose-3",
         state: "completed",
+        usage: { usageScope: "main_agent", usageStatus: "partial", hasSubagents: false },
       });
   } finally {
     await connection.close();
@@ -1521,4 +1793,467 @@ it.each([
   } finally {
     await connection.close();
   }
+});
+
+it("classifies fresh profile errors and settles a completed native turn with no ACP response", async () => {
+  const { launch, directory } = await launchAgent(`
+    const { createInterface } = require("node:readline");
+    const { DatabaseSync } = require("node:sqlite");
+    const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n");
+    let prompts = 0;
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const { id, method } = JSON.parse(line);
+      if (method === "initialize") send({ id, result: { protocolVersion: 1 } });
+      if (method === "session/new") {
+        send({ id, result: {
+          sessionId: "native",
+          modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+        } });
+        send({ method: "session/update", params: { sessionId: "native", update: {
+          sessionUpdate: "available_commands_update", availableCommands: [],
+        } } });
+      }
+      if (method === "session/close" || method === "session/set_mode") send({ id, result: {} });
+      if (method === "session/prompt") {
+        prompts += 1;
+        if (prompts === 3) {
+          const db = new DatabaseSync(process.env.FIXTURE_DB);
+          db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)").run(3, 15, 3, Buffer.from("plan completed"));
+          db.close();
+          return;
+        }
+        if (prompts === 2) {
+          const db = new DatabaseSync(process.env.FIXTURE_DB);
+          db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)").run(2, 17, 3, Buffer.from("RESOURCE_EXHAUSTED (code 429): QUOTA_EXHAUSTED"));
+          db.close();
+        }
+        send({ id, result: { stopReason: "end_turn" } });
+      }
+    });
+  `);
+  const databasePath = path.join(directory, "antigravity-cli", "conversations", "native.db");
+  await mkdir(path.dirname(databasePath), { recursive: true });
+  const sqlite = process.getBuiltinModule("node:sqlite") as {
+    DatabaseSync: new (file: string) => { exec(sql: string): void; close(): void };
+  };
+  const database = new sqlite.DatabaseSync(databasePath);
+  database.exec(
+    "CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, step_payload BLOB)",
+  );
+  database.exec("INSERT INTO steps VALUES (1, 17, 3, x'51')");
+  database.close();
+  const connection = await createAntigravityProvider().connect({
+    versions: [1],
+    capabilities: ["prompt.message"],
+    launch: { ...launch, env: { ...launch.env, GEMINI_HOME: directory, FIXTURE_DB: databasePath } },
+  });
+  const events: ProviderEvent[] = [];
+  connection.onEvent((event) => events.push(event));
+  try {
+    await connection.send({
+      type: "session.open",
+      requestId: "open",
+      sessionId: "native-db",
+      history: "skip",
+      config: { cwd: directory, env: {}, mcpServers: {}, settings: {}, persist: false },
+    });
+    await expect.poll(() => events.some((event) => event.type === "session.ready")).toBe(true);
+    for (const [id, expected] of [
+      ["old", "completed"],
+      ["new", "failed"],
+      ["silent", "completed"],
+    ] as const) {
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "native-db",
+        prompt: {
+          clientMessageId: id,
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: id }] },
+        },
+      });
+      await expect
+        .poll(
+          () =>
+            events.findLast(
+              (event) => event.type === "session.turn" && event.turnId === `acp:${id}`,
+            ),
+          { timeout: id === "silent" ? 22_000 : 2_000, interval: 50 },
+        )
+        .toMatchObject({ state: expected });
+    }
+    expect(
+      events.findLast((event) => event.type === "session.turn" && event.state === "failed"),
+    ).toMatchObject({
+      error: { code: "QUOTA_EXHAUSTED" },
+    });
+    expect(
+      events.filter(
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:silent" &&
+          event.state !== "started",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await connection.close();
+  }
+}, 30_000);
+
+it("uses resume for stored history and rebuilds a missing session with the retained context", async () => {
+  const { launch, directory } = await launchAgent(`
+    const { appendFileSync } = require("node:fs");
+    const { createInterface } = require("node:readline");
+    const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n");
+    const config = {
+      modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+    };
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const { id, method, params } = JSON.parse(line);
+      appendFileSync(process.env.CAPTURE, JSON.stringify({ method, params }) + "\\n");
+      if (method === "initialize") send({ id, result: { protocolVersion: 1, agentCapabilities: {
+        loadSession: true, sessionCapabilities: { resume: {}, additionalDirectories: {} },
+      } } });
+      if (method === "session/resume") send({ id, error: { code: -32602, message: "Session lost not found" } });
+      if (method === "session/new") {
+        send({ id, result: { sessionId: "replacement", ...config } });
+        send({ method: "session/update", params: { sessionId: "replacement", update: {
+          sessionUpdate: "available_commands_update", availableCommands: [],
+        } } });
+      }
+      if (method === "session/prompt") send({ id, result: { stopReason: "end_turn" } });
+      if (method === "session/close" || method === "session/set_mode") send({ id, result: {} });
+    });
+  `);
+  const additional = path.join(directory, "additional");
+  await mkdir(additional);
+  const connection = await createAntigravityProvider().connect({
+    versions: [1],
+    capabilities: ["prompt.message", "session.persistence"],
+    launch,
+  });
+  const events: ProviderEvent[] = [];
+  connection.onEvent((event) => events.push(event));
+  try {
+    await connection.send({
+      type: "session.open",
+      requestId: "open",
+      sessionId: "recovered",
+      history: "replay",
+      persistence: { version: 1, data: { sessionId: "lost" } },
+      config: {
+        cwd: directory,
+        storedHistory: "The already completed work.",
+        env: {},
+        mcpServers: {},
+        settings: { additionalDirectories: [additional] },
+        persist: true,
+      },
+    });
+    await expect.poll(() => events.some((event) => event.type === "session.ready")).toBe(true);
+    expect(events.find((event) => event.type === "session.opened")).toMatchObject({
+      persistence: { data: { sessionId: "replacement" } },
+    });
+    await connection.send({
+      type: "session.prompt",
+      sessionId: "recovered",
+      prompt: {
+        clientMessageId: "next",
+        delivery: "auto",
+        input: { type: "message", content: [{ type: "text", text: "Follow-up" }] },
+      },
+    });
+    await expect
+      .poll(() => events.findLast((event) => event.type === "session.turn"))
+      .toMatchObject({
+        state: "completed",
+      });
+    const calls = (await readFile(launch.env.CAPTURE, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(
+      calls.filter((call) => call.method.startsWith("session/")).map((call) => call.method),
+    ).toEqual(["session/resume", "session/new", "session/prompt"]);
+    expect(calls.find((call) => call.method === "session/new")?.params).toMatchObject({
+      additionalDirectories: [additional],
+    });
+    expect(calls.find((call) => call.method === "session/prompt")?.params).toMatchObject({
+      sessionId: "replacement",
+      prompt: [{ text: "The already completed work." }, { text: "Follow-up" }],
+    });
+  } finally {
+    await connection.close();
+  }
+});
+
+it.each(["detached", "legacy"])(
+  "exposes a %s child and transcript under its ACP tool call",
+  async (format) => {
+    const { launch, directory } = await launchAgent(`
+    const { createInterface } = require("node:readline");
+    const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n");
+    const update = (update) => send({ method: "session/update", params: { sessionId: "parent", update } });
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const { id, method } = JSON.parse(line);
+      if (method === "initialize") send({ id, result: { protocolVersion: 1 } });
+      if (method === "session/new") {
+        send({ id, result: {
+          sessionId: "parent",
+          modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+        } });
+        update({ sessionUpdate: "available_commands_update", availableCommands: [] });
+      }
+      if (method === "session/close" || method === "session/set_mode") send({ id, result: {} });
+      if (method === "session/prompt") {
+        update({
+          sessionUpdate: "tool_call", toolCallId: process.env.FIXTURE_TOOL_ID, title: "Run invoke_subagent",
+          kind: "other", status: "completed", rawInput: { Role: "Reviewer", Prompt: "Review files" },
+        });
+        send({ id, result: { stopReason: "end_turn" } });
+      }
+    });
+  `);
+    const brain = path.join(directory, "antigravity-cli", "brain");
+    const parent = path.join(brain, "parent", ".system_generated");
+    const child = path.join(brain, "child", ".system_generated");
+    const toolCallId = format === "legacy" ? "parent:1" : "launch-child";
+    if (format === "legacy") await writeLegacyChildRecords(directory);
+    const conversations = path.join(directory, "antigravity-cli", "conversations");
+    await mkdir(conversations, { recursive: true });
+    seedGenerationUsage(path.join(conversations, "child.db"), "child-response");
+
+    const nativeFiles = [
+      [
+        path.join(parent, "subagents", "child.json"),
+        { conversationId: "child", subagentDescriptor: { role: "Reviewer" } },
+      ],
+      [
+        path.join(child, "messages", "launch.json"),
+        {
+          sender: "parent",
+          sourceMetadata: {
+            tool: {
+              conversationId: "parent",
+              toolCall: { id: "launch-child", name: "invoke_subagent" },
+            },
+          },
+        },
+      ],
+      [
+        path.join(parent, "messages", "idle.json"),
+        { sender: "system", sourceMetadata: { conversationId: "child" } },
+      ],
+      [
+        path.join(child, "logs", "transcript.jsonl"),
+        { type: "PLANNER_RESPONSE", step_index: 2, content: "Review is complete." },
+      ],
+    ] as const;
+    for (const [file, value] of format === "legacy" ? nativeFiles.slice(2) : nativeFiles) {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(value) + "\n");
+    }
+    const connection = await createAntigravityProvider().connect({
+      versions: [1],
+      capabilities: ["prompt.message"],
+      launch: {
+        ...launch,
+        env: { ...launch.env, GEMINI_HOME: directory, FIXTURE_TOOL_ID: toolCallId },
+      },
+    });
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    try {
+      await connection.send({
+        type: "session.open",
+        requestId: "open",
+        sessionId: "child-test",
+        history: "skip",
+        config: { cwd: directory, env: {}, mcpServers: {}, settings: {}, persist: false },
+      });
+      await expect.poll(() => events.some((event) => event.type === "session.ready")).toBe(true);
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "child-test",
+        prompt: {
+          clientMessageId: "start",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "Review" }] },
+        },
+      });
+      const childSessionId = "acp-child:child-test:child";
+      await expect
+        .poll(() =>
+          events.find(
+            (event) => event.type === "session.turn" && event.sessionId === childSessionId,
+          ),
+        )
+        .toMatchObject({ state: "completed" });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "session.opened",
+          sessionId: childSessionId,
+          parentSessionId: "child-test",
+          title: "Reviewer",
+          toolCallId,
+          restoration: "parent",
+          capabilities: [],
+        }),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "timeline.item",
+          sessionId: childSessionId,
+          item: expect.objectContaining({ type: "assistant_message", text: "Review is complete." }),
+        }),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "timeline.item",
+          sessionId: childSessionId,
+          item: expect.objectContaining({
+            type: "notification",
+            message: expect.stringContaining("Recorded child usage (partial)"),
+          }),
+        }),
+      );
+    } finally {
+      await connection.close();
+    }
+  },
+);
+
+function seedGenerationUsage(filename: string, responseId: string) {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const db = new DatabaseSync(filename);
+  try {
+    db.exec(
+      "CREATE TABLE steps (idx INTEGER, metadata BLOB); CREATE TABLE gen_metadata (idx INTEGER, data BLOB)",
+    );
+    const row = db.prepare("INSERT INTO gen_metadata VALUES (?, ?)");
+    const usage = Buffer.concat([
+      Buffer.from([16, 40, 24, 10, 40, 20]),
+      fixtureField(11, responseId),
+    ]);
+    const generation = fixtureField(
+      1,
+      Buffer.concat([fixtureField(4, usage), fixtureField(19, "gemini-3-pro")]),
+    );
+    row.run(1, generation);
+    row.run(2, generation);
+  } finally {
+    db.close();
+  }
+}
+
+async function writeLegacyChildRecords(directory: string) {
+  const sqlite = process.getBuiltinModule("node:sqlite") as {
+    DatabaseSync: new (file: string) => {
+      exec(sql: string): void;
+      prepare(sql: string): { run(index: number, type: number, payload: Uint8Array): void };
+      close(): void;
+    };
+  };
+  const dbPath = path.join(directory, "antigravity-cli", "conversations", "parent.db");
+  await mkdir(path.dirname(dbPath), { recursive: true });
+  const db = new sqlite.DatabaseSync(dbPath);
+  try {
+    db.exec(
+      "CREATE TABLE steps (idx INTEGER, step_type INTEGER, step_format INTEGER, step_payload BLOB)",
+    );
+    const insert = db.prepare("INSERT INTO steps VALUES (?, ?, 0, ?)");
+    const plannerTool = Buffer.concat([
+      fixtureField(1, "launch-child"),
+      fixtureField(2, "invoke_subagent"),
+    ]);
+    insert.run(1, 15, fixtureField(20, fixtureField(7, plannerTool)));
+    const spec = Buffer.concat([fixtureField(2, "Reviewer"), fixtureField(3, "Review files")]);
+    const result = fixtureField(1, "child");
+    const invoke = Buffer.concat([fixtureField(9, spec), fixtureField(10, result)]);
+    const metadata = fixtureField(5, fixtureField(4, fixtureField(1, "launch-child")));
+    insert.run(2, 127, Buffer.concat([metadata, fixtureField(143, invoke)]));
+  } finally {
+    db.close();
+  }
+}
+
+function fixtureField(number: number, value: string | Buffer): Buffer {
+  const data = Buffer.from(value);
+  const tag = number * 8 + 2;
+  const bytes = tag > 127 ? [128 + (tag % 128), tag >> 7] : [tag];
+  return Buffer.concat([Buffer.from([...bytes, data.length]), data]);
+}
+
+it("sends uploaded audio, PDF and text in the negotiated ACP formats", async () => {
+  const { encodeAntigravityPrompt } = await import("./prompt.js");
+  const { directory } = await launchAgent("");
+  const uploadsDirectory = path.join(directory, "uploads");
+  const uploads = await Promise.all(
+    [
+      { id: "audio", fileName: "sound.wav", mimeType: "audio/wav", contents: "audio" },
+      {
+        id: "pdf",
+        fileName: "document.pdf",
+        mimeType: "application/pdf",
+        contents: "%PDF-example",
+      },
+      {
+        id: "text",
+        fileName: "code.ts",
+        mimeType: "application/octet-stream",
+        contents: "const ok = true;",
+      },
+    ].map(async ({ id, fileName, mimeType, contents }) => {
+      const parent = path.join(uploadsDirectory, id);
+      const file = path.join(parent, fileName);
+      await mkdir(parent, { recursive: true });
+      await writeFile(file, contents);
+      return {
+        type: "uploaded_file" as const,
+        id,
+        fileName,
+        mimeType,
+        size: contents.length,
+        path: file,
+      };
+    }),
+  );
+  const result = await encodeAntigravityPrompt({
+    uploadsDirectory,
+    capabilities: { audio: true, embeddedContext: true },
+    prompt: {
+      clientMessageId: "upload",
+      delivery: "auto",
+      input: { type: "message", content: uploads },
+    },
+  });
+  expect(result).toMatchObject([
+    { type: "audio", data: Buffer.from("audio").toString("base64"), mimeType: "audio/wav" },
+    { type: "resource_link", name: "document.pdf", mimeType: "application/pdf" },
+    { type: "resource", resource: { text: "const ok = true;" } },
+  ]);
+  const fallback = await encodeAntigravityPrompt({
+    uploadsDirectory,
+    capabilities: {},
+    prompt: {
+      clientMessageId: "upload",
+      delivery: "auto",
+      input: { type: "message", content: uploads },
+    },
+  });
+  expect(fallback.map((item) => item.type)).toEqual(["text", "text", "text"]);
+  await expect(
+    encodeAntigravityPrompt({
+      uploadsDirectory,
+      capabilities: { embeddedContext: true },
+      prompt: {
+        clientMessageId: "invalid",
+        delivery: "auto",
+        input: {
+          type: "message",
+          content: [{ ...uploads[2]!, path: uploads[0]!.path }],
+        },
+      },
+    }),
+  ).rejects.toThrow("Could not locate uploaded file");
 });

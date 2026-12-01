@@ -145,6 +145,44 @@ async function runTestCatalogActivities(
 }
 
 describe("ProviderSnapshotManager public surface", () => {
+  test("configured profiles use a bundled provider independently of its default entry", async () => {
+    const manager = new ProviderSnapshotManager({
+      logger: createTestLogger(),
+      providerOverrides: {
+        personal: { extends: "antigravity", label: "Personal", env: { GEMINI_HOME: "/personal" } },
+        work: { extends: "antigravity", label: "Work", env: { GEMINI_HOME: "/work" } },
+        disabled: { extends: "antigravity", label: "Disabled", enabled: false },
+      },
+    });
+    try {
+      expect(manager.hasProvider("personal")).toBe(false);
+      manager.replacePluginProviders([
+        {
+          id: "antigravity",
+          label: "Antigravity",
+          requiresConfiguration: true,
+          command: [process.execPath, "acp"],
+          async connect() {
+            throw new Error("Resolving account launches must not start ACP");
+          },
+        },
+      ]);
+      expect(manager.hasProvider("antigravity")).toBe(false);
+      expect(manager.hasProvider("personal")).toBe(true);
+      expect(manager.hasProvider("work")).toBe(true);
+      expect(await manager.resolveUsageLaunches("antigravity")).toMatchObject([
+        { provider: "personal", label: "Personal", launch: { env: { GEMINI_HOME: "/personal" } } },
+        { provider: "work", label: "Work", launch: { env: { GEMINI_HOME: "/work" } } },
+      ]);
+      const { retiredProviders } = manager.replacePluginProviders([]);
+      expect(retiredProviders).toEqual(expect.arrayContaining(["personal", "work"]));
+      expect(manager.hasProvider("personal")).toBe(false);
+      expect(await manager.resolveUsageLaunches("antigravity")).toEqual([]);
+    } finally {
+      manager.destroy();
+    }
+  });
+
   test("publishes one model per provider identity and retains the first definition", async () => {
     const first = { provider: "codex", id: "shared", label: "First", isDefault: true };
     const manager = new ProviderSnapshotManager({

@@ -38,6 +38,7 @@ interface CardQuestion {
   allowEmpty: boolean;
   placeholder?: string;
   dismissLabel?: string;
+  allowAttachments?: boolean;
 }
 
 interface OtherPairing {
@@ -387,6 +388,11 @@ function buildMultiSelectField(input: {
   const valueByLabel = new Map(built.map((item) => [item.card.label, item.value]));
 
   const minItems = readMinItems(schema);
+  const maxItems =
+    typeof schema.maxItems === "number" && Number.isInteger(schema.maxItems) && schema.maxItems >= 0
+      ? schema.maxItems
+      : Infinity;
+  const validCount = (count: number) => count >= minItems && count <= maxItems;
   const effectiveRequired = required || minItems > 0;
   // The card submits zero choices only beside a text input, so an optional
   // multi-select without Other gets an explicit None choice.
@@ -410,13 +416,15 @@ function buildMultiSelectField(input: {
       options: cardOptions,
       multiSelect: true,
       allowOther: other !== undefined,
-      allowEmpty: defaultValues !== undefined,
+      allowEmpty: defaultValues !== undefined && validCount(defaultValues.length),
       ...(placeholder ? { placeholder } : {}),
     },
     resolve(answer) {
       const trimmed = answer?.trim();
       if (!trimmed) {
-        if (defaultValues !== undefined) return { ok: true, entries: [[key, defaultValues]] };
+        if (defaultValues !== undefined && validCount(defaultValues.length)) {
+          return { ok: true, entries: [[key, defaultValues]] };
+        }
         return effectiveRequired ? { ok: false } : { ok: true, entries: [] };
       }
       const { selected, custom } = splitMultiSelectAnswer(trimmed, allLabels);
@@ -428,7 +436,7 @@ function buildMultiSelectField(input: {
         if (!other) return { ok: false };
         if (other.sentinelValue !== undefined) {
           const withSentinel = [...values, other.sentinelValue];
-          if (withSentinel.length < minItems) return { ok: false };
+          if (!validCount(withSentinel.length)) return { ok: false };
           return {
             ok: true,
             entries: [
@@ -437,12 +445,13 @@ function buildMultiSelectField(input: {
             ],
           };
         }
+        if (!validCount(values.length)) return { ok: false };
         const entries: Array<[string, ElicitationContentValue]> = [];
         if (values.length > 0) entries.push([key, values]);
         entries.push([other.key, custom]);
         return { ok: true, entries };
       }
-      if (values.length < minItems) return { ok: false };
+      if (!validCount(values.length)) return { ok: false };
       if (values.length === 0 && required) return { ok: false };
       if (values.length > 0 || noneLabel !== undefined) {
         return { ok: true, entries: [[key, values]] };
@@ -561,6 +570,41 @@ function parseField(input: {
   if (schema.type === "boolean") {
     return buildBooleanField({ key, header, question, schema, required });
   }
+  if (schema.type === "number" || schema.type === "integer") {
+    const integer = schema.type === "integer";
+    const valid = (value: number) =>
+      Number.isFinite(value) &&
+      (!integer || Number.isSafeInteger(value)) &&
+      (typeof schema.minimum !== "number" || value >= schema.minimum) &&
+      (typeof schema.maximum !== "number" || value <= schema.maximum) &&
+      (typeof schema.exclusiveMinimum !== "number" || value > schema.exclusiveMinimum) &&
+      (typeof schema.exclusiveMaximum !== "number" || value < schema.exclusiveMaximum);
+    const fallback =
+      typeof schema.default === "number" && valid(schema.default) ? schema.default : undefined;
+    const numberPlaceholder = integer ? "Enter an integer" : "Enter a number";
+    return {
+      question: {
+        id: key,
+        header,
+        question,
+        options: [],
+        multiSelect: false,
+        allowOther: true,
+        allowEmpty: fallback !== undefined || !required,
+        placeholder: fallback === undefined ? numberPlaceholder : String(fallback),
+      },
+      resolve(answer) {
+        const text = answer?.trim();
+        if (!text) {
+          if (fallback !== undefined) return { ok: true, entries: [[key, fallback]] };
+          return required ? { ok: false } : { ok: true, entries: [] };
+        }
+        if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return { ok: false };
+        const value = Number(text);
+        return valid(value) ? { ok: true, entries: [[key, value]] } : { ok: false };
+      },
+    };
+  }
   return null;
 }
 
@@ -580,6 +624,7 @@ function toJsonQuestion(question: CardQuestion): Record<string, JsonValue> {
   };
   if (question.placeholder) record.placeholder = question.placeholder;
   if (question.dismissLabel) record.dismissLabel = question.dismissLabel;
+  if (question.allowAttachments) record.allowAttachments = true;
   return record;
 }
 
@@ -624,7 +669,7 @@ export class AcpFormElicitation {
 
   static parse(
     request: CreateElicitationRequest,
-    options?: { toolName?: string },
+    options?: { toolName?: string; allowAttachments?: boolean },
   ): AcpFormElicitation | null {
     const formSchema = readFormSchema(request);
     if (!formSchema) return null;
@@ -641,6 +686,9 @@ export class AcpFormElicitation {
 
     const { absorbed, paired } = pairOtherFields(entries, properties, requiredSet);
     const primaryEntries = entries.filter(([key]) => !absorbed.has(key));
+    if (primaryEntries.every(([key]) => /^q\d+(?:_other)?$/.test(key))) {
+      primaryEntries.sort(([left], [right]) => left.localeCompare(right, "en", { numeric: true }));
+    }
     if (primaryEntries.length === 0) return null;
 
     const usedHeaders = new Set<string>();
@@ -664,6 +712,13 @@ export class AcpFormElicitation {
         required: requiredSet.has(key),
       });
       if (!parsed) return null;
+      if (
+        options?.allowAttachments &&
+        parsed.question.allowOther &&
+        (rawSchema.type === "string" || rawSchema.type === "array")
+      ) {
+        parsed.question.allowAttachments = true;
+      }
       fields.push(parsed);
     }
 

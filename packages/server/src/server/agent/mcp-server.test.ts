@@ -1306,6 +1306,67 @@ describe("browser MCP tools", () => {
     }
   });
 
+  it("finds and calls deferred tools under the caller's existing tool policy", async () => {
+    const broker = new FakeBrowserToolsBroker({
+      requestId: "req-deferred",
+      ok: true,
+      result: { command: "list_tabs", tabs: [] },
+    });
+    const server = await createAgentMcpServerWithDependencies(
+      {
+        agentManager: new BoundaryAgentManagerFake() as AgentManager,
+        agentStorage: new BoundaryAgentStorageFake() as AgentStorage,
+        providerSnapshotManager:
+          new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
+        browserToolsEnabled: true,
+        browserToolsBroker: broker as BrowserToolsBroker,
+        callerAgentId: "agent-1",
+        paseoToolPolicy: { disabledTools: ["browser_snapshot"] },
+        logger,
+      },
+      { deferTools: true },
+    );
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      const { tools } = await client.listTools();
+      const names = tools.map((tool) => tool.name);
+      expect(names).toContain("create_agent");
+      expect(names).not.toContain("browser_list_tabs");
+      const discovered = await client.callTool({
+        name: "paseo_tool_search",
+        arguments: { query: "browser_list_tabs" },
+      });
+      expect(discovered.structuredContent).toEqual({
+        tools: [
+          expect.objectContaining({ name: "browser_list_tabs", inputSchema: expect.any(Object) }),
+        ],
+      });
+      const result = await client.callTool({
+        name: "paseo_tool_call",
+        arguments: { name: "browser_list_tabs" },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(broker.calls[0]).toMatchObject({ agentId: "agent-1", cwd: REPO_CWD });
+      const hidden = await client.callTool({
+        name: "paseo_tool_search",
+        arguments: { query: "browser_snapshot" },
+      });
+      expect(
+        (hidden.structuredContent as { tools: Array<{ name: string }> }).tools,
+      ).not.toContainEqual(expect.objectContaining({ name: "browser_snapshot" }));
+      for (const name of ["browser_snapshot", "paseo_tool_call"]) {
+        const rejected = await client.callTool({
+          name: "paseo_tool_call",
+          arguments: { name },
+        });
+        expect(rejected.isError).toBe(true);
+      }
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("wires browser tools through the browser tools broker", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
     spies.agentManager.getAgent.mockReturnValue({

@@ -224,6 +224,9 @@ export interface AgentUsage {
   cacheCreationInputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
+  usageScope?: "main_agent";
+  usageStatus?: "complete" | "partial";
+  hasSubagents?: boolean;
   totalCostUsd?: number;
   contextWindowMaxTokens?: number;
   contextWindowUsedTokens?: number;
@@ -468,6 +471,7 @@ export type AgentTimelineItem =
       messageId?: string;
       clientMessageId?: string;
       images?: UploadedImage[];
+      files?: UploadedImage[];
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }

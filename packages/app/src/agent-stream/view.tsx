@@ -1769,6 +1769,7 @@ function PermissionRequestCard({
     const responseError = responseFailed ? t("message.question.responseFailed") : null;
     return (
       <QuestionFormCard
+        client={client}
         permission={permission}
         onRespond={handleResponse}
         isResponding={isResponding}

@@ -219,6 +219,18 @@ describe("toStoredAgentRecord", () => {
 });
 
 describe("toAgentPayload", () => {
+  it("uses the native provider title until Paseo has its own title", () => {
+    const agent = createManagedAgent({
+      runtimeInfo: {
+        provider: "antigravity",
+        sessionId: "native",
+        extra: { providerTitle: "Native" },
+      },
+    });
+    expect(toAgentPayload(agent).title).toBe("Native");
+    expect(toAgentPayload(agent, { title: "Custom" }).title).toBe("Custom");
+  });
+
   it("serializes dates, clones arrays, and hides session", () => {
     const permissionA = createPermission({ id: "perm-a" });
     const permissionB = createPermission({

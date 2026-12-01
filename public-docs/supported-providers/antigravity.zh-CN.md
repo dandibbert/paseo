@@ -19,6 +19,66 @@ Antigravity 内置于 Paseo，无需安装插件。在这个版本中它默认�
 
 如果 `agy` 不在 daemon 的 PATH 中，请使用[命令覆盖](/docs/custom-providers#custom-binary)，并在参数中保留 `acp`。
 
+### 在主机安装或固定 CLI 版本 {#managed-cli}
+
+在 daemon 主机运行 `paseo provider install-antigravity`，安装最新的官方 AGY CLI。
+加上 `--release <版本>` 固定版本，或在命令末尾加入原生账号的 provider ID，为该账号选择版本。
+Paseo 校验官方发布包的 SHA-256，并把各版本存放在该主机的 Paseo 数据目录中。
+新会话使用选择的版本，运行中的会话继续使用启动时的版本。
+
+## 多账号与转交 {#accounts-and-handoff}
+
+打开 **设置 → Providers → 添加 Provider → 添加 Antigravity 账号**，给每个账号取名并选择登录方式。对于 Google 或 Gemini Enterprise 登录，打开账号详情中的 Google 链接，然后把授权码或回调地址粘贴回 Paseo。每个账号使用独立的登录文件。
+
+在 `config.json` 里为每个账号添加一个 `extends: "antigravity"` 的 provider。为它们设置不同的
+`label`，并在 `env` 中为每个账号设置不同的绝对路径 `GEMINI_HOME`。Paseo 使用该目录启动
+`agy`，并设置 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`。用下面的命令登录该目录：
+
+```sh
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --gemini-dir "/profile/绝对路径" --login
+```
+
+在同一个聊天的模型选择器中选择另一个账号及模型。发送下一条消息时，Paseo 会把当前聊天的上下文转交给新账号。
+正在通过 **Antigravity (via T3)** 运行的聊天也可以这样转交到原生账号。
+
+### 导入 T3 账号 {#import-accounts-from-t3}
+
+在 daemon 主机上运行：
+
+```sh
+paseo provider import-t3-antigravity
+```
+
+默认读取 `~/.t3/userdata` 或 `$T3CODE_HOME/userdata`。如果 T3 用的是另一个目录，通过
+`--t3-state-dir` 指定存放 `settings.json` 的目录。导入会创建原生 provider，复制各账号的本地 OAuth
+token 文件或由 T3 保管的 API 密钥，并迁移认证方式、Google Cloud 设置、二进制路径、自定义模型、环境变量与启用状态。
+如果 T3 使用它管理的 CLI，Paseo 可以直接启动该二进制。重复导入会保留 Paseo 里已有的配置和凭证。
+
+如果导入提示需要重新登录，用该 provider 的 `GEMINI_HOME` 路径运行：
+
+```sh
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp \
+  --gemini-dir "/导入的/profile/绝对路径" --app-data-dir antigravity-acp --login
+```
+
+如果 API 密钥由外部服务保管，在设置里打开导入的账号并选择 **设置 API 密钥**。Paseo 会把新密钥保存在该账号的私有 profile。重新加载运行中的会话即可使用新密钥。
+
+要带回可续聊的历史，请在本地 Paseo daemon 运行时加上 `--with-history`。Paseo 从 T3 的
+`statev2.sqlite` 识别会话，将 AGY 原生记录复制到各账号的 profile，并用原工作目录加载。
+对于只保存在 T3 的聊天，Paseo 会把已保存的用户和助手文本导入新的原生会话。发送第一条消息时会附上导入的上下文。
+重复运行会保留 Paseo 已有的原生记录和已导入的聊天。命令会报告无法使用的账号或工作目录。
+已在 Paseo 里的 **Antigravity (via T3)** 聊天仍可在聊天中转交给原生账号。
+
+在 Git 链接工作树中，原生 AGY 完成一轮后可以记录文件 checkpoint。工作树仍与 checkpoint 一致时，
+可以从最近一次 checkpoint 对应的消息回退文件。暂存区和聊天记录会保留。
+
+## 账号用量 {#account-usage}
+
+打开 **用量**，手动刷新 Antigravity 账号或刷新该主机的全部账号。
+Paseo 会用对应的 profile 执行 `agy --prompt /usage --output-format json`，显示 CLI 返回的额度。
+打开页面和后台轮询只读取本次 daemon 运行期间缓存的结果。如果本机 profile 有近期原生用量记录，
+用量卡还会显示近七天可读取的本地 token 汇总，并在记录提供模型名称时按实际模型列出用量。默认账号会归集本机标准 CLI 与 IDE 目录，隔离账号只读取自己的 profile 和导入时关联的 T3 记录。
+
 ## 权限 {#permissions}
 
 Paseo 连接到 `agy acp`，并显示 CLI 提供的权限模式。**Full access** 是默认模式。
@@ -36,9 +96,19 @@ Paseo 连接到 `agy acp`，并显示 CLI 提供的权限模式。**Full access*
 
 ## 会话和工具 {#sessions-and-tools}
 
-- Paseo 可以导入 CLI 会话，并在重新打开聊天时恢复对话历史。
-- Antigravity 提供斜杠命令和技能、接收图片附件，也会使用为 Agent 配置的 MCP 服务器。
-- 你可以在当前轮次结束后发送后续消息，也可以中断当前轮次来改变方向。
+Paseo 可以导入 CLI 历史。已有 Paseo 历史且 CLI 公告支持恢复时，重新打开聊天会使用 ACP resume。
+如果 CLI 报告原生会话已丢失，Paseo 可创建新会话，并在下一条消息中带入已保存的上下文。
+原生 profile 记录能关联到启动工具时，可以在主聊天中查看子 Agent 的记录。
+
+Antigravity 提供斜杠命令和技能、接收图片附件，也会使用为 Agent 配置的 MCP 服务器。
+CLI 公告对应能力时，Paseo 会用 ACP 原生格式发送音频、PDF 和文本附件。带自由文本的表单回答也可上传附件。
+
+输入 **/skills**，可展开查看工作区和当前账号发现的技能文件。Paseo 的 MCP 工具支持按需发现，自定义 MCP 服务器继续由 Antigravity 直接连接。
+
+要从旧消息重来，可以在该消息的菜单中选择回退对话。Paseo 会创建新的原生会话，并把回退点之前保留的聊天摘要带入下一条消息。此操作只影响对话历史。
+
+当前轮次运行时，可以用 **Steer** 追加指令。CLI 支持多根工作区时，将账号的
+`options.additionalDirectories` 设为绝对路径数组，即可加入其他项目目录。
 
 升级 Paseo 后，较早的 Hub 触发器可能会提示其 Antigravity 模型不可用。请在 Hub 中打开该触发器，并重新选择模型和思考级别。
 

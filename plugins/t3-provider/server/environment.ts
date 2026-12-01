@@ -68,6 +68,8 @@ export interface T3EnvironmentOptions {
   createSocket?: SocketFactory;
 }
 
+const credentialRequests = new Map<string, Promise<T3Credentials>>();
+
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -168,6 +170,7 @@ export function readInstances(config: unknown): T3Instance[] {
  */
 export class T3Environment {
   private readonly store: CredentialStore;
+  private readonly credentialsFile: string;
   private readonly fetchImpl: typeof fetch;
   private readonly createSocket: SocketFactory;
   private connection: Promise<T3RpcConnection> | undefined;
@@ -175,9 +178,10 @@ export class T3Environment {
   private readonly reconnectListeners = new Set<() => void>();
 
   constructor(private readonly options: T3EnvironmentOptions = {}) {
-    this.store = new CredentialStore(
+    this.credentialsFile = path.resolve(
       options.credentialsFile ?? credentialsPath(options.launch?.env ?? process.env),
     );
+    this.store = new CredentialStore(this.credentialsFile);
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.createSocket = options.createSocket ?? defaultSocketFactory;
   }
@@ -270,9 +274,7 @@ export class T3Environment {
     } catch (error) {
       if (!(error instanceof T3AuthError) || error.code !== "not_paired") throw error;
       // T3 revoked or forgot this session: pair once more.
-      await this.store.clear();
-      this.credentials = undefined;
-      credentials = await this.ensureCredentials();
+      credentials = await this.ensureCredentials(credentials.accessToken);
       url = await issueWebSocketUrl(credentials, this.fetchImpl);
     }
     let connection: T3RpcConnection;
@@ -292,18 +294,32 @@ export class T3Environment {
     return connection;
   }
 
-  private async ensureCredentials(): Promise<T3Credentials> {
-    if (this.credentials && this.credentials.expiresAt > Date.now()) return this.credentials;
-    const stored = await this.store.read();
-    if (stored) {
-      this.credentials = stored;
-      return stored;
+  private async ensureCredentials(rejectedToken?: string): Promise<T3Credentials> {
+    if (
+      this.credentials &&
+      this.credentials.expiresAt > Date.now() &&
+      this.credentials.accessToken !== rejectedToken
+    )
+      return this.credentials;
+    // Catalog and status probes can open concurrently. A configured pairing URL is single-use.
+    const previous = credentialRequests.get(this.credentialsFile);
+    const pending = (previous?.catch(() => undefined) ?? Promise.resolve()).then(async () => {
+      const stored = await this.store.read();
+      if (stored && stored.accessToken !== rejectedToken) return stored;
+      const grant = await this.pairingGrant();
+      const credentials = await exchangePairingToken(grant, this.fetchImpl);
+      await this.store.write(credentials);
+      return credentials;
+    });
+    credentialRequests.set(this.credentialsFile, pending);
+    try {
+      this.credentials = await pending;
+      return this.credentials;
+    } finally {
+      if (credentialRequests.get(this.credentialsFile) === pending) {
+        credentialRequests.delete(this.credentialsFile);
+      }
     }
-    const grant = await this.pairingGrant();
-    const credentials = await exchangePairingToken(grant, this.fetchImpl);
-    await this.store.write(credentials);
-    this.credentials = credentials;
-    return credentials;
   }
 
   private async pairingGrant() {

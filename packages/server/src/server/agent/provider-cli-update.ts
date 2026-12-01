@@ -139,6 +139,7 @@ interface NativeInstallation {
 }
 
 const NATIVE_COMMANDS: Readonly<Record<string, string>> = {
+  antigravity: "agy",
   claude: "claude",
   opencode: "opencode",
   cursor: "cursor-agent",
@@ -470,10 +471,6 @@ export class ProviderCliUpdater {
     if (brew) return brew;
     const manager = await this.packageManagerInstallation(input, binaryPath, binaryTarget);
     if (manager) return manager;
-    if ((input.baseProvider ?? input.provider) === "antigravity")
-      throw new ProviderCliUpdateError(
-        "Antigravity's native CLI updates itself in the background. No standalone update command is documented. Configure updateCommand for your installer if needed.",
-      );
     return this.nativeInstallation(input, binaryPath, binaryTarget);
   }
 
@@ -492,7 +489,7 @@ export class ProviderCliUpdater {
       ownedRoot = join(this.home, ".opencode");
       if (binaryPath !== join(ownedRoot, "bin", name) || binaryTarget !== binaryPath) return null;
       command = [binaryPath, "upgrade", "--method", "curl"];
-    } else if (provider === "goose" || provider === "omp") {
+    } else if (["antigravity", "goose", "omp"].includes(provider)) {
       ownedRoot = join(this.home, ".local", "bin");
       if (binaryPath !== join(ownedRoot, name) || binaryTarget !== binaryPath) return null;
       command = [binaryPath, "update"];

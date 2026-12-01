@@ -727,6 +727,7 @@ async function assemblePaseoDaemon({
       usageSession: (id) => agentManager.usageSession(id),
       providerEnvironments: () => providerSnapshotManager.listProviderEnvironments(),
       resolveLaunch: (provider) => providerSnapshotManager.resolveUsageLaunch(provider),
+      resolveLaunches: (provider) => providerSnapshotManager.resolveUsageLaunches(provider),
       isProviderActive: (provider, options) =>
         providerSnapshotManager.isProviderActiveForUsage(provider, options),
     },
@@ -1854,7 +1855,7 @@ async function assemblePaseoDaemon({
     // `sessionIdGenerator: undefined` transport.
     const createAgentMcpSession = async (
       callerAgentId?: string,
-      options?: { voiceOnly?: boolean },
+      options?: { voiceOnly?: boolean; deferTools?: boolean },
     ) => {
       if (callerAgentId && !options?.voiceOnly) {
         await agentManager.refreshPluginTools(callerAgentId);
@@ -1867,6 +1868,7 @@ async function assemblePaseoDaemon({
             : undefined,
           voiceOnly: options?.voiceOnly,
         }),
+        { deferTools: options?.deferTools },
       );
 
       const handler = createMcpHandler(() => agentMcpServer, {
@@ -1941,7 +1943,10 @@ async function assemblePaseoDaemon({
         const generalPaseoToolsEnabled =
           mcpEnabled && agentManager.isPaseoToolsEnabled() && isPaseoToolPolicyEnabled(policy);
         const voiceOnly = voiceActive && !generalPaseoToolsEnabled;
-        const { handler } = await createAgentMcpSession(callerAgentId, { voiceOnly });
+        const { handler } = await createAgentMcpSession(callerAgentId, {
+          voiceOnly,
+          deferTools: generalPaseoToolsEnabled && req.query.toolExposure === "deferred",
+        });
         try {
           // express.json() already consumed the stream, so hand the parsed body over.
           await toNodeHandler(handler)(

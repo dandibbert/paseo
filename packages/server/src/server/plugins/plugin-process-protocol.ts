@@ -55,6 +55,7 @@ export interface PluginUsageSourceMetadata {
   label: string;
   provider?: string;
   providers?: string[];
+  manual?: boolean;
   icon?: string;
 }
 
@@ -310,6 +311,7 @@ const usageSourceMetadataSchema = z
     label: z.string().min(1),
     provider: z.string().min(1).optional(),
     providers: z.array(z.string().min(1)).optional(),
+    manual: z.boolean().optional(),
     icon: z.string().optional(),
   })
   .strict();

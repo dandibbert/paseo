@@ -38,6 +38,8 @@ Each Paseo chat is a T3 thread in a T3 project rooted at the chat's working dire
 
 Assistant text, reasoning, commands, file changes, searches, todos, subagents, compaction, approvals, questions and secret requests appear in Paseo. Each turn's tokens (input, cache reads, output) and the context window come from T3, and account quota does too. T3 features outside the chat itself, such as checkpoints, forks, handoffs and device previews, stay in T3; the same thread is open there.
 
-## Turn off direct `agy` use
+## Enable or disable providers
 
-The direct [Antigravity](/docs/supported-providers/antigravity) provider is off until you add it: **Settings → Providers → Add provider → Antigravity**. While it is off, Paseo does not start `agy` for chats or for its usage readout. To turn it off again, open **Antigravity** in **Settings → Providers** and remove it.
+Open **Settings → Providers → Antigravity (via T3)** and turn off **Enabled** to hide the bridge
+from the provider picker. Turn it on again to use it. You can enable native
+[Antigravity accounts](/docs/supported-providers/antigravity#accounts-and-handoff) on the same host.

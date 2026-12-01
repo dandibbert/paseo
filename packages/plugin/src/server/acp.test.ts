@@ -2719,6 +2719,7 @@ function userChunk(text: string, messageId?: string): SessionUpdate {
 async function openReplaySession(
   replay: SessionUpdate[],
   history: "replay" | "skip",
+  uploadsDirectory?: string,
 ): Promise<{ connection: ProviderConnection; events: ProviderEvent[] }> {
   const harness = connectorHarness({
     capabilities: { loadSession: true },
@@ -2739,16 +2740,18 @@ async function openReplaySession(
     id: "replay-acp",
     label: "Replay ACP",
     connector: harness.connector,
+    acpOptions: uploadsDirectory ? { nativeContent: true, nativeSessionInfo: true } : undefined,
   });
   const connection = await registration.connect({
     versions: [1],
-    capabilities: ["prompt.message", "session.persistence"],
+    capabilities: ["prompt.message", "session.persistence", "session.info"],
   });
   const events: ProviderEvent[] = [];
   connection.onEvent((event) => events.push(event));
   const input = openInput();
   input.persistence = { version: 1, data: { sessionId: "connector-session" } };
   input.history = history;
+  input.config.uploadsDirectory = uploadsDirectory;
   await connection.send(input);
   await waitForEvent(events, (event) => event.type === "session.ready");
   return { connection, events };
@@ -2771,6 +2774,74 @@ function timelineProjection(events: ProviderEvent[]): Array<Record<string, strin
 }
 
 describe("ACP session history replay", () => {
+  it("keeps native title and replayed media attached to the same user message", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "paseo-acp-media-"));
+    try {
+      const { connection, events } = await openReplaySession(
+        [
+          { sessionUpdate: "session_info_update", title: "Restored native session" },
+          {
+            sessionUpdate: "user_message_chunk",
+            messageId: "native-message",
+            content: {
+              type: "text",
+              text: "Review these attachments",
+            },
+          },
+          {
+            sessionUpdate: "user_message_chunk",
+            messageId: "native-message",
+            content: {
+              type: "image",
+              mimeType: "image/png",
+              data: "Zml4dHVyZQ==",
+            },
+          },
+          {
+            sessionUpdate: "user_message_chunk",
+            messageId: "native-message",
+            content: {
+              type: "resource",
+              resource: {
+                uri: "file:///unreadable/report.pdf",
+                mimeType: "application/pdf",
+                blob: "JVBERi1maXh0dXJl",
+              },
+            },
+          },
+        ],
+        "replay",
+        directory,
+      );
+      try {
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: "session.info",
+            title: "Restored native session",
+          }),
+        );
+        const items = events.filter((event) => event.type === "timeline.item");
+        expect(items).toHaveLength(1);
+        const last = items[0];
+        expect(last).toMatchObject({
+          item: {
+            type: "user_message",
+            messageId: "native-message",
+            text: "Review these attachments",
+            files: [{ mimeType: "image/png" }, { mimeType: "application/pdf" }],
+          },
+        });
+        if (last?.type !== "timeline.item" || last.item.type !== "user_message")
+          throw new Error("Replayed message unavailable");
+        expect(await readFile(last.item.files![0]!.path, "utf8")).toBe("fixture");
+      } finally {
+        await connection.close();
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("restores the timeline replayed before session/load resolves", async () => {
     const { connection, events } = await openReplaySession(
       [
@@ -8112,7 +8183,7 @@ describe("ACP form elicitation", () => {
       await connection.close();
     }
 
-    // Active turn: mismatched sessionId, request-scoped, url mode, and number/integer schemas decline.
+    // Active turn: mismatched sessionId, request-scoped, url mode, and nested object schemas decline.
     const active = await openInTurn();
     try {
       const agent = active.harness.instances[1]!;
@@ -8140,7 +8211,7 @@ describe("ACP form elicitation", () => {
         agent.request(
           "elicitation/create",
           formPayload({
-            requestedSchema: { type: "object", properties: { n: { type: "integer" } } },
+            requestedSchema: { type: "object", properties: { nested: { type: "object" } } },
           }),
         ),
       ).resolves.toEqual({ action: "decline" });

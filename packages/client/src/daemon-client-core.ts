@@ -266,6 +266,10 @@ interface ImportAgentInputBase {
   cwd?: string;
   workspaceId?: string;
   labels?: Record<string, string>;
+  antigravityTranscript?: Extract<
+    SessionInboundMessage,
+    { type: "import_agent_request" }
+  >["antigravityTranscript"];
 }
 
 export type ImportAgentInput =
@@ -4144,6 +4148,12 @@ export class DaemonClientCore {
   }
 
   async importAgent(input: ImportAgentInput): Promise<AgentSnapshotPayload> {
+    if (
+      input.antigravityTranscript &&
+      this.getLastServerInfoMessage()?.features?.antigravityTranscriptImport !== true
+    ) {
+      throw new Error("Update the Paseo daemon to import T3 transcripts.");
+    }
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({
       type: "import_agent_request",
@@ -4154,6 +4164,9 @@ export class DaemonClientCore {
       ...(input.cwd ? { cwd: input.cwd } : {}),
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       ...(input.labels && Object.keys(input.labels).length > 0 ? { labels: input.labels } : {}),
+      ...(input.antigravityTranscript
+        ? { antigravityTranscript: input.antigravityTranscript }
+        : {}),
     });
 
     const status = await this.sendRequest({
@@ -6994,6 +7007,18 @@ export class DaemonClientCore {
     });
   }
 
+  async configureAntigravityAccount(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "provider.antigravity.configure.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.antigravity.configure.response">({
+      message: { ...input, type: "provider.antigravity.configure.request" },
+      timeout: 45_000,
+    });
+  }
+
   async inspectProviderCliUpdate(provider: AgentProvider) {
     const response =
       await this.sendNamespacedCorrelatedSessionRequest<"provider.cli.inspect_update.response">({
@@ -7225,7 +7250,7 @@ export class DaemonClientCore {
 
   async listProviderSkills(
     agentId: string,
-    options?: { forceReload?: boolean },
+    options?: { forceReload?: boolean; previewPath?: string },
   ): Promise<{
     agentId: string;
     provider: string;
@@ -7240,6 +7265,7 @@ export class DaemonClientCore {
         type: "agent.provider.skills.list.request",
         requestId,
         agentId,
+        previewPath: options?.previewPath,
         ...(options?.forceReload ? { forceReload: true } : {}),
       },
       responseType: "agent.provider.skills.list.response",

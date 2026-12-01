@@ -5,9 +5,13 @@ import type {
   StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
 
-import { addModelVisibleStructuredContent } from "./tools/paseo-tool-serialization.js";
+import { z } from "zod";
+import {
+  addModelVisibleStructuredContent,
+  serializePaseoToolInputParameters,
+} from "./tools/paseo-tool-serialization.js";
 import { createPaseoToolCatalog, type PaseoToolHostDependencies } from "./tools/paseo-tools.js";
-import type { PaseoToolResult } from "./tools/types.js";
+import type { PaseoToolCatalog, PaseoToolResult } from "./tools/types.js";
 
 export type AgentMcpServerOptions = PaseoToolHostDependencies;
 
@@ -27,14 +31,85 @@ function toMcpToolResult(result: PaseoToolResult): CallToolResult {
   };
 }
 
-export async function createAgentMcpServer(options: AgentMcpServerOptions): Promise<McpServer> {
+const CORE_TOOLS = new Set([
+  "render_ui",
+  "speak",
+  "list_agents",
+  "get_agent_status",
+  "create_agent",
+  "send_agent_prompt",
+  "request_terminal_control",
+  "request_secure_terminal_input",
+]);
+const SEARCH = "paseo_tool_search";
+const CALL = "paseo_tool_call";
+
+function addDeferredTools(server: McpServer, catalog: PaseoToolCatalog): void {
+  const deferred = [...catalog.tools.values()].filter((tool) => !CORE_TOOLS.has(tool.name));
+  const names = new Set(deferred.map((tool) => tool.name));
+  server.registerTool(
+    SEARCH,
+    {
+      description:
+        "Find available Paseo tools by name, group or description. Use the returned input schema when calling paseo_tool_call.",
+      inputSchema: z.object({ query: z.string().max(256).default("") }),
+    },
+    ({ query }) => {
+      const normalized = query.toLowerCase().trim();
+      const words = normalized.split(/\s+/);
+      const exact = deferred.find((tool) => tool.name === normalized);
+      const matches = exact
+        ? [exact]
+        : deferred.filter((tool) => {
+            const searchable = `${tool.name} ${tool.group} ${tool.description}`.toLowerCase();
+            return words.every((word) => searchable.includes(word));
+          });
+      const tools = matches.slice(0, 8).map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: serializePaseoToolInputParameters(tool),
+      }));
+      return toMcpToolResult({ content: [], structuredContent: { tools } });
+    },
+  );
+  server.registerTool(
+    CALL,
+    {
+      description:
+        "Call a Paseo tool found by paseo_tool_search. Use the same caller and tool policy as a direct Paseo MCP call.",
+      inputSchema: z.object({
+        name: z.string().max(128),
+        arguments: z.record(z.string(), z.unknown()).default({}),
+      }),
+    },
+    async ({ name, arguments: args }, context) => {
+      if (!names.has(name) || name === SEARCH || name === CALL) {
+        return toMcpToolResult({
+          isError: true,
+          content: [{ type: "text", text: `Unavailable deferred Paseo tool: ${name}` }],
+        });
+      }
+      return toMcpToolResult(
+        await catalog.executeTool(name, args, { signal: context?.mcpReq?.signal }),
+      );
+    },
+  );
+}
+
+export async function createAgentMcpServer(
+  options: AgentMcpServerOptions,
+  exposure?: { deferTools?: boolean },
+): Promise<McpServer> {
   const catalog = await createPaseoToolCatalog(options);
   const server = new McpServer({
     name: "agent-mcp",
     version: "2.0.0",
   });
 
+  const deferTools = exposure?.deferTools === true;
+  if (deferTools) addDeferredTools(server, catalog);
   for (const tool of catalog.tools.values()) {
+    if (deferTools && !CORE_TOOLS.has(tool.name)) continue;
     server.registerTool(
       tool.name,
       {

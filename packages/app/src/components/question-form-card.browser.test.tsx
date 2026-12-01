@@ -16,6 +16,9 @@ vi.mock("@/components/markdown/renderer", () => ({
   MarkdownRenderer: ({ text }: { text: string }) => <span>{text}</span>,
 }));
 
+const filePicker = vi.hoisted(() => ({ pickFiles: vi.fn() }));
+vi.mock("@/hooks/use-file-picker", () => ({ useFilePicker: () => filePicker }));
+
 // App sources compile against the classic JSX runtime, which expects React on the global.
 beforeEach(() => vi.stubGlobal("React", React));
 
@@ -56,7 +59,11 @@ function buildPermission(
   };
 }
 
-function mountCard(question: Record<string, unknown>, following: Record<string, unknown>[] = []) {
+function mountCard(
+  question: Record<string, unknown>,
+  following: Record<string, unknown>[] = [],
+  client?: React.ComponentProps<typeof QuestionFormCard>["client"],
+) {
   const onRespond = vi.fn<(response: AgentPermissionResponse) => void>();
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -64,6 +71,7 @@ function mountCard(question: Record<string, unknown>, following: Record<string, 
   act(() =>
     root.render(
       <QuestionFormCard
+        client={client}
         permission={buildPermission(question, following)}
         onRespond={onRespond}
         isResponding={false}
@@ -187,5 +195,37 @@ describe("QuestionFormCard explicit navigation", () => {
       "true",
     );
     expect(card.onRespond).not.toHaveBeenCalled();
+  });
+});
+
+it("uploads a question attachment and includes its host reference with the answer", async () => {
+  const upload = {
+    type: "uploaded_file" as const,
+    id: "uploaded",
+    fileName: "notes.txt",
+    path: "/daemon/uploads/uploaded/notes.txt",
+    mimeType: "text/plain",
+    size: 1,
+  };
+  filePicker.pickFiles.mockResolvedValueOnce([
+    {
+      fileName: upload.fileName,
+      mimeType: upload.mimeType,
+      readBytes: async () => new Uint8Array([65]),
+    },
+  ]);
+  const uploadFile = vi
+    .fn()
+    .mockResolvedValue({ requestId: "upload-1", file: upload, error: null });
+  const card = mountCard({ ...singleSelectQuestion, allowAttachments: true }, [], { uploadFile });
+  card.type("Please use this reference.");
+  await act(async () => card.view.getByRole("button", { name: "Upload file" }).click());
+  card.submit();
+  expect(card.submittedAnswers()).toEqual({
+    Provider:
+      'Please use this reference.\nAttachment notes.txt: "/daemon/uploads/uploaded/notes.txt"',
+  });
+  expect(card.onRespond.mock.calls[0]?.[0]).toMatchObject({
+    updatedInput: { questionUploads: [{ id: upload.id, path: upload.path }] },
   });
 });
