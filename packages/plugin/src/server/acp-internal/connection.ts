@@ -677,9 +677,14 @@ interface ChildMonitor {
   deadline: number;
 }
 
-interface AcpToolCallState {
+interface AcpToolCallPresentation {
   source: AcpToolCallSnapshot;
   presentation: AcpToolCallSnapshot;
+}
+
+interface AcpToolCallState extends AcpToolCallPresentation {
+  /** False when `includeToolCall` kept the call out of the timeline; it still backs permissions. */
+  included: boolean;
 }
 
 class AcpRuntime {
@@ -2154,13 +2159,6 @@ class AcpRuntime {
       return;
     }
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-      if (update.sessionUpdate === "tool_call") {
-        this.fallbackChunkIds.clear();
-        if (update.status === "pending" || update.status === "in_progress") {
-          this.startAutonomousTurn(wireSeq);
-        }
-      }
-      this.recordLastAssistantMessage(undefined);
       this.reduceToolCall(update, wireSeq);
       return;
     }
@@ -2434,6 +2432,7 @@ class AcpRuntime {
     const preserve = options?.preserveQualifyingOpenTools === true;
     for (const [id, tool] of this.toolCalls) {
       const snapshot = tool.presentation;
+      if (!tool.included) continue;
       if (snapshot.status !== "pending" && snapshot.status !== "in_progress") continue;
       if (preserve && this.liveOpenToolIds.has(id) && this.toolKeepsTurnOpen(snapshot)) continue;
       this.liveOpenToolIds.delete(id);
@@ -2445,6 +2444,7 @@ class AcpRuntime {
       this.toolCalls.set(id, {
         source: { ...tool.source, status: completed.status },
         presentation: completed,
+        included: true,
       });
       const item = this.toolPresentationItem(snapshot);
       if (item?.type === "tool_call")
@@ -2473,7 +2473,7 @@ class AcpRuntime {
   }
 
   /** Merges an update into the call's earlier updates and runs it through the transformers. */
-  private presentToolCall(update: ToolCall | ToolCallUpdate): AcpToolCallState {
+  private presentToolCall(update: ToolCall | ToolCallUpdate): AcpToolCallPresentation {
     const tool = this.toolCalls.get(update.toolCallId);
     const source = mergeToolCallSnapshot(update, tool?.source);
     const context = {
@@ -2658,8 +2658,17 @@ class AcpRuntime {
       this.liveOpenToolIds.has(current.id) &&
       this.toolKeepsTurnOpen(current);
     const { source, presentation: snapshot } = this.presentToolCall(update);
-    this.toolCalls.set(snapshot.id, { source, presentation: snapshot });
+    const included = tool?.included ?? this.includesToolCall(snapshot);
+    this.toolCalls.set(snapshot.id, { source, presentation: snapshot, included });
+    if (!included) return;
     this.monitorChildWork(snapshot);
+    if (update.sessionUpdate === "tool_call") {
+      this.fallbackChunkIds.clear();
+      if (update.status === "pending" || update.status === "in_progress") {
+        this.startAutonomousTurn(wireSeq);
+      }
+    }
+    this.recordLastAssistantMessage(undefined);
     const isOpen = snapshot.status === "pending" || snapshot.status === "in_progress";
     if (this.replayWindow === null) {
       if (isOpen) this.liveOpenToolIds.add(snapshot.id);
@@ -2675,6 +2684,10 @@ class AcpRuntime {
     const isOpenQualifying =
       this.liveOpenToolIds.has(snapshot.id) && this.toolKeepsTurnOpen(snapshot);
     this.noteDeferredToolTransition(wasOpenQualifying, isOpenQualifying, isOpen, snapshot, wireSeq);
+  }
+
+  private includesToolCall(snapshot: AcpToolCallSnapshot): boolean {
+    return this.options.options.acpOptions?.includeToolCall?.(snapshot) ?? true;
   }
 
   private vendorNotification(method: string, params: unknown): void {

@@ -199,7 +199,11 @@ import {
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
-import { buildAgentPrompt, resolveAgentPrompt } from "./agent/prompt-attachments.js";
+import {
+  buildAgentPrompt,
+  resolveAgentPrompt,
+  type ResolvedAgentPrompt,
+} from "./agent/prompt-attachments.js";
 import type { StructuredGenerationDaemonConfig } from "./agent/structured-generation-providers.js";
 import {
   getAgentStreamEventTurnId,
@@ -709,6 +713,10 @@ export interface SessionOptions {
   daemonRuntimeConfig?: DaemonRuntimeConfig;
   getSourceLocalEndpoint?: (source: object) => string | undefined;
   getWebSocketRuntimeMetrics?: () => DaemonWebSocketRuntimeDiagnosticSnapshot | null;
+  listConnectedClients?: (options?: {
+    includeInternal?: boolean;
+  }) => import("@getpaseo/protocol/messages").DaemonClientsSnapshot;
+  observeConnectedClients?: (listener: () => void) => () => void;
 }
 
 export type SessionLifecycleIntent =
@@ -1387,6 +1395,8 @@ export class Session {
       daemonVersion,
       daemonRuntimeConfig,
       getWebSocketRuntimeMetrics,
+      listConnectedClients: options.listConnectedClients,
+      observeConnectedClients: options.observeConnectedClients,
       getObservationMetrics: () => ({
         Registrations: this.delivery.registrationCount,
         "Source registrations": this.delivery.sourceRegistrationCount(),
@@ -3735,6 +3745,8 @@ export class Session {
           msg,
           source && this.getSourceLocalEndpoint?.(source),
         );
+      case "daemon.clients.list.request":
+        return this.daemonSession.handleListClientsRequest(msg, this.delivery);
       case "daemon.get_pairing_offer.request":
         return this.daemonSession.handleGetPairingOfferRequest(msg);
       case "daemon.config.reload.request":
@@ -5238,6 +5250,15 @@ export class Session {
         throw new Error("Session is not authorized to create an agent");
       }
       const agentInput = request.agent;
+      const preResolvedAgentPrompt = agentInput
+        ? await resolveAgentPrompt({
+            paseoHome: this.paseoHome,
+            text: agentInput.initialPrompt?.trim() ?? "",
+            images: agentInput.images,
+            attachments: agentInput.attachments,
+            logger: this.sessionLogger,
+          })
+        : undefined;
       const creation = await this.creationService.create(
         {
           kind: "workspace",
@@ -5294,6 +5315,7 @@ export class Session {
                   },
                   id,
                   onReady,
+                  preResolvedAgentPrompt,
                 );
               }
             : undefined,
@@ -5406,6 +5428,7 @@ export class Session {
     msg: CreateAgentRequestMessage,
     agentId?: string,
     onAgentReady?: (agent: AgentSnapshotPayload) => Promise<void>,
+    preResolvedPrompt?: ResolvedAgentPrompt,
   ): Promise<CreatedAgent> {
     const {
       config,
@@ -5436,6 +5459,16 @@ export class Session {
       }
       this.validatePublicAgentWorkspaceIntent(msg);
       const trimmedPrompt = initialPrompt?.trim();
+      // Reject attachments before provisioning a workspace or worktree.
+      const resolvedPrompt =
+        preResolvedPrompt ??
+        (await resolveAgentPrompt({
+          paseoHome: this.paseoHome,
+          text: trimmedPrompt ?? "",
+          images,
+          attachments,
+          logger: this.sessionLogger,
+        }));
       const { provisionalTitle } = resolveCreateAgentTitles({
         configTitle: config.title,
         initialPrompt: trimmedPrompt,
@@ -5490,6 +5523,7 @@ export class Session {
           outputSchema,
           images,
           attachments,
+          resolvedPrompt,
           labels: resolvedIntent.intent.labels,
           metadata: msg.metadata,
           env,
@@ -6775,6 +6809,14 @@ export class Session {
       return { ok: true, agentId: trimmed };
     }
 
+    // A complete agent ID names one agent. When none has it, no prefix or
+    // title answers for it, so a command never acts on a different agent.
+    if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
+      const record = await this.agentStorage.get(trimmed);
+      if (record && !record.internal) return { ok: true, agentId: trimmed };
+      return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
+    }
+
     // Explicit identifier resolution admits archived agents by ID prefix.
     const stored = await this.agentStorage.listAll();
     const storedRecords = stored.filter((record) => !record.internal);
@@ -6788,12 +6830,6 @@ export class Session {
 
     if (knownIds.has(trimmed)) {
       return { ok: true, agentId: trimmed };
-    }
-
-    // A complete agent ID names one agent. When none has it, no prefix or
-    // title answers for it, so a command never acts on a different agent.
-    if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
-      return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
     }
 
     const prefixMatches = Array.from(knownIds).filter((id) => id.startsWith(trimmed));
@@ -10490,6 +10526,7 @@ export class Session {
         text: msg.text,
         images: msg.images,
         attachments: msg.attachments,
+        logger: this.sessionLogger,
       });
       const providerSwitch: QueuedProviderSwitch = {
         provider: msg.provider,
@@ -10700,6 +10737,7 @@ export class Session {
         text: msg.text,
         images: msg.images,
         attachments: effectiveAttachments,
+        logger: this.sessionLogger,
       });
       this.sessionLogger.trace(
         {

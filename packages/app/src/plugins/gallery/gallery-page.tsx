@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { PluginListing } from "@getpaseo/protocol/plugin-registry";
+import { preloadMarkdownParser } from "@/components/markdown/parser-ready";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
@@ -33,6 +34,9 @@ export function PluginGalleryPage({ serverId }: { serverId: string }) {
   const supported = useHostFeature(serverId, "pluginManagement");
   // COMPAT(pluginSourceInstallation): added in v0.8.0; remove gate after 2027-03-16.
   const sourceInstallSupported = useHostFeature(serverId, "pluginSourceInstallation");
+  useEffect(() => {
+    preloadMarkdownParser();
+  }, []);
   useInstalledPlugins();
   const plugins = useLivePluginList(serverId);
   const directory = usePluginDirectory(serverId);

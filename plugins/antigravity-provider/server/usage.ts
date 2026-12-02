@@ -18,6 +18,8 @@ import { readProfileUsage } from "./session-records.js";
 const input = z.object({ launch: z.string() }).strict();
 const response = z.object({
   status: z.string(),
+  error: z.string().optional(),
+  response: z.string().optional(),
   command: z
     .object({
       name: z.literal("usage"),
@@ -88,6 +90,17 @@ function windowDurationSeconds(window: string): number | undefined {
   }
 }
 
+// agy reports the Unix epoch as the reset time of a window nobody has used yet.
+function resetTime(value: string | null | undefined): string | null {
+  if (!value || Date.parse(value) <= 0) return null;
+  return value;
+}
+
+// agy has no subscription quota to report when it signs in with an API key.
+function isApiKeySignIn(message: string): boolean {
+  return /GEMINI_API_KEY|api[ _-]?key/i.test(message);
+}
+
 function formatGroupLabel(name: string): string {
   return name
     .trim()
@@ -140,7 +153,9 @@ export class Usage {
       icon: "icon.svg",
       input,
       provider: "antigravity",
-      manual: true,
+      // Each `agy -p /usage` refreshes the quota on Google's backend, and Google publishes no safe
+      // polling interval. Google's CLI maintainers ask callers to run it only when the user asks.
+      refresh: "manual",
       discover: async (scope) => {
         if (scope.kind === "session" && scope.provider !== "antigravity") return [];
         if (!scope.launch) return [];
@@ -160,7 +175,16 @@ export class Usage {
         if (!launch) throw new Error("Antigravity launch no longer exists");
         const details = await readProfileUsage(launch).catch(() => []);
         try {
-          const windows = await fetchQuotaWindows(launch);
+          const outcome = await fetchQuotaWindows(launch);
+          if (outcome.kind === "api_key") {
+            if (details.length > 0) return { status: "available", windows: [], details };
+            return unavailable({
+              kind: "no_quota",
+              detail:
+                "Antigravity reports quota only for Google sign-in. API key billing has no subscription quota.",
+            });
+          }
+          const windows = outcome.windows;
           if (windows.length === 0 && details.length === 0)
             return unavailable({ kind: "no_quota", detail: "No usage quota reported by agy" });
           return { status: "available", windows, ...(details.length ? { details } : {}) };
@@ -189,16 +213,21 @@ async function fetchQuotaWindows(launch: ProviderLaunch) {
     throw new Error("Antigravity did not return JSON usage data. Check the installed CLI version.");
   }
   const parsed = response.safeParse(output);
-  if (!parsed.success || parsed.data.status !== "SUCCESS") {
+  if (!parsed.success) {
     throw new Error(
       "Antigravity could not report usage. Check the CLI version and sign-in for this profile.",
     );
   }
   const data = parsed.data;
+  if (data.status !== "SUCCESS") {
+    const message = data.error || data.response || `agy usage returned ${data.status}`;
+    if (isApiKeySignIn(message)) return { kind: "api_key" as const };
+    throw new Error(message);
+  }
   if (!data.command) throw new Error("agy did not return usage data");
   const groups = data.command.data.groups;
   const includeGroup = groups.length > 1;
-  return groups.flatMap((group) => {
+  const windows = groups.flatMap((group) => {
     const groupLabel = formatGroupLabel(group.name);
     return group.buckets.flatMap((bucket) => {
       if (!bucket.disabled && bucket.remaining_fraction == null) return [];
@@ -220,10 +249,11 @@ async function fetchQuotaWindows(launch: ProviderLaunch) {
           summary: !bucket.disabled && bucket.window === "weekly",
           utilizationPct: used,
           durationSeconds: windowDurationSeconds(bucket.window),
-          resetsAt: bucket.disabled ? null : bucket.reset_time,
+          resetsAt: bucket.disabled ? null : resetTime(bucket.reset_time),
           tone: used === null ? "default" : toneFromUsedPct(used),
         }),
       ];
     });
   });
+  return { kind: "windows" as const, windows };
 }

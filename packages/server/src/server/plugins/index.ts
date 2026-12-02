@@ -842,10 +842,10 @@ export class PluginService {
           id: source.id,
           label: source.label,
           icon: source.icon,
+          refresh: source.refresh,
           providers: source.providers ?? (source.provider ? [source.provider] : undefined),
-          manual: source.manual,
           discover: async (scope) => {
-            if (scope.kind === "global" && source.manual && source.provider) {
+            if (scope.kind === "global" && source.refresh === "manual" && source.provider) {
               const launches = await this.dependencies.usageAgents?.resolveLaunches?.(
                 source.provider,
               );
