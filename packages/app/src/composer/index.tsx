@@ -205,6 +205,7 @@ import { ForgeBrandIcon } from "@/git/forge-icon";
 import { useComposerForgeAutoAttach } from "./forge-auto-attach";
 import { readClipboardImage } from "./clipboard-image";
 import { normalizeNativePastedImages, type NativePastedFile } from "./native-pasted-image";
+import { createLongPasteTextFile } from "./long-paste-attachment";
 import { PluginResourceAttachmentPill, usePluginAttachmentPicker } from "@/plugins";
 import { resolveClientSlashCommand, type ClientSlashCommand } from "@/client-slash-commands";
 import {
@@ -2164,6 +2165,23 @@ function ComposerContentImpl({
     [addFiles, client, t],
   );
 
+  const handlePasteLongText = useCallback(
+    (text: string) => {
+      const existingNames: string[] = [];
+      for (const attachment of selectedAttachments) {
+        if (attachment.kind === "file" && attachment.attachment.fileName) {
+          existingNames.push(attachment.attachment.fileName);
+        }
+      }
+      for (const pending of pendingFiles) {
+        existingNames.push(pending.file.fileName);
+      }
+      const file = createLongPasteTextFile(text, existingNames);
+      void uploadSelectedFiles([file]);
+    },
+    [pendingFiles, selectedAttachments, uploadSelectedFiles],
+  );
+
   const handlePickFile = useCallback(async () => {
     if (!client) {
       toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
@@ -2890,6 +2908,11 @@ function ComposerContentImpl({
         onAttachButtonRef={handleAttachButtonRef}
         onAddImages={addImages}
         onPasteImages={handleNativePasteImages}
+        onPasteLongText={
+          isConnected && client && !isShellDraft && inputMode === "chat" && !readOnly
+            ? handlePasteLongText
+            : undefined
+        }
         client={client}
         isReadyForDictation={isDictationReady}
         placeholder={isShellDraft ? t("agentShell.placeholder") : messagePlaceholder}

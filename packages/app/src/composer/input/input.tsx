@@ -89,6 +89,10 @@ import { useComposerHeight } from "./height";
 import { ComposerInputPresentation } from "./presentation";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { pasteLinkedClipboardText } from "@/composer/pasted-text";
+import {
+  extractNativeLongPasteInsertion,
+  shouldAttachLongPastedText,
+} from "@/composer/long-paste-attachment";
 import type { NativePastedFile } from "@/composer/native-pasted-image";
 import {
   EditingTextInput,
@@ -174,6 +178,7 @@ export interface MessageInputProps {
   onAttachButtonRef?: (node: View | null) => void;
   onAddImages?: (images: ImageAttachment[]) => void;
   onPasteImages?: (files: readonly NativePastedFile[]) => void;
+  onPasteLongText?: (text: string) => void;
   client: DaemonClient | null;
   /** Dictation start gate from host runtime (socket connected + directory ready). */
   isReadyForDictation?: boolean;
@@ -524,6 +529,7 @@ interface PasteEffectArgs {
   isDictating: boolean;
   isRealtimeVoiceForCurrentAgent: boolean;
   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
+  onPasteLongText: ((text: string) => void) | undefined;
 }
 
 function usePasteEffect(args: PasteEffectArgs): void {
@@ -534,6 +540,7 @@ function usePasteEffect(args: PasteEffectArgs): void {
     isDictating,
     isRealtimeVoiceForCurrentAgent,
     onAddImages,
+    onPasteLongText,
   } = args;
 
   useEffect(() => {
@@ -547,6 +554,12 @@ function usePasteEffect(args: PasteEffectArgs): void {
 
       const imageFiles = collectImageFilesFromClipboardData(event.clipboardData);
       if (imageFiles.length === 0) {
+        const plainText = event.clipboardData?.getData("text/plain") ?? "";
+        if (isConnected && onPasteLongText && shouldAttachLongPastedText(plainText)) {
+          event.preventDefault();
+          onPasteLongText(plainText);
+          return;
+        }
         if (pasteLinkedClipboardText(textarea, event.clipboardData)) event.preventDefault();
         return;
       }
@@ -570,7 +583,15 @@ function usePasteEffect(args: PasteEffectArgs): void {
       disposed = true;
       textarea.removeEventListener?.("paste", handlePaste);
     };
-  }, [disabled, textarea, isConnected, isDictating, isRealtimeVoiceForCurrentAgent, onAddImages]);
+  }, [
+    disabled,
+    textarea,
+    isConnected,
+    isDictating,
+    isRealtimeVoiceForCurrentAgent,
+    onAddImages,
+    onPasteLongText,
+  ]);
 }
 
 function useAutoFocusOnWebEffect(
@@ -1192,6 +1213,7 @@ interface ResolvedMessageInputProps {
   onAttachButtonRef: ((node: View | null) => void) | undefined;
   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
   onPasteImages: ((files: readonly NativePastedFile[]) => void) | undefined;
+  onPasteLongText: ((text: string) => void) | undefined;
   client: DaemonClient | null;
   isReadyForDictation: boolean | undefined;
   placeholder: string | undefined;
@@ -1240,6 +1262,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     onAttachButtonRef: props.onAttachButtonRef,
     onAddImages: props.onAddImages,
     onPasteImages: props.onPasteImages,
+    onPasteLongText: props.onPasteLongText,
     client: props.client,
     isReadyForDictation: props.isReadyForDictation,
     placeholder: props.placeholder,
@@ -1322,6 +1345,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       onAttachButtonRef,
       onAddImages,
       onPasteImages,
+      onPasteLongText,
       client,
       isReadyForDictation,
       placeholder,
@@ -1874,6 +1898,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       isDictating,
       isRealtimeVoiceForCurrentAgent,
       onAddImages,
+      onPasteLongText,
     });
 
     const handleSelectionChange = useCallback(
@@ -1984,12 +2009,37 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const handleInputChange = useCallback(
       (nextValue: string) => {
+        if (
+          isNative &&
+          isConnected &&
+          !disabled &&
+          !isDictating &&
+          !isRealtimeVoiceForCurrentAgent &&
+          onPasteLongText
+        ) {
+          const longPaste = extractNativeLongPasteInsertion(valueRef.current, nextValue);
+          if (longPaste) {
+            textInputRef.current?.replaceText(longPaste.restoredText, selectionRef.current);
+            updateComposerHeightForText?.(nextValue, longPaste.restoredText);
+            onPasteLongText(longPaste.pastedText);
+            return;
+          }
+        }
         updateComposerHeightForText?.(valueRef.current, nextValue);
         valueRef.current = nextValue;
         updateLiveTextPresence(nextValue);
         onChangeText(nextValue);
       },
-      [onChangeText, updateComposerHeightForText, updateLiveTextPresence],
+      [
+        disabled,
+        isConnected,
+        isDictating,
+        isRealtimeVoiceForCurrentAgent,
+        onChangeText,
+        onPasteLongText,
+        updateComposerHeightForText,
+        updateLiveTextPresence,
+      ],
     );
 
     const handleInputFocus = useCallback(() => {
