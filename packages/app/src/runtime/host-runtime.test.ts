@@ -5926,4 +5926,103 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     expect(seenProbes).not.toContainEqual(expect.objectContaining({ endpoint: "metro-host:8081" }));
     expect(store.getHosts()).toHaveLength(0);
   });
+
+  it("resets host trust on host removal and relay identity key replacement", async () => {
+    const resetHosts: string[] = [];
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      onHostTrustReset: (serverId) => resetHosts.push(serverId),
+      deps: {
+        createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
+        connectToDaemon: async ({ host }) => ({
+          client: makeConnectedProbeClient(5) as unknown as DaemonClient,
+          serverId: host.serverId,
+          hostname: host.label ?? null,
+        }),
+        getClientId: async () => "cid_test_trust_reset",
+      },
+    });
+    const offerUrl = (key: string) => {
+      const encoded = Buffer.from(
+        JSON.stringify({
+          v: 2,
+          serverId: "srv_rotated",
+          daemonPublicKeyB64: key,
+          relay: { endpoint: "127.0.0.1:59998", useTls: false },
+        }),
+        "utf8",
+      ).toString("base64url");
+      return `paseo://pair#offer=${encoded}`;
+    };
+
+    const initialImport = store.importConnectionLink(offerUrl("old-daemon-key"), "openProject");
+    await vi.waitFor(() => expect(store.getPendingHostConfirmation()).not.toBeNull());
+    store.answerHostConfirmation(store.getPendingHostConfirmation()!.id, true);
+    await initialImport;
+    expect(resetHosts).toEqual([]);
+
+    const rotatedImport = store.importConnectionLink(offerUrl("new-daemon-key"), "openProject");
+    await vi.waitFor(() => expect(store.getPendingHostConfirmation()?.kind).toBe("keyChanged"));
+    store.answerHostConfirmation(store.getPendingHostConfirmation()!.id, true);
+    await rotatedImport;
+    expect(resetHosts).toEqual(["srv_rotated"]);
+
+    await store.removeHost("srv_rotated");
+    expect(resetHosts).toEqual(["srv_rotated", "srv_rotated"]);
+  });
+
+  it("uses make-before-break when setHostPassword updates an online host so status never flashes offline", async () => {
+    const serverId = "srv_mbb_password";
+    const firstClient = makeConnectedProbeClient(5);
+    const secondClient = new FakeDaemonClient();
+    const connectSecond = new Deferred<void>();
+    secondClient.connect = async () => {
+      await connectSecond.promise;
+      secondClient.setConnectionState({ status: "connected" });
+    };
+    let createCount = 0;
+
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      deps: {
+        createClient: () => {
+          createCount += 1;
+          return secondClient as unknown as DaemonClient;
+        },
+        connectToDaemon: async () => ({
+          client: firstClient as unknown as DaemonClient,
+          serverId,
+          hostname: null,
+        }),
+        getClientId: async () => "cid_mbb_password",
+      },
+    });
+
+    await store.upsertDirectConnection({ serverId, endpoint: "127.0.0.1:6767" });
+    await waitForHostOnline(store, serverId);
+
+    const observedStatuses: string[] = [];
+    const unsubscribe = store.subscribe(serverId, () => {
+      const status = store.getSnapshot(serverId)?.connectionStatus;
+      if (status) observedStatuses.push(status);
+    });
+
+    const updatePromise = store.setHostPassword(serverId, "new-secret-123");
+    // While replacement client is still connecting, host must stay online with zero flash.
+    await vi.waitFor(() => expect(createCount).toBe(1));
+    expect(store.getSnapshot(serverId)?.connectionStatus).toBe("online");
+    expect(observedStatuses.every((status) => status === "online")).toBe(true);
+
+    connectSecond.resolve();
+    await updatePromise;
+    unsubscribe();
+
+    expect(store.getSnapshot(serverId)?.connectionStatus).toBe("online");
+    expect(observedStatuses.every((status) => status === "online")).toBe(true);
+    expect(store.getHosts().find((item) => item.serverId === serverId)?.password).toBe(
+      "new-secret-123",
+    );
+
+    store.syncHosts([]);
+  });
 });

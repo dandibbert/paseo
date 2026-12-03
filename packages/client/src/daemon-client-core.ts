@@ -141,6 +141,7 @@ import type {
   DaemonTailscaleSetResponse,
   DaemonGetPairingOfferResponse,
   DaemonConfigReloadResponse,
+  DaemonAuthPasswordSetResponse,
   DiagnosticsResponse,
   AgentRewindResponseMessage,
   AgentProviderSwitchRequest,
@@ -266,6 +267,8 @@ const PROJECT_GITHUB_CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 interface ImportAgentInputBase {
   cwd?: string;
   workspaceId?: string;
+  /** Import into a fresh workspace for `cwd` instead of the workspace already open there. */
+  newWorkspace?: boolean;
   labels?: Record<string, string>;
   antigravityTranscript?: Extract<
     SessionInboundMessage,
@@ -1238,7 +1241,7 @@ export class DaemonConnectionError extends Error {
   }
 }
 
-class DaemonRpcError extends Error {
+export class DaemonRpcError extends Error {
   readonly requestId: string;
   readonly requestType?: string;
   readonly code?: string;
@@ -4209,6 +4212,7 @@ export class DaemonClientCore {
         : { provider: input.provider, sessionId: input.sessionId }),
       ...(input.cwd ? { cwd: input.cwd } : {}),
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      ...(input.newWorkspace ? { newWorkspace: true } : {}),
       ...(input.labels && Object.keys(input.labels).length > 0 ? { labels: input.labels } : {}),
       ...(input.antigravityTranscript
         ? { antigravityTranscript: input.antigravityTranscript }
@@ -6896,6 +6900,21 @@ export class DaemonClientCore {
     });
   }
 
+  async setDaemonPassword(
+    input: { password: string | null; currentPassword?: string },
+    requestId?: string,
+  ): Promise<DaemonAuthPasswordSetResponse["payload"]> {
+    this.requireDaemonPasswordManagementSupport();
+    return this.sendNamespacedCorrelatedSessionRequest<"daemon.auth.password.set.response">({
+      requestId,
+      message: {
+        type: "daemon.auth.password.set.request",
+        password: input.password,
+        ...(input.currentPassword !== undefined ? { currentPassword: input.currentPassword } : {}),
+      },
+    });
+  }
+
   async connectHub(
     hubUrl: string,
     token: string,
@@ -8602,6 +8621,13 @@ export class DaemonClientCore {
     // COMPAT(daemonConfigReload): added in v0.4.0, remove gate after 2027-02-14.
     if (this.lastServerInfoMessage?.features?.daemonConfigReload !== true) {
       throw new Error("Update the host to reload daemon configuration.");
+    }
+  }
+
+  private requireDaemonPasswordManagementSupport(): void {
+    // COMPAT(daemonPasswordManagement): added in v0.19.x, remove gate after 2027-06-15.
+    if (this.lastServerInfoMessage?.features?.daemonPasswordManagement !== true) {
+      throw new Error("Update the host to manage the daemon password.");
     }
   }
 

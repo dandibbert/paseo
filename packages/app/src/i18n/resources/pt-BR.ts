@@ -2138,6 +2138,57 @@ export const ptBR: TranslationResources = {
         "Este dispositivo está conectado pelo Tailscale e perderá a conexão com o host.",
       confirmAction: "Desativar",
     },
+    access: {
+      title: "Acesso",
+      passwordLabel: "Senha",
+      passwordNotSetSummary: "Não definida",
+      passwordNotSetHint: "Qualquer pessoa com um link de pareamento pode conectar",
+      passwordSetSummary: "Definida",
+      passwordSetHint: "Obrigatória para conexões remotas",
+      passwordEnvSummary: "Definida pelo ambiente",
+      passwordEnvHint: "Controlada por PASEO_PASSWORD neste host",
+    },
+    password: {
+      setTitle: "Definir senha",
+      changeTitle: "Alterar senha",
+      removeTitle: "Remover senha",
+      setAction: "Definir senha",
+      setting: "Definindo...",
+      saveAction: "Salvar senha",
+      saving: "Salvando...",
+      removeAction: "Remover senha",
+      removing: "Removendo...",
+      show: "Mostrar senha",
+      hide: "Ocultar senha",
+      setInfo:
+        "Outros dispositivos remotos desconectam imediatamente e precisarão desta senha. Este dispositivo permanece conectado.",
+      changeInfo:
+        "Outros dispositivos remotos desconectam imediatamente e precisarão da nova senha. Este dispositivo permanece conectado.",
+      removeWarning:
+        "Qualquer pessoa com um link de pareamento ou acesso à rede poderá conectar sem senha.",
+      fields: {
+        current: "Senha atual",
+        new: "Nova senha",
+        confirm: "Confirmar senha",
+        confirmNew: "Confirmar nova senha",
+      },
+      errors: {
+        currentRequired: "Digite a senha atual.",
+        currentIncorrect: "A senha atual está incorreta.",
+        tooShort: "Use pelo menos 8 caracteres.",
+        tooLong: "A senha deve ter 72 bytes ou menos.",
+        mismatch: "As senhas não coincidem.",
+      },
+      toast: {
+        set: "Senha definida.",
+        setDisconnectedOne: "Senha definida. 1 outro dispositivo desconectado.",
+        setDisconnectedOther: "Senha definida. {{count}} outros dispositivos desconectados.",
+        updated: "Senha atualizada.",
+        updatedDisconnectedOne: "Senha atualizada. 1 outro dispositivo desconectado.",
+        updatedDisconnectedOther: "Senha atualizada. {{count}} outros dispositivos desconectados.",
+        removed: "Senha removida.",
+      },
+    },
     connected: {
       title: "Clientes conectados",
       thisDevice: "Este dispositivo",
@@ -2370,6 +2421,8 @@ export const ptBR: TranslationResources = {
       hint: "Escaneie este QR code com o Paseo no seu celular ou copie o link abaixo.",
       securityWarning:
         "Trate este link de pareamento como uma senha. Qualquer pessoa com o link pode acessar este daemon.",
+      passwordProtected:
+        "Senha obrigatória. Os dispositivos que escanearem este código precisarão inserir a senha deste host.",
       qrUnavailable: "QR code indisponível.",
       qrAccessibility: "Código QR de pareamento",
       retry: "Tentar novamente",
@@ -2956,9 +3009,18 @@ export const ptBR: TranslationResources = {
       title: "Geral",
       sending: "Envio",
       setup: {
-        label: "Configuração inicial",
-        description: "Rever aparência, provedores, projetos e pareamento do celular",
-        action: "Mostrar configuração novamente",
+        label: "Configuração",
+        description: "Abrir o guia de boas-vindas novamente",
+        action: "Mostrar",
+      },
+      pluginExecutionBypass: {
+        label: "Executar plugins sem perguntar",
+        description:
+          "Qualquer host conectado pode executar código de plugin no Paseo e acessar seus outros hosts",
+        confirmTitle: "Executar plugins sem perguntar?",
+        confirmMessage:
+          "Qualquer host conectado pode executar código de plugin no Paseo e acessar seus outros hosts conectados. Ative esta opção apenas se você confia em todos os hosts aos quais se conecta.",
+        confirmAction: "Ativar",
       },
       browserData: {
         title: "Dados do navegador",

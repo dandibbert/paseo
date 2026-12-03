@@ -371,7 +371,7 @@ test("PR routing declares stable behavior ownership", () => {
       "packages/react-native-enriched-markdown/**",
     ],
     relay: ["packages/relay/**"],
-    cli: ["packages/cli/**", "packages/server/**", "plugins/**"],
+    cli: ["packages/cli/**", "packages/server/**", "packages/plugin/**", "plugins/**"],
     headless: [
       ".github/ci-paths.yml",
       ".github/workflows/headless-linux.yml",

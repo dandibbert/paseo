@@ -1,5 +1,5 @@
 import type { WorkspaceSort } from "@/projects/workspace-structure";
-import { useHostFeatureMap } from "@/runtime/host-features";
+import { useHostFeatureAvailabilityMap, useHostFeatureMap } from "@/runtime/host-features";
 import { onlineHostsSupport } from "@/components/sidebar/sidebar-order";
 import { useCallback, useEffect, useMemo } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
@@ -151,11 +151,12 @@ export function useSidebarWorkspacesList(options?: {
 
   const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
   const groupMode = useSidebarViewStore((state) => state.groupMode);
-  const sortSupport = useHostFeatureMap(directoryServerIds, "workspaceSortTimes");
+  const sortSupport = useHostFeatureAvailabilityMap(directoryServerIds, "workspaceSortTimes");
+  // Cached workspaces are visible before their host sends server info.
+  const workspaceSortSupported = ![...sortSupport.values()].includes(false);
   const activitySupport = useHostFeatureMap(directoryServerIds, "workspaceActivity");
   const connectionStatuses = useHostRuntimeConnectionStatuses(directoryServerIds);
   const workspaceActivitySupported = onlineHostsSupport(activitySupport, connectionStatuses);
-  const workspaceSortSupported = onlineHostsSupport(sortSupport, connectionStatuses);
   const sort =
     groupMode !== "status" &&
     (workspaceSort === "manual" ||

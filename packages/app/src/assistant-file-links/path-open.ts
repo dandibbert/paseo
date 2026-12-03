@@ -4,6 +4,7 @@ import {
   type WorkspaceFileLocation,
   type OpenFileDisposition,
 } from "@/workspace/file-open";
+import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import { isAbsolutePath } from "@/utils/path";
 import { resolveMissingNestedRelativeFile, type GetDirectorySuggestions } from "./resolver";
 
@@ -26,7 +27,7 @@ function isOutsideWorkspacePath(pathValue: string): boolean {
   return isAbsolutePath(pathValue) || pathValue === "~" || pathValue.startsWith("~/");
 }
 
-/** Resolve workspace folders from filesystem facts, including names that contain dots. */
+/** Resolve folders from filesystem facts, including names that contain dots. */
 export async function resolveInlinePathOpen(input: PathOpenInput): Promise<PathOpenTarget> {
   if (!input.file) {
     return isOutsideWorkspacePath(input.directory)
@@ -36,25 +37,23 @@ export async function resolveInlinePathOpen(input: PathOpenInput): Promise<PathO
   if (input.lineStart !== undefined || !input.client) {
     return { kind: "file" };
   }
-  // Agents usually write absolute paths. One outside the workspace is a folder when the host
-  // can list it; it opens in the file manager, which can show any folder.
-  if (isAbsolutePath(input.file)) {
-    try {
-      await input.client.listDirectory(input.file, ".");
-    } catch {
-      return { kind: "file" };
-    }
-    return { kind: "outsideDirectory", directoryPath: input.file };
-  }
-  if (!input.workspaceRoot.trim()) {
+  const outside = isOutsideWorkspacePath(input.file);
+  if (!outside && !input.workspaceRoot.trim()) {
     return { kind: "file" };
   }
+  const probe = outside
+    ? resolveFilePreviewReadTarget({ path: input.file, workspaceRoot: input.workspaceRoot })
+    : { cwd: input.workspaceRoot, path: input.file };
+  if (!probe) return { kind: "file" };
   try {
-    await input.client.listDirectory(input.workspaceRoot, input.file);
+    await input.client.listDirectory(probe.cwd, probe.path);
   } catch {
     return { kind: "file" };
   }
-  return { kind: "directory", directoryPath: input.file };
+  return {
+    kind: outside ? "outsideDirectory" : "directory",
+    directoryPath: input.file,
+  };
 }
 
 export type InlinePathDestination =

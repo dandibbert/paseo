@@ -20,6 +20,8 @@ export interface PluginHookWorkspace {
   cwd: string;
   name: string | null;
   archivedAt: string | null;
+  /** True when the workspace comes from an untrusted source such as a fork change request. */
+  readonly untrusted: boolean;
   /** Data plugins stored on the workspace. Paseo never reads a key. */
   metadata: Record<string, JsonValue>;
 }
@@ -28,6 +30,8 @@ export interface PluginHookWorktree {
   path: string;
   branch: string;
   sourceCheckout: string;
+  /** True when the worktree comes from an untrusted source such as a fork change request. */
+  readonly untrusted: boolean;
 }
 
 /** Resolved creation options before Git fetches refs or chooses a unique branch name. */

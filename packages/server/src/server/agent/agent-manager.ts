@@ -4936,7 +4936,8 @@ export class AgentManager {
       return;
     }
 
-    await this.writeStoredMetadata(agentId, updates);
+    const record = await this.writeStoredMetadata(agentId, updates);
+    if (!record.internal) this.dispatchStoredAgentState(record);
   }
 
   private async runLifecycleMutation<T>(agentId: string, mutation: () => Promise<T>): Promise<T> {
@@ -7808,22 +7809,13 @@ export class AgentManager {
       return false;
     }
 
+    if (
+      !options?.fromHistory &&
+      this.observeLiveStreamEventBeforeCoalesce(agent, event, eventTurnId)
+    ) {
+      return false;
+    }
     if (!options?.fromHistory) {
-      recordLiveWorkspaceActivity(agent, event);
-      if (streamEventRecordsActivity({ event, lifecycle: agent.lifecycle })) {
-        this.touchUpdatedAt(agent);
-      }
-      this.turnTelemetry.observeRawEvent({
-        agentId: agent.id,
-        turnId: eventTurnId,
-        event,
-        model: agent.runtimeInfo?.model ?? agent.config.model,
-      });
-      if (this.agentStreamCoalescer.handle(agent.id, event)) {
-        this.traceCoalescerBuffered(agent, event, eventTurnId);
-        return false;
-      }
-      this.agentStreamCoalescer.flushFor(agent.id);
       // A flushed chunk is committed and published before this event, e.g. a terminal status.
       await this.timeline.settled({ agentId: agent.id });
     }
@@ -7872,6 +7864,29 @@ export class AgentManager {
   }
 
   /** Records a live event's activity and telemetry; true when the coalescer buffered it. */
+  private observeLiveStreamEventBeforeCoalesce(
+    agent: ActiveManagedAgent,
+    event: AgentStreamEvent,
+    eventTurnId: string | undefined,
+  ): boolean {
+    recordLiveWorkspaceActivity(agent, event);
+    if (streamEventRecordsActivity({ event, lifecycle: agent.lifecycle })) {
+      this.touchUpdatedAt(agent);
+    }
+    this.turnTelemetry.observeRawEvent({
+      agentId: agent.id,
+      turnId: eventTurnId,
+      event,
+      model: agent.runtimeInfo?.model ?? agent.config.model,
+    });
+    if (this.agentStreamCoalescer.handle(agent.id, event)) {
+      this.traceCoalescerBuffered(agent, event, eventTurnId);
+      return true;
+    }
+    this.agentStreamCoalescer.flushFor(agent.id);
+    return false;
+  }
+
   private traceHandleStreamEventStart(
     agent: ActiveManagedAgent,
     event: AgentStreamEvent,

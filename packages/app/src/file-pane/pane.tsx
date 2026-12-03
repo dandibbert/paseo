@@ -36,7 +36,6 @@ export function FilePane({
   location: WorkspaceFileLocation;
   navigationRevision: number;
 }) {
-  const { t } = useTranslation();
   const { workspaceId: paneWorkspaceId } = usePaneContext();
   const workspaceId = workspaceIdProp ?? paneWorkspaceId;
   const connectionStatus = useHostRuntimeConnectionStatus(serverId);
@@ -82,29 +81,90 @@ export function FilePane({
     [location.lineEnd, location.lineStart, path],
   );
 
-  let body;
+  return (
+    <FilePaneContent
+      serverId={serverId}
+      workspaceId={workspaceId}
+      root={root}
+      path={path}
+      target={target}
+      targetKey={targetKey}
+      absolutePath={absolutePath}
+      isHostUnavailable={isHostUnavailable}
+      handle={handle}
+      snapshot={snapshot}
+      panel={panel}
+      choice={choice}
+      panelLocation={panelLocation}
+      navigationRevision={navigationRevision}
+      onModifiedChange={setModified}
+    />
+  );
+}
+
+function FilePaneContent({
+  serverId,
+  workspaceId,
+  root,
+  path,
+  target,
+  targetKey,
+  absolutePath,
+  isHostUnavailable,
+  handle,
+  snapshot,
+  panel,
+  choice,
+  panelLocation,
+  navigationRevision,
+  onModifiedChange,
+}: {
+  serverId: string;
+  workspaceId: string | null | undefined;
+  root: string;
+  path: string;
+  target: { cwd: string; path: string; workspaceId: string | null | undefined } | null;
+  targetKey: string | null;
+  absolutePath: string;
+  isHostUnavailable: boolean;
+  handle: ReturnType<typeof useFileHandle>;
+  snapshot: ReturnType<typeof useFileHandleSnapshot>;
+  panel: FilePanel | null;
+  choice: ReturnType<typeof useFilePanelChoice>["choice"];
+  panelLocation: { lineStart?: number; lineEnd?: number; path: string };
+  navigationRevision: number;
+  onModifiedChange: (modified: boolean) => void;
+}) {
+  const { t } = useTranslation();
   if (isHostUnavailable && snapshot.status !== "ready" && target) {
-    body = <Text style={styles.errorText}>{t("workspace.terminal.hostDisconnected")}</Text>;
-  } else if (!handle || snapshot.status === "loading") {
+    return (
+      <FilePaneStatus>
+        <Text style={styles.errorText}>{t("workspace.terminal.hostDisconnected")}</Text>
+      </FilePaneStatus>
+    );
+  }
+  if (!handle || snapshot.status === "loading") {
     return (
       <View style={styles.container} testID="workspace-file-pane">
         <FilePanelLoading />
       </View>
     );
-  } else if (snapshot.status === "missing" || snapshot.status === "error") {
-    body = (
-      <>
+  }
+  if (snapshot.status === "missing" || snapshot.status === "error") {
+    return (
+      <FilePaneStatus>
         <Text style={styles.errorText}>
           {snapshot.status === "error" ? snapshot.error : t("panels.file.notFound")}
         </Text>
         <Button variant="outline" onPress={handle.retry}>
           {t("common.actions.retry")}
         </Button>
-      </>
+      </FilePaneStatus>
     );
-  } else if (!panel) {
-    body = (
-      <>
+  }
+  if (!panel) {
+    return (
+      <FilePaneStatus>
         <Text style={styles.mutedText}>{t("panels.file.binaryPreviewUnavailable")}</Text>
         <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
         <UnpreviewableFileActions
@@ -114,26 +174,28 @@ export function FilePane({
           path={target?.path ?? path}
           absolutePath={absolutePath}
         />
-      </>
-    );
-  } else {
-    return (
-      <View style={styles.container} testID="workspace-file-pane">
-        <FilePanelPicker choice={choice} />
-        <MountedFilePanel
-          key={`${panel.id}:${targetKey}`}
-          panel={panel}
-          file={handle.file}
-          params={panelLocation}
-          revision={navigationRevision}
-          onModifiedChange={setModified}
-        />
-      </View>
+      </FilePaneStatus>
     );
   }
   return (
     <View style={styles.container} testID="workspace-file-pane">
-      <View style={styles.centerState}>{body}</View>
+      <FilePanelPicker choice={choice} />
+      <MountedFilePanel
+        key={`${panel.id}:${targetKey}`}
+        panel={panel}
+        file={handle.file}
+        params={panelLocation}
+        revision={navigationRevision}
+        onModifiedChange={onModifiedChange}
+      />
+    </View>
+  );
+}
+
+function FilePaneStatus({ children }: { children: React.ReactNode }) {
+  return (
+    <View style={styles.container} testID="workspace-file-pane">
+      <View style={styles.centerState}>{children}</View>
     </View>
   );
 }

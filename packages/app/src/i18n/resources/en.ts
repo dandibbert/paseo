@@ -2174,6 +2174,57 @@ export const en = {
         "This device is connected through Tailscale and will lose its connection to the host.",
       confirmAction: "Turn off",
     },
+    access: {
+      title: "Access",
+      passwordLabel: "Password",
+      passwordNotSetSummary: "Not set",
+      passwordNotSetHint: "Anyone with a pairing link can connect",
+      passwordSetSummary: "Set",
+      passwordSetHint: "Required for remote connections",
+      passwordEnvSummary: "Set by environment",
+      passwordEnvHint: "Controlled by PASEO_PASSWORD on this host",
+    },
+    password: {
+      setTitle: "Set password",
+      changeTitle: "Change password",
+      removeTitle: "Remove password",
+      setAction: "Set password",
+      setting: "Setting...",
+      saveAction: "Save password",
+      saving: "Saving...",
+      removeAction: "Remove password",
+      removing: "Removing...",
+      show: "Show password",
+      hide: "Hide password",
+      setInfo:
+        "Other remote devices disconnect immediately and will need this password. This device stays connected.",
+      changeInfo:
+        "Other remote devices disconnect immediately and will need the new password. This device stays connected.",
+      removeWarning:
+        "Anyone with a pairing link or network access will be able to connect without a password.",
+      fields: {
+        current: "Current password",
+        new: "New password",
+        confirm: "Confirm password",
+        confirmNew: "Confirm new password",
+      },
+      errors: {
+        currentRequired: "Enter the current password.",
+        currentIncorrect: "Current password is incorrect.",
+        tooShort: "Use at least 8 characters.",
+        tooLong: "Password must be 72 bytes or fewer.",
+        mismatch: "Passwords do not match.",
+      },
+      toast: {
+        set: "Password set.",
+        setDisconnectedOne: "Password set. Disconnected 1 other device.",
+        setDisconnectedOther: "Password set. Disconnected {{count}} other devices.",
+        updated: "Password updated.",
+        updatedDisconnectedOne: "Password updated. Disconnected 1 other device.",
+        updatedDisconnectedOther: "Password updated. Disconnected {{count}} other devices.",
+        removed: "Password removed.",
+      },
+    },
     connected: {
       title: "Connected clients",
       thisDevice: "This device",
@@ -2404,6 +2455,8 @@ export const en = {
       hint: "Scan this QR code with Paseo on your phone, or copy the link below.",
       securityWarning:
         "Treat this pairing link like a password. Anyone with it can access this daemon.",
+      passwordProtected:
+        "Password required. Devices scanning this code will enter this host's password.",
       qrUnavailable: "QR code unavailable.",
       qrAccessibility: "Pairing QR code",
       retry: "Retry",
@@ -2950,6 +3003,24 @@ export const en = {
         unavailable: "This plugin settings screen is unavailable.",
         backToPlugins: "Back to plugins",
       },
+      clientExecution: {
+        promptTitle: "Allow plugin in this app?",
+        promptDescription:
+          "This plugin runs unsandboxed code in Paseo and can reach your connected hosts. Only allow plugins you trust.",
+        pluginLabel: "Plugin",
+        hostLabel: "Host",
+        queueProgress: "{{step}} of {{total}}",
+        allow: "Allow",
+        decline: "Don't allow",
+        blockedBadge: "blocked",
+        blockedTitle: "Blocked on this device",
+        blockedDescription: "This plugin runs on the host, but its app code is blocked here.",
+        surfaceBlocked: "App code for this plugin is blocked on this device.",
+        allowAction: "Allow on this device",
+        blockAction: "Block on this device",
+        allowedToast: "Allowed {{name}} on this device",
+        blockedToast: "Blocked {{name}} on this device",
+      },
       trustedTitle: "Plugins are trusted code",
       trustedDescription:
         "They run on this host and inside the app without sandboxing. Install only code you trust.",
@@ -3091,9 +3162,18 @@ export const en = {
       title: "General",
       sending: "Sending",
       setup: {
-        label: "First-run setup",
-        description: "Walk through appearance, providers, projects and phone pairing again",
-        action: "Show setup again",
+        label: "Setup",
+        description: "Run the welcome guide again",
+        action: "Show",
+      },
+      pluginExecutionBypass: {
+        label: "Run plugins without asking",
+        description:
+          "Any connected host can run plugin code inside Paseo and reach your other hosts",
+        confirmTitle: "Run plugins without asking?",
+        confirmMessage:
+          "Any connected host can run plugin code inside Paseo and reach your other connected hosts. Only turn this on if you trust every host you connect to.",
+        confirmAction: "Turn on",
       },
       browserData: {
         title: "Browser data",

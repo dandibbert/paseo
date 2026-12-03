@@ -2155,6 +2155,59 @@ export const es: TranslationResources = {
         "Este dispositivo está conectado mediante Tailscale y perderá la conexión con el host.",
       confirmAction: "Desactivar",
     },
+    access: {
+      title: "Acceso",
+      passwordLabel: "Contraseña",
+      passwordNotSetSummary: "Sin configurar",
+      passwordNotSetHint: "Cualquiera con un enlace de emparejamiento puede conectarse",
+      passwordSetSummary: "Configurada",
+      passwordSetHint: "Obligatoria para conexiones remotas",
+      passwordEnvSummary: "Definida por el entorno",
+      passwordEnvHint: "Controlada por PASEO_PASSWORD en este host",
+    },
+    password: {
+      setTitle: "Establecer contraseña",
+      changeTitle: "Cambiar contraseña",
+      removeTitle: "Eliminar contraseña",
+      setAction: "Establecer contraseña",
+      setting: "Estableciendo...",
+      saveAction: "Guardar contraseña",
+      saving: "Guardando...",
+      removeAction: "Eliminar contraseña",
+      removing: "Eliminando...",
+      show: "Mostrar contraseña",
+      hide: "Ocultar contraseña",
+      setInfo:
+        "Los demás dispositivos remotos se desconectarán de inmediato y necesitarán esta contraseña. Este dispositivo seguirá conectado.",
+      changeInfo:
+        "Los demás dispositivos remotos se desconectarán de inmediato y necesitarán la nueva contraseña. Este dispositivo seguirá conectado.",
+      removeWarning:
+        "Cualquiera con un enlace de emparejamiento o acceso a la red podrá conectarse sin contraseña.",
+      fields: {
+        current: "Contraseña actual",
+        new: "Nueva contraseña",
+        confirm: "Confirmar contraseña",
+        confirmNew: "Confirmar nueva contraseña",
+      },
+      errors: {
+        currentRequired: "Introduce la contraseña actual.",
+        currentIncorrect: "La contraseña actual es incorrecta.",
+        tooShort: "Usa al menos 8 caracteres.",
+        tooLong: "La contraseña debe tener 72 bytes o menos.",
+        mismatch: "Las contraseñas no coinciden.",
+      },
+      toast: {
+        set: "Contraseña establecida.",
+        setDisconnectedOne: "Contraseña establecida. Se desconectó otro dispositivo.",
+        setDisconnectedOther:
+          "Contraseña establecida. Se desconectaron otros {{count}} dispositivos.",
+        updated: "Contraseña actualizada.",
+        updatedDisconnectedOne: "Contraseña actualizada. Se desconectó otro dispositivo.",
+        updatedDisconnectedOther:
+          "Contraseña actualizada. Se desconectaron otros {{count}} dispositivos.",
+        removed: "Contraseña eliminada.",
+      },
+    },
     connected: {
       title: "Clientes conectados",
       thisDevice: "Este dispositivo",
@@ -2387,6 +2440,8 @@ export const es: TranslationResources = {
       hint: "Escanee este códigoQRconPaseoen su teléfono o copie el enlace a continuación.",
       securityWarning:
         "Trata este enlace de emparejamiento como una contraseña. Cualquiera que lo tenga puede acceder a este daemon.",
+      passwordProtected:
+        "Contraseña obligatoria. Los dispositivos que escaneen este código deberán introducir la contraseña de este host.",
       qrUnavailable: "CódigoQRno disponible.",
       qrAccessibility: "Código QR de emparejamiento",
       retry: "Rever",
@@ -2972,10 +3027,18 @@ export const es: TranslationResources = {
       title: "General",
       sending: "Envío",
       setup: {
-        label: "Configuración inicial",
+        label: "Configuración",
+        description: "Volver a abrir la guía de bienvenida",
+        action: "Mostrar",
+      },
+      pluginExecutionBypass: {
+        label: "Ejecutar plugins sin preguntar",
         description:
-          "Vuelve a recorrer apariencia, proveedores, proyectos y emparejamiento del teléfono",
-        action: "Mostrar configuración de nuevo",
+          "Cualquier host conectado puede ejecutar código de plugins en Paseo y acceder a tus otros hosts",
+        confirmTitle: "¿Ejecutar plugins sin preguntar?",
+        confirmMessage:
+          "Cualquier host conectado puede ejecutar código de plugins en Paseo y acceder a tus otros hosts conectados. Actívalo solo si confías en cada host al que te conectas.",
+        confirmAction: "Activar",
       },
       browserData: {
         title: "Datos del navegador",
