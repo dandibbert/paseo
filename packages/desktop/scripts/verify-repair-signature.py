@@ -16,8 +16,11 @@ from pathlib import Path
 
 REQUIRED = (
     "com.apple.security.cs.allow-jit",
-    "com.apple.security.cs.allow-unsigned-executable-memory",
     "com.apple.security.cs.disable-library-validation",
+)
+PLUGIN_HELPER_REQUIRED = (
+    *REQUIRED,
+    "com.apple.security.cs.allow-unsigned-executable-memory",
 )
 
 
@@ -45,12 +48,12 @@ def validate_requirement(label, requirement, cert_sha1):
     return designated
 
 
-def validate_metadata(label, metadata, entitlements):
+def validate_metadata(label, metadata, entitlements, required=REQUIRED):
     validate_identity(label, metadata)
     match = re.search(r"flags=0x([0-9a-fA-F]+)", metadata)
     if not match or not int(match.group(1), 16) & 0x10000:
         raise ValueError(f"{label}: Hardened Runtime must remain enabled")
-    missing = [key for key in REQUIRED if entitlements.get(key) is not True]
+    missing = [key for key in required if entitlements.get(key) is not True]
     if missing:
         raise ValueError(f"{label}: missing signed entitlements: {', '.join(missing)}")
 
@@ -102,20 +105,31 @@ def self_test():
     build = Path(__file__).resolve().parents[1] / "build"
     with (build / "entitlements.mac.repair.plist").open("rb") as file:
         repair = plistlib.load(file)
-    for filename in ("entitlements.mac.plist", "entitlements.mac.inherit.plist"):
-        with (build / filename).open("rb") as file:
-            original = plistlib.load(file)
-        # The repair must retain existing permissions and add only this exception.
-        expected = {**original, "com.apple.security.cs.disable-library-validation": True}
-        if repair != expected:
-            raise AssertionError(f"Repair permissions diverge from {filename}")
+    with (build / "entitlements.mac.plist").open("rb") as file:
+        original_app = plistlib.load(file)
+    # The repair must retain existing app permissions and add only this exception.
+    expected = {**original_app, "com.apple.security.cs.disable-library-validation": True}
+    if repair != expected:
+        raise AssertionError("Repair permissions diverge from entitlements.mac.plist")
+    with (build / "entitlements.mac.inherit.plist").open("rb") as file:
+        original_inherit = plistlib.load(file)
+    expected_inherit = {**original_inherit, "com.apple.security.cs.disable-library-validation": True}
+    if not expected_inherit.items() <= repair.items():
+        raise AssertionError("Repair permissions drop permissions from entitlements.mac.inherit.plist")
+    with (build / "entitlements.mac.plugin.plist").open("rb") as file:
+        plugin = plistlib.load(file)
+    for filename, baseline in (
+        ("entitlements.mac.plist", original_app),
+        ("entitlements.mac.inherit.plist", original_inherit),
+    ):
         try:
-            validate_metadata("repair.6 baseline", metadata, original)
+            validate_metadata(f"repair.6 baseline ({filename})", metadata, baseline)
         except ValueError as error:
             if "disable-library-validation" not in str(error):
                 raise
         else:
-            raise AssertionError("Baseline no longer reproduces the missing entitlement")
+            raise AssertionError(f"Baseline ({filename}) no longer reproduces the missing entitlement")
+    validate_metadata("plugin helper", metadata, plugin, PLUGIN_HELPER_REQUIRED)
     print("Signature policy regression checks passed (ad-hoc and unpinned signatures rejected).")
 
 
@@ -148,6 +162,8 @@ def verify(app_path, cert_sha1):
     helpers = sorted((app / "Contents/Frameworks").rglob("*.app"))
     if not helpers:
         raise ValueError("No Electron helper bundles found")
+    if not any(helper.name.endswith("Helper (Plugin).app") for helper in helpers):
+        raise ValueError("No Plugin helper bundle found")
     reports = []
     for bundle in [app, *helpers]:
         with (bundle / "Contents/Info.plist").open("rb") as file:
@@ -166,7 +182,8 @@ def verify(app_path, cert_sha1):
         entitlements = plistlib.loads(entitlement_result.stdout)
         details = metadata.stdout + metadata.stderr
         label = str(bundle.relative_to(app.parent))
-        validate_metadata(label, details, entitlements)
+        required = PLUGIN_HELPER_REQUIRED if bundle.name.endswith("Helper (Plugin).app") else REQUIRED
+        validate_metadata(label, details, entitlements, required)
         reports.append({"bundle": label, "entitlements": entitlements, "signature": details})
     print(json.dumps({
         "app": str(app),
