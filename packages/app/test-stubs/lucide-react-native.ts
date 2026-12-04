@@ -219,3 +219,4 @@ export const UserRound = StubIcon;
 export const Waypoints = StubIcon;
 export const WrapText = StubIcon;
 export const Summary = StubIcon;
+export const ArchiveRestore = StubIcon;

@@ -262,6 +262,8 @@ export interface DesktopNotchPanelBridge {
 export interface DesktopHostBridge {
   platform?: string;
   notchPanel?: DesktopNotchPanelBridge;
+  deviceName?: string;
+  osVersion?: string;
   windowChromeMode?: string;
   browserHostLabel?: string;
   browserHostInstanceId?: string;

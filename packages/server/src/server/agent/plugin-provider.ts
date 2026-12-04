@@ -817,6 +817,7 @@ class ProviderRuntimeSession {
   >();
   private readonly activeTurnIds = new Set<string>();
   private terminal = false;
+  private runtimeFailure: Error | null = null;
   // The provider ended this session with session.closed, so it has nothing left to close.
   private closedByProvider = false;
   private closePromise: Promise<void> | null = null;
@@ -870,6 +871,7 @@ class ProviderRuntimeSession {
       });
       return (await pending.promise).result;
     } catch (error) {
+      if (this.runtimeFailure) throw this.runtimeFailure;
       if (this.terminal || this.runtime.isClosed) throw new StaleProviderSessionError(this.id);
       throw error;
     } finally {
@@ -995,10 +997,7 @@ class ProviderRuntimeSession {
 
   accept(event: ProviderEvent): void {
     if (event.type === "session.opened") {
-      event = { ...event, capabilities: this.normalizeSessionCapabilities(event.capabilities) };
-    }
-    if (event.type === "session.opened") {
-      this.capabilities = [...event.capabilities];
+      this.capabilities = [...this.normalizeSessionCapabilities(event.capabilities)];
       this.historyReplay = event.historyReplay ?? this.restoration === "core";
       this.persistence = this.restoration === "core" ? (event.persistence ?? null) : null;
       return;
@@ -1023,8 +1022,13 @@ class ProviderRuntimeSession {
       if (event.type === "session.closed") this.closedByProvider = true;
       if (this.terminal) return;
       this.terminal = true;
+      const runtimeError =
+        event.type === "session.runtime_failed" ? new Error(event.error.message) : null;
+      if (runtimeError) this.runtimeFailure = runtimeError;
       this.publish(event);
-      this.rejectPending(new Error(event.error?.message ?? `Provider session ${this.id} closed`));
+      this.rejectPending(
+        runtimeError ?? new Error(event.error?.message ?? `Provider session ${this.id} closed`),
+      );
       return;
     }
     this.publish(event);

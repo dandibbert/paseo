@@ -49,15 +49,22 @@ function summarizeTurn(
   getGroupedCalls: CollapseTurnsInput["getGroupedCalls"],
 ): OverviewSummary {
   const calls: (ToolCallItem | ThoughtItem)[] = [];
+  const countedSources = new Set<string>();
   for (const item of items) {
+    const source = item.kind === "plugin" ? item.source : item;
     if (
-      (item.kind === "tool_call" || item.kind === "thought") &&
-      !isTurnTrigger(item) &&
-      !isUserShellToolCallItem(item) &&
-      !isTerminalControlToolCallItem(item)
+      !source ||
+      (source.kind !== "tool_call" && source.kind !== "thought") ||
+      isTurnTrigger(source) ||
+      isUserShellToolCallItem(source) ||
+      isTerminalControlToolCallItem(source) ||
+      countedSources.has(source.id)
     ) {
-      calls.push(...(getGroupedCalls(item.id) ?? [item]));
+      continue;
     }
+    // One source tool call can render as several plugin cards.
+    countedSources.add(source.id);
+    calls.push(...(getGroupedCalls(source.id) ?? [source]));
   }
   return summarizeToolCalls(calls);
 }
