@@ -437,7 +437,7 @@ jobs:
           python3 packages/desktop/scripts/verify-repair-signature.py --app "$app" --cert-sha1 "$CERT_SHA1" > packages/desktop/release/SIGNATURE_REPORT.json
           grep -Fx 'provider: generic' "$app/Contents/Resources/app-update.yml"
           grep -Fx "url: $PERSONAL_UPDATE_FEED" "$app/Contents/Resources/app-update.yml"
-          node packages/desktop/e2e/packaged-app-smoke.js --app "$app"
+          node packages/desktop/e2e/packaged-app-smoke.js --app "$app" --personal-signing
       - name: Record source and installer checksums
         shell: bash
         run: |
@@ -559,14 +559,14 @@ jobs:
           mkdir -p "$base/zip" "$base/dmg" "$base/mount"
           ditto -x -k "$zip" "$base/zip"
           python3 packages/desktop/scripts/verify-repair-signature.py --app "$base/zip/Paseo.app" --cert-sha1 "$CERT_SHA1" > install-evidence/zip-signatures.json
-          node packages/desktop/e2e/packaged-app-smoke.js --app "$base/zip/Paseo.app" 2>&1 | tee install-evidence/zip-smoke.log
+          node packages/desktop/e2e/packaged-app-smoke.js --app "$base/zip/Paseo.app" --personal-signing 2>&1 | tee install-evidence/zip-smoke.log
           hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$base/mount"
           mounted=1
           ditto "$base/mount/Paseo.app" "$base/dmg/Paseo.app"
           hdiutil detach "$base/mount"
           mounted=0
           python3 packages/desktop/scripts/verify-repair-signature.py --app "$base/dmg/Paseo.app" --cert-sha1 "$CERT_SHA1" > install-evidence/dmg-signatures.json
-          node packages/desktop/e2e/packaged-app-smoke.js --app "$base/dmg/Paseo.app" 2>&1 | tee install-evidence/dmg-smoke.log
+          node packages/desktop/e2e/packaged-app-smoke.js --app "$base/dmg/Paseo.app" --personal-signing 2>&1 | tee install-evidence/dmg-smoke.log
           git rev-parse HEAD > install-evidence/SOURCE_REVISION.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

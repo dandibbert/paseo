@@ -373,6 +373,7 @@ describe("desktop packaging", () => {
         deps?: {
           platform?: NodeJS.Platform;
           arch?: string;
+          personalSigning?: boolean;
           log?: (message: string) => void;
           spawnSync?: (
             command: string,
@@ -567,6 +568,42 @@ describe("desktop packaging", () => {
           arch: "arm64",
           log: () => {},
           spawnSync: createFakeSpawn({ entitlementsOverride: badEntitlements }),
+        }),
+      ).toThrow(/Unexpected macOS entitlements on Paseo\.app/);
+
+      // Personal self-signed builds sign the app and generic helpers with the repair
+      // entitlements, so they expect those keys and skip the generic rejection check.
+      const repairPlist = readFileSync(
+        join(packageRoot, "build", "entitlements.mac.repair.plist"),
+        "utf8",
+      );
+      const personalEntitlements = new Map(entitlementsByPath);
+      for (const bundle of [
+        appPath,
+        ...["", " (GPU)", " (Renderer)"].map((suffix) =>
+          join(appPath, "Contents", "Frameworks", `Paseo Helper${suffix}.app`),
+        ),
+      ]) {
+        personalEntitlements.set(bundle, repairPlist);
+      }
+      smoke.assertDarwinSigningAndLibraryValidation(appPath, {
+        platform: "darwin",
+        arch: "arm64",
+        log: () => {},
+        personalSigning: true,
+        spawnSync: createFakeSpawn({
+          entitlementsOverride: personalEntitlements,
+          genericHelperResult: addonLoadedResult,
+          sipEnabled: true,
+        }),
+      });
+      expect(() =>
+        smoke.assertDarwinSigningAndLibraryValidation(appPath, {
+          platform: "darwin",
+          arch: "arm64",
+          log: () => {},
+          personalSigning: true,
+          spawnSync: createFakeSpawn(),
         }),
       ).toThrow(/Unexpected macOS entitlements on Paseo\.app/);
     } finally {
