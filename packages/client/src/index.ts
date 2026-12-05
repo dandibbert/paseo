@@ -26,6 +26,7 @@ export type {
 import type { OwnedSubscription } from "./connection/index.js";
 export type { OwnedSubscription, SubscriptionObserver } from "./connection/index.js";
 import type { DaemonClientConfig } from "./daemon-client.js";
+export type { FrameCodec } from "@getpaseo/protocol/frame-transport";
 import type { AgentPermissionResponse, JsonValue } from "@getpaseo/protocol/agent-types";
 import type {
   ActiveTurnBehavior,
@@ -145,6 +146,7 @@ export interface PaseoLogger {
 
 export interface PaseoClientConfig {
   capabilities?: DaemonClientConfig["capabilities"];
+  frameCodecs?: DaemonClientConfig["frameCodecs"];
   url: string;
   clientId?: string;
   appVersion?: string;

@@ -2,7 +2,8 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { AdaptiveModalSheet, AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
+import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { FormTextInput } from "@/components/ui/form-field";
 import { Button } from "@/components/ui/button";
 
 interface TerminalSecureInputSheetProps {
@@ -105,7 +106,7 @@ export function TerminalSecureInputSheet({
         ) : (
           <>
             <Text style={styles.label}>{t("workspace.terminal.secureInput.label")}</Text>
-            <AdaptiveTextInput
+            <FormTextInput
               testID="terminal-secure-input-field"
               accessibilityLabel={t("workspace.terminal.secureInput.label")}
               onChangeText={setSecret}

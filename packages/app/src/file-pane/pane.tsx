@@ -1,6 +1,5 @@
 import { usePaneContext } from "@/panels/pane-context";
-import { useEffect, useMemo, useState } from "react";
-import type { PluginFile, PluginTab } from "@getpaseo/plugin/client";
+import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -11,7 +10,7 @@ import { FilePanelLoading } from "@/file-panels/loading";
 import { FilePanelPicker, FilePanelView, useFilePanelChoice, type FilePanel } from "@/file-panels";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
-import { usePublishPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
+import { getComponentMountKey } from "@/panels/panel-instance-attributes";
 import { useHostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
 import { formatFileSize } from "@/utils/format-file-size";
@@ -70,8 +69,6 @@ export function FilePane({
     presentable: isActive,
     lineNavigation: location.lineStart ? navigationRevision : null,
   });
-  const [modified, setModified] = useState(false);
-  usePublishPanelInstanceAttributes({ modified, suspendPendingSave: handle?.holdWrites });
   const panelLocation = useMemo(
     () => ({
       lineStart: location.lineStart,
@@ -97,7 +94,6 @@ export function FilePane({
       choice={choice}
       panelLocation={panelLocation}
       navigationRevision={navigationRevision}
-      onModifiedChange={setModified}
     />
   );
 }
@@ -117,7 +113,6 @@ function FilePaneContent({
   choice,
   panelLocation,
   navigationRevision,
-  onModifiedChange,
 }: {
   serverId: string;
   workspaceId: string | null | undefined;
@@ -133,7 +128,6 @@ function FilePaneContent({
   choice: ReturnType<typeof useFilePanelChoice>["choice"];
   panelLocation: { lineStart?: number; lineEnd?: number; path: string };
   navigationRevision: number;
-  onModifiedChange: (modified: boolean) => void;
 }) {
   const { t } = useTranslation();
   if (isHostUnavailable && snapshot.status !== "ready" && target) {
@@ -177,16 +171,19 @@ function FilePaneContent({
       </FilePaneStatus>
     );
   }
+  const panelMountKey = panel.builtin
+    ? `${panel.id}:${targetKey}`
+    : `${panel.id}:${targetKey}:${getComponentMountKey(panel.contribution.Component)}`;
   return (
     <View style={styles.container} testID="workspace-file-pane">
       <FilePanelPicker choice={choice} />
-      <MountedFilePanel
-        key={`${panel.id}:${targetKey}`}
+      <FilePanelView
+        key={panelMountKey}
         panel={panel}
         file={handle.file}
         params={panelLocation}
         revision={navigationRevision}
-        onModifiedChange={onModifiedChange}
+        suspendPendingSave={handle.holdWrites}
       />
     </View>
   );
@@ -198,34 +195,6 @@ function FilePaneStatus({ children }: { children: React.ReactNode }) {
       <View style={styles.centerState}>{children}</View>
     </View>
   );
-}
-
-/** One panel mount. Its tab reports unsaved changes until the panel unmounts. */
-function MountedFilePanel({
-  panel,
-  file,
-  params,
-  revision,
-  onModifiedChange,
-}: {
-  panel: FilePanel;
-  file: PluginFile;
-  params: { path: string; lineStart?: number; lineEnd?: number };
-  revision: number;
-  onModifiedChange: (modified: boolean) => void;
-}) {
-  const { tabId, state, setCurrentTabState } = usePaneContext();
-  const tab = useMemo<PluginTab>(
-    () => ({
-      id: tabId,
-      setModified: onModifiedChange,
-      state,
-      setState: setCurrentTabState,
-    }),
-    [tabId, onModifiedChange, state, setCurrentTabState],
-  );
-  useEffect(() => () => onModifiedChange(false), [onModifiedChange]);
-  return <FilePanelView panel={panel} file={file} tab={tab} params={params} revision={revision} />;
 }
 
 const styles = StyleSheet.create((theme) => ({

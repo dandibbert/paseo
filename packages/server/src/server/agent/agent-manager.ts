@@ -553,13 +553,16 @@ export interface ManagedImportableSessionsResult {
   providerErrors: ImportableSessionProviderError[];
 }
 
-export type AgentAttentionCallback = (params: {
+export interface AgentAttentionEvent {
   agentId: string;
   provider: AgentProvider;
   reason: "finished" | "error" | "permission";
+  finishedTurnId?: string;
   /** When the agent's current unread attention started; null when the agent is read. */
   attentionTimestamp: Date | null;
-}) => void;
+}
+
+export type AgentAttentionCallback = (event: AgentAttentionEvent) => void;
 
 export type AgentArchivedCallback = (agentId: string) => Promise<void> | void;
 
@@ -5811,7 +5814,7 @@ export class AgentManager {
     );
     if (!shouldHoldBusyForReplacement) {
       this.touchUpdatedAt(mutableAgent);
-      this.emitState(mutableAgent);
+      this.emitState(mutableAgent, { finishedTurnId: turnId });
     }
   }
 
@@ -6778,12 +6781,12 @@ export class AgentManager {
     });
   }
 
-  async getLastAssistantMessage(agentId: string): Promise<string | null> {
+  async getLastAssistantMessage(agentId: string, turnId?: string): Promise<string | null> {
     const scope: TimelineScope = { agentId };
     if (!(await this.timeline.describe(scope))) {
       return null;
     }
-    return await this.timeline.lastAssistantMessage(scope);
+    return await this.timeline.lastAssistantMessage(scope, turnId);
   }
 
   private getLastAssistantMessageFromTimeline(
@@ -7915,21 +7918,18 @@ export class AgentManager {
       flags,
     });
 
-    if (!options?.fromHistory) {
-      if (isTurnTerminalEvent(event)) {
-        this.settleStreamTerminalPersistence(agent, terminalDisposition);
-        this.runs.settleTerminalRun(agent.id, eventTurnId);
-        if (isForegroundEvent) {
-          this.finalizeForegroundTurn(agent, eventTurnId);
-        } else if (terminalDisposition !== "stale" && !agent.activeForegroundTurnId) {
-          // Publish autonomous readiness only after the tracked run has settled.
-          this.emitState(agent);
-        }
-      }
-
-      if (flags.shouldDispatchEvent) {
-        this.dispatchStream(agent.id, event, { timestamp: new Date().toISOString() });
-      }
+    if (isTurnTerminalEvent(event)) {
+      this.finalizeStreamTurn({
+        agent,
+        event,
+        options,
+        isForegroundEvent,
+        eventTurnId,
+        terminalDisposition,
+      });
+    }
+    if (!options?.fromHistory && flags.shouldDispatchEvent) {
+      this.dispatchStream(agent.id, event, { timestamp: new Date().toISOString() });
     }
 
     this.traceHandleStreamEventEnd(agent, event, eventTurnId, flags);
@@ -7959,6 +7959,32 @@ export class AgentManager {
     }
     this.agentStreamCoalescer.flushFor(agent.id);
     return false;
+  }
+
+  private finalizeStreamTurn(params: Omit<StreamEventDispatch, "flags">): void {
+    const { agent, event, options, isForegroundEvent, eventTurnId, terminalDisposition } = params;
+    // Keep the idle transition next to its state emission. A runtime refresh during the
+    // timeline write must not publish the finish before we can supply its turn ID.
+    if (
+      event.type === "turn_completed" &&
+      terminalDisposition !== "stale" &&
+      !isForegroundEvent &&
+      !agent.activeForegroundTurnId &&
+      agent.lifecycle !== "idle" &&
+      !agent.pendingReplacement
+    ) {
+      (agent as ActiveManagedAgent).lifecycle = agent.historySaveError ? "error" : "idle";
+    }
+
+    if (options?.fromHistory) return;
+    this.settleStreamTerminalPersistence(agent, terminalDisposition);
+    this.runs.settleTerminalRun(agent.id, eventTurnId);
+    if (isForegroundEvent) {
+      this.finalizeForegroundTurn(agent, eventTurnId);
+    } else if (terminalDisposition !== "stale" && !agent.activeForegroundTurnId) {
+      // Publish autonomous readiness only after the tracked run has settled.
+      this.emitState(agent, { finishedTurnId: eventTurnId });
+    }
   }
 
   private traceHandleStreamEventStart(
@@ -8052,8 +8078,8 @@ export class AgentManager {
 
   /**
    * Applies the event by type, then stamps a completed turn's metrics, returning the event as
-   * stamped. Handlers change the agent's state before they write, so a terminal event whose
-   * record fails to write still ends the turn; the failure is logged.
+   * stamped. A live terminal event still ends the turn when its record fails to write.
+   * In that case, the failure is logged.
    */
   private async recordStreamEvent(params: StreamEventDispatch): Promise<AgentStreamEvent> {
     const { agent, options, eventTurnId, terminalDisposition } = params;
@@ -8135,7 +8161,6 @@ export class AgentManager {
           agent,
           event,
           eventTurnId,
-          isForegroundEvent,
           terminalDisposition,
           fromHistory: options?.fromHistory === true,
         });
@@ -8240,10 +8265,6 @@ export class AgentManager {
       }
 
       await this.recordAndDispatchTimelineItem(agent.id, item, event.provider, event.turnId);
-      if (item.type === "user_message") {
-        agent.lastUserMessageAt = new Date();
-        this.emitState(agent);
-      }
       flags.shouldNotifyWaiters = true;
     }
   }
@@ -8266,12 +8287,10 @@ export class AgentManager {
     agent: ActiveManagedAgent;
     event: Extract<AgentStreamEvent, { type: "turn_completed" }>;
     eventTurnId: string | undefined;
-    isForegroundEvent: boolean;
     terminalDisposition: ActiveTurnTerminalDisposition;
     fromHistory: boolean;
   }): undefined {
-    const { agent, event, eventTurnId, isForegroundEvent, terminalDisposition, fromHistory } =
-      params;
+    const { agent, event, eventTurnId, terminalDisposition, fromHistory } = params;
     this.logger.trace(
       {
         agentId: agent.id,
@@ -8309,14 +8328,6 @@ export class AgentManager {
     // data accumulated during streaming isn't lost when the provider omits
     // it from the completion event.
     agent.lastError = agent.historySaveError;
-    if (
-      !isForegroundEvent &&
-      !agent.activeForegroundTurnId &&
-      agent.lifecycle !== "idle" &&
-      !agent.pendingReplacement
-    ) {
-      (agent as ActiveManagedAgent).lifecycle = agent.historySaveError ? "error" : "idle";
-    }
     void this.refreshRuntimeInfo(agent);
     return undefined;
   }
@@ -8581,6 +8592,13 @@ export class AgentManager {
           if (turnId) this.turnTelemetry.recordCommittedRow(agentId, turnId, commit.row);
           this.publishTimelineEvent(agentId, event, commit);
           if (options?.notifyWaiters) this.notifyForegroundTurnWaiters(agentId, event);
+          if (item.type === "user_message") {
+            const agent = this.agents.get(agentId);
+            if (agent) {
+              agent.lastUserMessageAt = new Date();
+              this.emitState(agent);
+            }
+          }
           if (
             item.type === "tool_call" &&
             item.status === "completed" &&
@@ -8746,8 +8764,7 @@ export class AgentManager {
       onRecorded: () => {
         this.touchUpdatedAt(agent);
         if (item.type === "user_message") {
-          agent.lastUserMessageAt = new Date();
-          agent.workspaceActivityAt = agent.lastUserMessageAt;
+          agent.workspaceActivityAt = new Date();
           agent.workspaceActivitySource = "prompt";
         }
       },
@@ -8832,9 +8849,12 @@ export class AgentManager {
     return parts.join("\n\n");
   }
 
-  private emitState(agent: ManagedAgent, options?: { persist?: boolean }): void {
+  private emitState(
+    agent: ManagedAgent,
+    options?: { persist?: boolean; finishedTurnId?: string },
+  ): void {
     // Keep attention as an edge-triggered unread signal, not a level signal.
-    this.checkAndSetAttention(agent);
+    this.checkAndSetAttention(agent, options?.finishedTurnId);
     if (options?.persist !== false) {
       this.enqueueBackgroundPersist(agent);
     }
@@ -8867,7 +8887,7 @@ export class AgentManager {
     }
   }
 
-  private checkAndSetAttention(agent: ManagedAgent): void {
+  private checkAndSetAttention(agent: ManagedAgent, finishedTurnId?: string): void {
     const previousStatus = this.previousStatuses.get(agent.id);
     const currentStatus = agent.lifecycle;
 
@@ -8887,7 +8907,7 @@ export class AgentManager {
     if (agent.attention.requiresAttention) {
       // The unread finish stays the same; the notifier knows whether the user was told about it.
       if (finished && agent.attention.attentionReason === "finished") {
-        this.broadcastAgentAttention(agent, "finished");
+        this.broadcastAgentAttention(agent, "finished", finishedTurnId);
       }
       return;
     }
@@ -8898,7 +8918,7 @@ export class AgentManager {
         attentionReason: "finished",
         attentionTimestamp: new Date(),
       };
-      this.broadcastAgentAttention(agent, "finished");
+      this.broadcastAgentAttention(agent, "finished", finishedTurnId);
     }
   }
 
@@ -8980,6 +9000,7 @@ export class AgentManager {
   private broadcastAgentAttention(
     agent: ManagedAgent,
     reason: "finished" | "error" | "permission",
+    finishedTurnId?: string,
   ): void {
     if (isDelegatedAgent(agent)) {
       return;
@@ -8989,6 +9010,7 @@ export class AgentManager {
       agentId: agent.id,
       provider: agent.provider,
       reason,
+      ...(finishedTurnId === undefined ? {} : { finishedTurnId }),
       attentionTimestamp: agent.attention.requiresAttention
         ? agent.attention.attentionTimestamp
         : null,

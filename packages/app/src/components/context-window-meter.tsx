@@ -12,7 +12,8 @@ import { useTranslation } from "react-i18next";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { isNative } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import { useHostReportsUsage } from "@/usage";
 import type { AgentUsage } from "@getpaseo/protocol/agent-types";
@@ -158,6 +159,21 @@ const ContextWindowRing = withUnistyles(function ContextWindowRing({
   );
 });
 
+function resolveMeterContext(
+  maxTokens: number | null,
+  usedTokens: number | null,
+): {
+  percentage: number | null;
+  context: { percentage: number; maxTokens: number; usedTokens: number } | null;
+} {
+  const percentage =
+    maxTokens === null || usedTokens === null ? null : getUsagePercentage(maxTokens, usedTokens);
+  if (percentage === null || maxTokens === null || usedTokens === null) {
+    return { percentage, context: null };
+  }
+  return { percentage, context: { percentage: Math.round(percentage), maxTokens, usedTokens } };
+}
+
 export function ContextWindowMeter({
   serverId,
   agentId,
@@ -178,21 +194,18 @@ export function ContextWindowMeter({
   const showsUsage = useHostReportsUsage(serverId);
   const isWide = showsUsage || sessionMetrics.length > 0;
   const popoverWidth = Math.min(USAGE_POPOVER_WIDTH, width - 24);
-  // Compact screens open the details in a sheet, which can hold a pressable Refresh.
+  // Compact screens and touch-first browsers open the details in a sheet, which can hold a
+  // pressable Refresh.
   const isCompact = useIsCompactFormFactor();
+  const { finePointer } = usePointerCapabilities();
+  const opensSheet = isCompact || (isWeb && !finePointer);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const openSheet = useCallback(() => setIsSheetOpen(true), []);
   const closeSheet = useCallback(() => setIsSheetOpen(false), []);
-  const percentage =
-    maxTokens !== null && usedTokens !== null ? getUsagePercentage(maxTokens, usedTokens) : null;
   const geometry = getMeterGeometry(showPercentage, toolbarRing);
-
-  const context = useMemo(
-    () =>
-      percentage !== null && maxTokens !== null && usedTokens !== null
-        ? { percentage: Math.round(percentage), maxTokens, usedTokens }
-        : null,
-    [percentage, maxTokens, usedTokens],
+  const { percentage, context } = useMemo(
+    () => resolveMeterContext(maxTokens, usedTokens),
+    [maxTokens, usedTokens],
   );
   const meterColors = useCallback(
     (theme: Theme) => ({
@@ -227,7 +240,7 @@ export function ContextWindowMeter({
     ? t("contextWindow.accessibility", { percentage: context.percentage })
     : t("contextWindow.accessibilityNoData");
 
-  if (isCompact) {
+  if (opensSheet) {
     return (
       <>
         <Pressable
@@ -263,7 +276,7 @@ export function ContextWindowMeter({
     ? [styles.usagePopover, { width: popoverWidth }]
     : styles.plainPopover;
 
-  // Native wide screens have no hover, so the details open in a tooltip on press. The tooltip
+  // Wide native screens have no hover, so the details open in a tooltip on press. The tooltip
   // takes no presses, so its usage cards have no Refresh.
   if (isNative) {
     return (

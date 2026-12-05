@@ -450,7 +450,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
   },
-  rowSelected: { backgroundColor: theme.colors.surface2 },
-  rowHovered: { backgroundColor: theme.colors.surface1 },
-  rowPressed: { backgroundColor: theme.colors.surface2 },
+  rowSelected: { backgroundColor: theme.colors.surfaceSelected },
+  rowHovered: { backgroundColor: theme.colors.surfaceHover },
+  rowPressed: { backgroundColor: theme.colors.surfaceSelected },
 }));

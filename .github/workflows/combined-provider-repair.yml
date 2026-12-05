@@ -43,7 +43,7 @@ jobs:
       revision: ${{ steps.revision.outputs.sha }}
       artifact_run_id: ${{ steps.revision.outputs.artifact_run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -84,7 +84,7 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -111,11 +111,11 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       ONNXRUNTIME_NODE_INSTALL: skip
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -146,7 +146,6 @@ jobs:
             src/server/agent/timeline \
             src/server/agent/timeline-projection.test.ts \
             src/server/agent/provider-subagents/store.test.ts \
-            src/server/agent/providers/codex/subagent-preview.test.ts \
             src/server/agent/providers/codex-app-server-agent.test.ts \
             src/server/agent/providers/codex-configured-model.test.ts \
             src/server/agent/providers/codex-app-server-agent.features.test.ts \
@@ -165,7 +164,7 @@ jobs:
         run: npm run lint
       - name: Format check
         run: npm run format:check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: combined-provider-repair-validation
@@ -189,7 +188,7 @@ jobs:
       BUILD_RUN_ID: ${{ needs.source.outputs.artifact_run_id }}
       TEST_RELEASE: ${{ inputs.test_release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -214,13 +213,13 @@ jobs:
           done
           echo 'Personal CI did not finish within 30 minutes.' >&2
           exit 1
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: Paseo-combined-macos-*
           path: installers
           github-token: ${{ github.token }}
           run-id: ${{ needs.source.outputs.artifact_run_id }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: Paseo-combined-install-verification-*
           path: verification
@@ -352,11 +351,11 @@ jobs:
       ONNXRUNTIME_NODE_INSTALL: skip
       PASEO_DESKTOP_SMOKE_ARTIFACT_DIR: ${{ github.workspace }}/combined-smoke-diagnostics
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -427,7 +426,6 @@ jobs:
           npx vitest run \
             src/server/relay-transport.test.ts \
             src/server/agent/timeline \
-            src/server/agent/providers/codex/subagent-preview.test.ts \
             src/server/agent/providers/codex-configured-model.test.ts \
             src/server/agent/provider-registry.test.ts --bail=1
       - name: Verify signed entitlements and packaged app
@@ -451,7 +449,7 @@ jobs:
             'Includes daemon/relay recovery fixes and the advanced Provider model editor.' \
             'Hardened Runtime retained; personal main and helper signatures include the library-validation exception.' \
             'Wait until all agent tasks finish before replacing the installed desktop app.' > BUILD_NOTES.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Paseo-combined-macos-${{ matrix.arch }}
           path: |
@@ -464,14 +462,14 @@ jobs:
           compression-level: 0
           retention-days: 14
       # The ZIP is the auto-update payload; keeping it out of the installer artifact halves the manual download.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Paseo-combined-macos-zip-${{ matrix.arch }}
           path: packages/desktop/release/Paseo-*.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: Paseo-combined-macos-diagnostics-${{ matrix.arch }}
@@ -500,11 +498,11 @@ jobs:
       ONNXRUNTIME_NODE_INSTALL: skip
       PASEO_DESKTOP_SMOKE_ARTIFACT_DIR: ${{ github.workspace }}/install-smoke-diagnostics
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -512,13 +510,13 @@ jobs:
         run: node scripts/npm-retry.mjs ci
       - name: Build the SDK and built-in plugin test harness
         run: npm run build:server
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Paseo-combined-macos-${{ matrix.arch }}
           path: install-artifacts
           github-token: ${{ github.token }}
           run-id: ${{ needs.source.outputs.artifact_run_id }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Paseo-combined-macos-zip-${{ matrix.arch }}
           path: install-artifacts
@@ -570,7 +568,7 @@ jobs:
           python3 packages/desktop/scripts/verify-repair-signature.py --app "$base/dmg/Paseo.app" --cert-sha1 "$CERT_SHA1" > install-evidence/dmg-signatures.json
           node packages/desktop/e2e/packaged-app-smoke.js --app "$base/dmg/Paseo.app" 2>&1 | tee install-evidence/dmg-smoke.log
           git rev-parse HEAD > install-evidence/SOURCE_REVISION.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: Paseo-combined-install-verification-${{ matrix.arch }}

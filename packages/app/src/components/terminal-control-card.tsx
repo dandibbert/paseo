@@ -19,7 +19,7 @@ import { TerminalPane } from "@/components/terminal-pane";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { FormTextInput } from "@/components/ui/form-field";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { usePaneContextOptional, usePaneFocusOptional } from "@/panels/pane-context";
@@ -168,7 +168,7 @@ function TerminalControlPendingBody({
         <Text style={styles.shareLabel}>{t("terminalControl.shareScreenLabel")}</Text>
       </PressHighlight>
 
-      <EditingTextInput
+      <FormTextInput
         initialValue={note}
         onChangeText={onChangeNote}
         placeholder={t("terminalControl.notePlaceholder")}

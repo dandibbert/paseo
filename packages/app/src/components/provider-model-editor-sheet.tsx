@@ -2,12 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import {
-  AdaptiveModalSheet,
-  AdaptiveTextInput,
-  type SheetHeader,
-} from "@/components/adaptive-modal-sheet";
+import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
+import { FormTextInput } from "@/components/ui/form-field";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import type { AgentModelDefinition, AgentProvider } from "@getpaseo/protocol/agent-types";
 import {
@@ -210,7 +207,7 @@ function JsonFields({
     <>
       <View style={editorStyles.field}>
         <Text style={editorStyles.label}>Default thinking option ID</Text>
-        <AdaptiveTextInput
+        <FormTextInput
           initialValue={defaultThinkingOptionId}
           resetKey={`${resetKey}:default-thinking`}
           onChangeText={setDefaultThinkingOptionId}
@@ -223,7 +220,7 @@ function JsonFields({
 
       <View style={editorStyles.field}>
         <Text style={editorStyles.label}>Thinking options (JSON)</Text>
-        <AdaptiveTextInput
+        <FormTextInput
           initialValue={thinkingOptionsJson}
           resetKey={`${resetKey}:thinking-options`}
           onChangeText={setThinkingOptionsJson}
@@ -241,7 +238,7 @@ function JsonFields({
 
       <View style={editorStyles.field}>
         <Text style={editorStyles.label}>Model metadata (JSON)</Text>
-        <AdaptiveTextInput
+        <FormTextInput
           initialValue={metadataJson}
           resetKey={`${resetKey}:metadata`}
           onChangeText={setMetadataJson}
@@ -403,7 +400,7 @@ function OpenProviderModelEditorSheet({
       <View style={editorStyles.form}>
         <View style={editorStyles.field}>
           <Text style={editorStyles.label}>{t("settings.providers.models.modelId")}</Text>
-          <AdaptiveTextInput
+          <FormTextInput
             initialValue={modelId}
             resetKey={`${resetKey}:id`}
             onChangeText={setModelId}
@@ -420,7 +417,7 @@ function OpenProviderModelEditorSheet({
 
         <View style={editorStyles.field}>
           <Text style={editorStyles.label}>Display label</Text>
-          <AdaptiveTextInput
+          <FormTextInput
             initialValue={label}
             resetKey={`${resetKey}:label`}
             onChangeText={setLabel}
@@ -431,7 +428,7 @@ function OpenProviderModelEditorSheet({
 
         <View style={editorStyles.field}>
           <Text style={editorStyles.label}>Description</Text>
-          <AdaptiveTextInput
+          <FormTextInput
             initialValue={description}
             resetKey={`${resetKey}:description`}
             onChangeText={setDescription}
@@ -442,7 +439,7 @@ function OpenProviderModelEditorSheet({
 
         <View style={editorStyles.field}>
           <Text style={editorStyles.label}>Context window (tokens)</Text>
-          <AdaptiveTextInput
+          <FormTextInput
             initialValue={contextWindow}
             resetKey={`${resetKey}:context`}
             onChangeText={setContextWindow}
@@ -460,7 +457,7 @@ function OpenProviderModelEditorSheet({
 
         <View style={editorStyles.field}>
           <Text style={editorStyles.label}>Aliases</Text>
-          <AdaptiveTextInput
+          <FormTextInput
             initialValue={aliases}
             resetKey={`${resetKey}:aliases`}
             onChangeText={setAliases}
