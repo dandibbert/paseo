@@ -449,4 +449,42 @@ describe("plugin timeline projection", () => {
     expect(projectPluginTimelineItems([source], transform)).toEqual([source]);
     expect(transform).not.toHaveBeenCalled();
   });
+
+  it("isolates transformed plugin data objects from later plugin mutations", async () => {
+    const { transformTimelineItem } = await import("./model");
+    const pluginOwned = { nested: { text: "payload" }, list: [1, 2] };
+    const result = transformTimelineItem({
+      item: { type: "assistant_message", text: "payload" },
+      phase: "complete",
+      sourceId: "msg-1",
+      plugins: [
+        {
+          id: "test-plugin",
+          timelineTransformers: [
+            {
+              id: "copy-check",
+              query: { itemType: "assistant_message" },
+              transform: () => ({
+                items: [{ type: "plugin", kind: "card", version: 1, data: pluginOwned }],
+              }),
+            },
+          ],
+        },
+      ] as never,
+    });
+
+    pluginOwned.nested.text = "mutated";
+    pluginOwned.list.push(3);
+
+    expect(result).toEqual([
+      {
+        type: "plugin",
+        id: "msg-1/0",
+        pluginId: "test-plugin",
+        kind: "card",
+        version: 1,
+        data: { nested: { text: "payload" }, list: [1, 2] },
+      },
+    ]);
+  });
 });

@@ -1,6 +1,6 @@
 import { type Dirent, watch } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, resolve, sep } from "node:path";
 import type { BackendDiagnostics, ObservationBackend, ObservationHost } from "./contracts.js";
 import type { ObserverPaths } from "./paths.js";
 import { isMissingPathError, toError } from "./paths.js";
@@ -22,14 +22,28 @@ const FULL_AUDIT_MIN_INTERVAL_MS = 30_000;
 const FULL_AUDIT_MAX_DIRTY_MS = 5 * 60_000;
 
 interface DirectoryEntry {
-  directories: Set<string>;
-  files: Set<string>;
+  // Store single-segment basenames (`Dirent.name`) rather than full paths so large trees
+  // do not retain 100k+ full path strings or `path.join` ConsString/SlicedString trees.
+  directories: Set<string> | null;
+  files: Set<string> | null;
 }
 
-interface Inventory {
-  directories: Set<string>;
+interface SubtreeInventory {
   entries: Map<string, DirectoryEntry>;
-  files: Set<string>;
+  fileCount: number;
+}
+
+/**
+ * Joins an already-normalized directory path with a single `Dirent.name` segment.
+ * Avoids `path.join`, whose POSIX normalizer slices and re-concatenates every path segment
+ * into deep unflattened V8 ConsString/SlicedString trees (~7x memory overhead on 100k+ paths).
+ */
+function joinChildPath(directory: string, name: string): string {
+  const last = directory.charCodeAt(directory.length - 1);
+  if (last === 47 /* / */ || last === 92 /* \ */) {
+    return `${directory}${name}`;
+  }
+  return `${directory}${sep}${name}`;
 }
 
 type WatchDirectory = (
@@ -53,7 +67,8 @@ export function createNativeRecursiveBackend(
 
 class NativeRecursiveBackend implements ObservationBackend {
   private watcher: ReturnType<WatchDirectory> | null = null;
-  private files = new Set<string>();
+  // Total tracked files: sum of `entry.files?.size` across `this.entries` plus `this.orphanFiles.size`.
+  private fileCount = 0;
   // Files classified before their parent directory has an entries bucket.
   // walkSubtree can only reach files through that bucket, so these stay
   // tracked directly until a scoped audit builds the bucket and adopts them.
@@ -61,7 +76,7 @@ class NativeRecursiveBackend implements ObservationBackend {
   // FULL_AUDIT_MAX_DIRTY_MS, 5 minutes) whose parent never got a bucket, not
   // by the size of the tracked set.
   private orphanFiles = new Set<string>();
-  private directories = new Set<string>();
+  // Authoritative directory index: `this.entries.has(dir)` is the tracked directory set.
   private entries = new Map<string, DirectoryEntry>();
   private readonly classifications = new Set<Promise<void>>();
   private readonly classificationQueue: Array<{
@@ -125,7 +140,7 @@ class NativeRecursiveBackend implements ObservationBackend {
   getDiagnostics(): BackendDiagnostics {
     return {
       nativeHandleCount: this.watcher ? 1 : 0,
-      nativeTrackedFileCount: this.files.size,
+      nativeTrackedFileCount: this.fileCount,
       pendingReconciliationWorkCount:
         this.localScopes.size +
         this.changeScopes.size +
@@ -145,10 +160,14 @@ class NativeRecursiveBackend implements ObservationBackend {
     await Promise.allSettled(this.classifications);
     this.watcher?.close();
     this.watcher = null;
-    this.files.clear();
+    this.fileCount = 0;
     this.orphanFiles.clear();
-    this.directories.clear();
     this.entries.clear();
+  }
+
+  private hasTrackedFile(path: string): boolean {
+    if (this.orphanFiles.has(path)) return true;
+    return this.entries.get(dirname(path))?.files?.has(basename(path)) ?? false;
   }
 
   private watchRoot(): void {
@@ -164,13 +183,13 @@ class NativeRecursiveBackend implements ObservationBackend {
       const path = resolve(this.host.root, filename.toString());
       if (this.host.isIgnored(path)) return;
       const scope = path === this.host.root ? this.host.root : dirname(path);
-      const knownDirectory = this.directories.has(path);
+      const knownDirectory = this.entries.has(path);
       this.requestChangeAudit(scope);
       if (eventType === "change") {
         this.host.metrics.nativeChangeEventCount += 1;
         this.host.queueEvent("update", path);
         if (knownDirectory) this.requestAudit(path, true);
-        if (knownDirectory || this.files.has(path)) return;
+        if (knownDirectory || this.hasTrackedFile(path)) return;
         // A coalesced creation can arrive only as a change. Classify unknown
         // paths so later deletion scans can find them in the inventory.
       } else {
@@ -183,15 +202,24 @@ class NativeRecursiveBackend implements ObservationBackend {
           if (entry) {
             // Remember files as soon as we announce them. A coalesced delete must
             // still be found by the next audit, even before the first directory scan.
-            this.files.add(path);
-            entry.files.add(path);
+            const name = basename(path);
+            const files = (entry.files ??= new Set());
+            const wasOrphan = this.orphanFiles.delete(path);
+            if (!files.has(name)) {
+              files.add(name);
+              if (!wasOrphan) this.fileCount += 1;
+            } else if (wasOrphan) {
+              this.fileCount -= 1;
+            }
           } else {
             // No inventory for the parent yet. startClassification already
             // announced this as a create, so it must stay findable for a
             // matching delete: track it directly until a scoped audit builds
             // the bucket and adopts it (see orphanFiles above).
-            this.files.add(path);
-            this.orphanFiles.add(path);
+            if (!this.orphanFiles.has(path)) {
+              this.orphanFiles.add(path);
+              this.fileCount += 1;
+            }
             this.requestAudit(scope);
           }
           return;
@@ -237,13 +265,8 @@ class NativeRecursiveBackend implements ObservationBackend {
     const startedAt = performance.now();
     try {
       if (fullAudit) {
-        const next = await this.scanTree(this.host.root, generation);
+        await this.reconcileFullTree(emitDiff, generation);
         if (!this.canCommit(generation)) return;
-        if (emitDiff) {
-          this.queueDiff(next.files, this.files);
-          this.queueRemovedDirectories(next.directories, this.directories);
-        }
-        this.replaceInventory(next);
         this.lastFullAuditAt = performance.now();
         this.host.metrics.fullReconciliationCount += 1;
       } else {
@@ -268,76 +291,209 @@ class NativeRecursiveBackend implements ObservationBackend {
     }
   }
 
-  private async scanTree(root: string, generation: number): Promise<Inventory> {
-    const files = new Set<string>();
-    const directories = new Set<string>();
-    const entries = new Map<string, DirectoryEntry>();
-    const pending = [root];
+  /**
+   * Reconciles the whole watched root in-place rather than constructing a second full
+   * copy of the inventory. Eliminates the 2x heap/RSS spike during safety and ignore audits.
+   */
+  private async reconcileFullTree(emitDiff: boolean, generation: number): Promise<void> {
+    const visited = new Set<string>();
+    const pending = [this.host.root];
     const slice = createScanSliceBudget();
+    let visitedFiles = 0;
+
     while (pending.length > 0 && this.canCommit(generation)) {
       const directory = pending.pop();
-      if (!directory) continue;
-      if (this.host.isIgnored(directory)) continue;
-      let children: Dirent[];
-      try {
-        children = await readdir(directory, { withFileTypes: true });
-      } catch (error) {
-        if (isMissingPathError(error) && !this.host.isActive()) {
-          return { directories, entries, files };
-        }
-        if (!isMissingPathError(error) || directory === this.host.root) throw error;
-        continue;
-      }
-      if (!this.canCommit(generation)) return { directories, entries, files };
-      if (this.host.isIgnored(directory)) continue;
-      const inventory: Inventory = { directories, entries, files };
-      const keepScanning = await this.scanDirectoryChildren(
+      if (!directory || this.host.isIgnored(directory)) continue;
+      const children = await this.readChildrenForTreeScan(directory);
+      if (!children || !this.canCommit(generation) || this.host.isIgnored(directory)) continue;
+
+      const baseCount = visitedFiles + visited.size + 1;
+      const next = await this.buildDirectoryEntry(
         directory,
         children,
+        baseCount,
         generation,
-        inventory,
-        pending,
         slice,
       );
-      if (!keepScanning) return inventory;
-      if (slice.isExpired()) {
-        await slice.yield();
-      }
+      if (!next) continue;
+
+      visitedFiles += this.commitFullAuditDirectory(directory, next, emitDiff);
+      visited.add(directory);
+      this.enqueueChildDirectories(directory, next.directories, pending);
+      if (slice.isExpired()) await slice.yield();
     }
-    return { directories, entries, files };
+
+    if (!this.canCommit(generation)) return;
+    this.pruneUnvisitedEntries(visited, emitDiff);
   }
 
-  private async scanDirectoryChildren(
+  private commitFullAuditDirectory(
+    directory: string,
+    next: DirectoryEntry,
+    emitDiff: boolean,
+  ): number {
+    const previous = this.entries.get(directory);
+    const adoptedOrphans = this.adoptDirectoryFiles(
+      directory,
+      previous?.files ?? null,
+      next.files,
+      emitDiff,
+    );
+    if (emitDiff) {
+      this.emitDeletedDirectoryFiles(directory, previous?.files ?? null, next.files);
+    }
+    const nextFileCount = next.files?.size ?? 0;
+    const prevFileCount = previous?.files?.size ?? 0;
+    this.fileCount += nextFileCount - prevFileCount - adoptedOrphans;
+    this.entries.set(directory, next);
+    return nextFileCount;
+  }
+
+  private async readChildrenForTreeScan(directory: string): Promise<Dirent[] | null> {
+    try {
+      return await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (isMissingPathError(error) && !this.host.isActive()) return null;
+      if (!isMissingPathError(error) || directory === this.host.root) throw error;
+      return null;
+    }
+  }
+
+  private async buildDirectoryEntry(
     directory: string,
     children: Dirent[],
+    baseCount: number,
     generation: number,
-    inventory: Inventory,
-    pending: string[],
     slice: ScanSliceBudget,
-  ): Promise<boolean> {
-    const baseCount = inventory.files.size + inventory.directories.size + 1;
+  ): Promise<DirectoryEntry | null> {
     this.assertWithinLimit(baseCount);
-    const entry: DirectoryEntry = { directories: new Set(), files: new Set() };
+    let directories: Set<string> | null = null;
+    let files: Set<string> | null = null;
     for (const child of children) {
       if (slice.shouldYield()) {
         await slice.yield();
-        if (!this.canCommit(generation)) return false;
-        if (this.host.isIgnored(directory)) return true;
+        if (!this.canCommit(generation) || this.host.isIgnored(directory)) return null;
       }
-      const path = join(directory, child.name);
-      if (this.host.isIgnoredRoot(path)) continue;
+      const childPath = joinChildPath(directory, child.name);
+      if (this.host.isIgnoredRoot(childPath)) continue;
       if (child.isDirectory()) {
-        entry.directories.add(path);
+        (directories ??= new Set()).add(child.name);
       } else {
-        entry.files.add(path);
-        this.assertWithinLimit(baseCount + entry.files.size);
+        const fileSet = (files ??= new Set());
+        fileSet.add(child.name);
+        this.assertWithinLimit(baseCount + fileSet.size);
       }
     }
-    inventory.directories.add(directory);
-    for (const file of entry.files) inventory.files.add(file);
-    for (const childDir of entry.directories) pending.push(childDir);
-    inventory.entries.set(directory, entry);
-    return true;
+    return { directories, files };
+  }
+
+  private adoptDirectoryFiles(
+    directory: string,
+    previousFiles: Set<string> | null,
+    nextFiles: Set<string> | null,
+    emitCreates: boolean,
+  ): number {
+    if (!nextFiles) return 0;
+    let adoptedOrphans = 0;
+    const hasOrphans = this.orphanFiles.size > 0;
+    for (const name of nextFiles) {
+      const wasTracked = previousFiles?.has(name) ?? false;
+      if (hasOrphans) {
+        const fullPath = joinChildPath(directory, name);
+        if (this.orphanFiles.delete(fullPath)) {
+          adoptedOrphans += 1;
+          continue;
+        }
+        if (emitCreates && !wasTracked) this.host.queueEvent("create", fullPath);
+        continue;
+      }
+      if (emitCreates && !wasTracked) {
+        this.host.queueEvent("create", joinChildPath(directory, name));
+      }
+    }
+    return adoptedOrphans;
+  }
+
+  private emitDeletedDirectoryFiles(
+    directory: string,
+    previousFiles: Set<string> | null,
+    nextFiles: Set<string> | null,
+  ): number {
+    if (!previousFiles) return 0;
+    let deleted = 0;
+    for (const name of previousFiles) {
+      if (nextFiles?.has(name)) continue;
+      deleted += 1;
+      this.host.queueEvent("delete", joinChildPath(directory, name));
+    }
+    return deleted;
+  }
+
+  private enqueueChildDirectories(
+    directory: string,
+    directories: Set<string> | null,
+    pending: string[],
+  ): void {
+    if (!directories) return;
+    for (const childDir of directories) {
+      pending.push(joinChildPath(directory, childDir));
+    }
+  }
+
+  private pruneUnvisitedEntries(visited: Set<string>, emitDiff: boolean): void {
+    for (const [directory, entry] of this.entries) {
+      if (visited.has(directory)) continue;
+      if (entry.files) {
+        this.fileCount -= entry.files.size;
+        if (emitDiff) this.emitDeletedDirectoryFiles(directory, entry.files, null);
+      }
+      this.entries.delete(directory);
+      if (emitDiff && !this.hasTrackedFile(directory)) {
+        this.host.queueEvent("delete", directory);
+      }
+    }
+    for (const path of this.orphanFiles) {
+      this.orphanFiles.delete(path);
+      this.fileCount -= 1;
+      if (emitDiff && !this.hasTrackedFile(path)) {
+        this.host.queueEvent("delete", path);
+      }
+    }
+  }
+
+  private async scanTree(root: string, generation: number): Promise<SubtreeInventory> {
+    const entries = new Map<string, DirectoryEntry>();
+    const pending = [root];
+    const slice = createScanSliceBudget();
+    const inventory: SubtreeInventory = { entries, fileCount: 0 };
+    while (pending.length > 0 && this.canCommit(generation)) {
+      const directory = pending.pop();
+      if (!directory || this.host.isIgnored(directory)) continue;
+      const children = await this.readChildrenForTreeScan(directory);
+      if (!children) {
+        if (!this.host.isActive()) return inventory;
+        continue;
+      }
+      if (!this.canCommit(generation)) return inventory;
+      if (this.host.isIgnored(directory)) continue;
+      const baseCount = inventory.fileCount + inventory.entries.size + 1;
+      const entry = await this.buildDirectoryEntry(
+        directory,
+        children,
+        baseCount,
+        generation,
+        slice,
+      );
+      if (!entry) {
+        if (!this.canCommit(generation)) return inventory;
+        continue;
+      }
+      inventory.fileCount += entry.files?.size ?? 0;
+      this.enqueueChildDirectories(directory, entry.directories, pending);
+      inventory.entries.set(directory, entry);
+      if (slice.isExpired()) await slice.yield();
+    }
+    return inventory;
   }
 
   private async reconcileScopes(
@@ -375,63 +531,100 @@ class NativeRecursiveBackend implements ObservationBackend {
       this.removeSubtree(directory, false);
       return;
     }
-    if (directory !== this.host.root && !this.directories.has(directory)) {
+    if (directory !== this.host.root && !this.entries.has(directory)) {
       await this.reconcileUnknownSubtree(directory, generation);
       return;
     }
     const next = await this.readDirectory(directory, generation);
     if (!this.canCommit(generation)) return;
     if (!next) {
-      if (this.host.isIgnored(directory)) {
-        this.removeSubtree(directory, false);
-        return;
-      }
-      this.removeSubtree(directory, true);
+      this.removeSubtree(directory, !this.host.isIgnored(directory));
       return;
     }
-    const previous = this.entries.get(directory) ?? {
-      directories: new Set<string>(),
-      files: new Set<string>(),
-    };
-    for (const path of previous.files) {
-      if (!next.files.has(path)) {
-        this.files.delete(path);
-        this.host.queueEvent("delete", path);
+    const previous = this.entries.get(directory);
+    this.fileCount -= this.emitDeletedDirectoryFiles(
+      directory,
+      previous?.files ?? null,
+      next.files,
+    );
+    this.removeDeletedChildDirectories(directory, previous?.directories ?? null, next.directories);
+    const adoptedOrphans = this.adoptDirectoryFiles(
+      directory,
+      previous?.files ?? null,
+      next.files,
+      true,
+    );
+    const addedFiles = this.countAddedDirectoryFiles(previous?.files ?? null, next.files);
+    this.fileCount += addedFiles - adoptedOrphans;
+    const completed = await this.reconcileAddedChildDirectories(
+      directory,
+      previous?.directories ?? null,
+      next,
+      generation,
+    );
+    if (!completed) return;
+    this.entries.set(directory, next);
+    this.assertWithinLimit(this.fileCount + this.entries.size);
+  }
+
+  private countAddedDirectoryFiles(
+    previousFiles: Set<string> | null,
+    nextFiles: Set<string> | null,
+  ): number {
+    if (!nextFiles) return 0;
+    let added = 0;
+    for (const name of nextFiles) {
+      if (!previousFiles?.has(name)) added += 1;
+    }
+    return added;
+  }
+
+  private removeDeletedChildDirectories(
+    directory: string,
+    previousDirectories: Set<string> | null,
+    nextDirectories: Set<string> | null,
+  ): void {
+    if (!previousDirectories) return;
+    for (const name of previousDirectories) {
+      if (!nextDirectories?.has(name)) {
+        this.removeSubtree(joinChildPath(directory, name), true);
       }
     }
-    for (const path of previous.directories) {
-      if (!next.directories.has(path)) this.removeSubtree(path, true);
-    }
-    for (const path of next.files) {
-      this.orphanFiles.delete(path);
-      if (!previous.files.has(path)) {
-        this.files.add(path);
-        this.host.queueEvent("create", path);
-      }
-    }
-    for (const path of next.directories) {
-      if (previous.directories.has(path)) continue;
-      const inventory = await this.scanTree(path, generation);
-      if (!this.canCommit(generation)) return;
-      if (!inventory.directories.has(path)) {
-        next.directories.delete(path);
+  }
+
+  private async reconcileAddedChildDirectories(
+    directory: string,
+    previousDirectories: Set<string> | null,
+    next: DirectoryEntry,
+    generation: number,
+  ): Promise<boolean> {
+    if (!next.directories) return true;
+    for (const name of next.directories) {
+      if (previousDirectories?.has(name)) continue;
+      const childPath = joinChildPath(directory, name);
+      const inventory = await this.scanTree(childPath, generation);
+      if (!this.canCommit(generation)) return false;
+      if (!inventory.entries.has(childPath)) {
+        next.directories.delete(name);
         continue;
       }
       this.mergeInventory(inventory, true);
     }
-    this.directories.add(directory);
-    this.entries.set(directory, next);
-    this.assertWithinLimit(this.files.size + this.directories.size);
+    if (next.directories.size === 0) next.directories = null;
+    return true;
   }
 
   private async reconcileUnknownSubtree(directory: string, generation: number): Promise<void> {
     const inventory = await this.scanTree(directory, generation);
     if (!this.canCommit(generation)) return;
-    if (!inventory.directories.has(directory)) {
+    if (!inventory.entries.has(directory)) {
       this.removeSubtree(directory, true);
       return;
     }
-    this.entries.get(dirname(directory))?.directories.add(directory);
+    const parent = this.entries.get(dirname(directory));
+    if (parent) {
+      (parent.directories ??= new Set()).add(basename(directory));
+    }
     this.mergeInventory(inventory, true);
   }
 
@@ -448,86 +641,84 @@ class NativeRecursiveBackend implements ObservationBackend {
       return null;
     }
     if (!this.canCommit(generation) || this.host.isIgnored(directory)) return null;
-    const entry: DirectoryEntry = { directories: new Set(), files: new Set() };
+    let directories: Set<string> | null = null;
+    let files: Set<string> | null = null;
     const slice = createScanSliceBudget();
     for (const child of children) {
       if (slice.shouldYield()) {
         await slice.yield();
         if (!this.canCommit(generation) || this.host.isIgnored(directory)) return null;
       }
-      const path = join(directory, child.name);
+      const path = joinChildPath(directory, child.name);
       if (this.host.isIgnoredRoot(path)) continue;
-      if (child.isDirectory()) entry.directories.add(path);
-      else entry.files.add(path);
+      if (child.isDirectory()) (directories ??= new Set()).add(child.name);
+      else (files ??= new Set()).add(child.name);
     }
-    return entry;
+    return { directories, files };
   }
 
   private async reconcileSubtree(directory: string, generation: number): Promise<void> {
-    if (!this.directories.has(directory) || this.host.isIgnored(directory)) return;
+    if (!this.entries.has(directory) || this.host.isIgnored(directory)) return;
     const inventory = await this.scanTree(directory, generation);
     if (!this.canCommit(generation)) return;
-    const previousFiles = new Set<string>();
-    for (const tracked of this.walkSubtree(directory)) {
-      const entry = this.entries.get(tracked);
-      if (!entry) continue;
-      for (const file of entry.files) previousFiles.add(file);
-    }
-    this.queueDiff(inventory.files, previousFiles);
-    this.queueRemovedDirectories(inventory.directories, this.walkSubtree(directory));
+    this.emitSubtreeDiff(directory, inventory);
     this.removeSubtree(directory, false);
     // removeSubtree unlinks `directory` from its own parent's directories set
     // as part of tearing down the old subtree. Mirror reconcileUnknownSubtree
     // and re-link it, guarded on the directory still existing -- it can
-    // vanish between the `this.directories.has` check above and this scan --
+    // vanish between the `this.entries.has` check above and this scan --
     // or walkSubtree can no longer reach anything under it from the root.
-    if (inventory.directories.has(directory)) {
-      this.entries.get(dirname(directory))?.directories.add(directory);
+    if (inventory.entries.has(directory)) {
+      const parent = this.entries.get(dirname(directory));
+      if (parent) {
+        (parent.directories ??= new Set()).add(basename(directory));
+      }
     }
     this.mergeInventory(inventory, false);
   }
 
-  private queueDiff(nextFiles: Set<string>, previousFiles: Set<string>): void {
-    for (const path of nextFiles) {
-      if (!previousFiles.has(path)) this.host.queueEvent("create", path);
+  private emitSubtreeDiff(directory: string, inventory: SubtreeInventory): void {
+    const previousDirs = [...this.walkSubtree(directory)];
+    for (const [dir, entry] of inventory.entries) {
+      if (!entry.files) continue;
+      const previous = this.entries.get(dir);
+      for (const name of entry.files) {
+        if (previous?.files?.has(name)) continue;
+        const fullPath = joinChildPath(dir, name);
+        if (!this.orphanFiles.has(fullPath)) {
+          this.host.queueEvent("create", fullPath);
+        }
+      }
     }
-    for (const path of previousFiles) {
-      if (!nextFiles.has(path)) this.host.queueEvent("delete", path);
+    for (const dir of previousDirs) {
+      const previous = this.entries.get(dir);
+      const next = inventory.entries.get(dir);
+      this.emitDeletedDirectoryFiles(dir, previous?.files ?? null, next?.files ?? null);
+      if (!next) {
+        this.host.queueEvent("delete", dir);
+      }
     }
   }
 
-  private queueRemovedDirectories(next: Set<string>, previous: Iterable<string>): void {
-    for (const directory of previous) {
-      if (!next.has(directory)) this.host.queueEvent("delete", directory);
+  private mergeInventory(inventory: SubtreeInventory, emitCreates: boolean): void {
+    for (const [directory, entry] of inventory.entries) {
+      const previous = this.entries.get(directory);
+      const adoptedOrphans = this.adoptDirectoryFiles(
+        directory,
+        previous?.files ?? null,
+        entry.files,
+        emitCreates,
+      );
+      this.fileCount += (entry.files?.size ?? 0) - (previous?.files?.size ?? 0) - adoptedOrphans;
+      this.entries.set(directory, entry);
     }
+    this.assertWithinLimit(this.fileCount + this.entries.size);
   }
 
-  private replaceInventory(inventory: Inventory): void {
-    this.files = inventory.files;
-    // A full scan gives every existing file a directory-index home.
-    this.orphanFiles.clear();
-    this.directories = inventory.directories;
-    this.entries = inventory.entries;
-  }
-
-  private mergeInventory(inventory: Inventory, emitCreates: boolean): void {
-    for (const directory of inventory.directories) this.directories.add(directory);
-    for (const [directory, entry] of inventory.entries) this.entries.set(directory, entry);
-    for (const path of inventory.files) {
-      this.orphanFiles.delete(path);
-      const added = !this.files.has(path);
-      this.files.add(path);
-      if (emitCreates && added) this.host.queueEvent("create", path);
-    }
-    this.assertWithinLimit(this.files.size + this.directories.size);
-  }
-
-  // Depends on the invariant that every tracked directory has an `entries`
-  // bucket, and that `this.directories` and `this.entries` are written and
-  // cleared together. A root with no bucket yields nothing here, which makes
-  // `removeSubtree` a near no-op for that root — it deletes nothing from
-  // `entries`/`directories` and only cleans up matching `orphanFiles` — so
-  // nothing enforces the invariant beyond this comment.
+  // Depends on the invariant that every tracked directory has an `entries` bucket.
+  // A root with no bucket yields nothing here, which makes `removeSubtree` a near
+  // no-op for that root — it deletes nothing from `entries` and only cleans up
+  // matching `orphanFiles` — so nothing enforces the invariant beyond this comment.
   private *walkSubtree(root: string): Generator<string> {
     const stack = [root];
     while (stack.length > 0) {
@@ -536,7 +727,11 @@ class NativeRecursiveBackend implements ObservationBackend {
       const entry = this.entries.get(directory);
       if (!entry) continue;
       yield directory;
-      for (const child of entry.directories) stack.push(child);
+      if (entry.directories) {
+        for (const childName of entry.directories) {
+          stack.push(joinChildPath(directory, childName));
+        }
+      }
     }
   }
 
@@ -544,16 +739,15 @@ class NativeRecursiveBackend implements ObservationBackend {
     for (const directory of this.walkSubtree(root)) {
       const entry = this.entries.get(directory);
       if (entry) {
-        for (const file of entry.files) {
-          if (!this.files.delete(file)) continue;
-          if (emitDeletes) this.host.queueEvent("delete", file);
+        if (entry.files) {
+          this.fileCount -= entry.files.size;
+          if (emitDeletes) this.emitDeletedDirectoryFiles(directory, entry.files, null);
         }
         // A native rename can name only a deleted file. The scoped scan still
         // knows its parent disappeared, so report that topology change too.
         if (emitDeletes) this.host.queueEvent("delete", directory);
       }
       this.entries.delete(directory);
-      this.directories.delete(directory);
     }
     // Orphaned files have no directory-index home, so walkSubtree cannot
     // find them. This set is bounded by every file classified within one
@@ -562,13 +756,23 @@ class NativeRecursiveBackend implements ObservationBackend {
     for (const path of this.orphanFiles) {
       if (!this.host.isPathInside(root, path)) continue;
       this.orphanFiles.delete(path);
-      if (this.files.delete(path) && emitDeletes) this.host.queueEvent("delete", path);
+      this.fileCount -= 1;
+      if (emitDeletes) this.host.queueEvent("delete", path);
     }
     // `root` can be a tracked file rather than a directory.
-    if (this.files.delete(root) && emitDeletes) this.host.queueEvent("delete", root);
+    if (this.orphanFiles.delete(root)) {
+      this.fileCount -= 1;
+      if (emitDeletes) this.host.queueEvent("delete", root);
+    }
     const parent = this.entries.get(dirname(root));
-    parent?.directories.delete(root);
-    parent?.files.delete(root);
+    if (parent) {
+      const name = basename(root);
+      parent.directories?.delete(name);
+      if (parent.files?.delete(name)) {
+        this.fileCount -= 1;
+        if (emitDeletes) this.host.queueEvent("delete", root);
+      }
+    }
   }
 
   private requestAudit(scope: string, recursive = false): void {

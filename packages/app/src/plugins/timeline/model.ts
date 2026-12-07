@@ -5,6 +5,7 @@ import type {
 } from "@getpaseo/plugin";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { InstalledPlugin } from "../types";
+import { ownCopy } from "../freeze";
 
 export interface InstalledPluginTimelineItem extends PluginTimelineItem {
   id: string;
@@ -90,7 +91,9 @@ export function transformTimelineItem(
           id: transformedItem.id ?? `${input.sourceId}/${index}`,
           kind: transformedItem.kind,
           version: transformedItem.version,
-          data: JSON.parse(JSON.stringify(transformedItem.data)) as PluginTimelineData,
+          // `parseTransformResult` already verified JSON-compatibility; `ownCopy` isolates all
+          // plugin-owned objects/arrays while letting V8 share immutable string buffers.
+          data: ownCopy(transformedItem.data),
           pluginId: plugin.id,
         }));
       } catch (error) {

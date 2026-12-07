@@ -557,3 +557,15 @@ it("validates agent.queue outbound responses and update events via zod-aot", () 
     });
   }
 });
+
+it("keeps generated ws-outbound.aot.ts Latin-1 so V8 does not widen the script source to UTF-16", async () => {
+  const source = await readFile(generatedWSOutboundPath, "utf8");
+  let firstNonLatin1Index = -1;
+  for (let i = 0; i < source.length; i += 1) {
+    if (source.charCodeAt(i) > 0xff) {
+      firstNonLatin1Index = i;
+      break;
+    }
+  }
+  expect(firstNonLatin1Index).toBe(-1);
+});
