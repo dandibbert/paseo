@@ -1,16 +1,18 @@
-import type {
-  AgentMetric,
-  AgentOptionControl,
-  AgentOptionSelectControl,
-  AgentOptionToggleControl,
-  AgentProviderNotice,
-  AgentTaskItem,
-  AgentTurnTelemetry,
-  JsonValue,
-  ProviderOptions,
-  ProviderSwitchContextSummary,
-  ProviderSwitchTimelineItem,
-  ToolPolicy,
+import {
+  AGENT_MODE_PERMISSION_TIERS,
+  type AgentMetric,
+  type AgentModePermissionTier,
+  type AgentOptionControl,
+  type AgentOptionSelectControl,
+  type AgentOptionToggleControl,
+  type AgentProviderNotice,
+  type AgentTaskItem,
+  type AgentTurnTelemetry,
+  type JsonValue,
+  type ProviderOptions,
+  type ProviderSwitchContextSummary,
+  type ProviderSwitchTimelineItem,
+  type ToolPolicy,
 } from "@getpaseo/protocol/agent-types";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type {
@@ -28,8 +30,10 @@ import type {
 } from "@getpaseo/plugin/server/provider";
 import type { PaseoToolCatalog } from "./tools/types.js";
 
+export { AGENT_MODE_PERMISSION_TIERS };
 export type {
   AgentMetric,
+  AgentModePermissionTier,
   AgentOptionControl,
   AgentOptionSelectControl,
   AgentOptionToggleControl,
@@ -102,6 +106,7 @@ export interface AgentMode {
   description?: string;
   icon?: string;
   colorTier?: string;
+  permissionTier?: AgentModePermissionTier;
   isUnattended?: boolean;
 }
 

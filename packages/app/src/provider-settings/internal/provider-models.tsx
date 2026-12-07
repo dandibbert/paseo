@@ -1,4 +1,7 @@
-import { EyeOff, Pencil, Plus, Trash2 } from "lucide-react-native";
+import EyeOff from "lucide-react-native/icons/eye-off";
+import Pencil from "lucide-react-native/icons/pencil";
+import Plus from "lucide-react-native/icons/plus";
+import Trash2 from "lucide-react-native/icons/trash";
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";

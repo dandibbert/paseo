@@ -1,5 +1,7 @@
 import * as Clipboard from "expo-clipboard";
-import { Copy, Download, FolderOpen } from "lucide-react-native";
+import Copy from "lucide-react-native/icons/copy";
+import Download from "lucide-react-native/icons/download";
+import FolderOpen from "lucide-react-native/icons/folder-open";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";

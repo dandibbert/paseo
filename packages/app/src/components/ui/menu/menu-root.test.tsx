@@ -9,7 +9,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MenuRoot, MenuTrigger } from "./menu-root";
 import { MenuSurface } from "./menu-surface";
 import { MenuItem } from "./menu-item";
+import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
+
+function renderWithActions(element: React.ReactElement) {
+  const scopes = createActionScopeStore();
+  return render(
+    <ActionRegistryProvider actions={createActionRegistry({ scopes })} scopes={scopes}>
+      {element}
+    </ActionRegistryProvider>,
+  );
+}
 
 beforeEach(() => vi.stubGlobal("React", React));
 
@@ -95,7 +105,7 @@ function HigherOverlay({ onClose }: { onClose: () => void }) {
     onKeyDown: close,
   });
   return (
-    <div ref={scope} tabIndex={-1}>
+    <div ref={scope.ref} tabIndex={-1}>
       <button type="button">Dialog action</button>
     </div>
   );
@@ -124,7 +134,7 @@ describe("compact web menu keyboard ownership", () => {
 
   it("dismisses a sheet on Escape, restores its trigger focus, and can reopen without selecting", async () => {
     const select = vi.fn();
-    const view = render(<CompactMenuFixture onSelect={select} />);
+    const view = renderWithActions(<CompactMenuFixture onSelect={select} />);
     const trigger = view.getByRole("button", { name: "Agent actions" });
     trigger.focus();
     fireEvent.click(trigger);
@@ -144,7 +154,7 @@ describe("compact web menu keyboard ownership", () => {
 
   it("shares arrow navigation and keyboard selection with popovers", async () => {
     const select = vi.fn();
-    const view = render(<CompactMenuFixture onSelect={select} />);
+    const view = renderWithActions(<CompactMenuFixture onSelect={select} />);
     fireEvent.click(view.getByRole("button", { name: "Agent actions" }));
     const open = await view.findByRole("menuitem", { name: "Open agent" });
     open.focus();
@@ -158,7 +168,7 @@ describe("compact web menu keyboard ownership", () => {
 
   it("leaves the sheet open when Escape belongs to a higher overlay", async () => {
     const select = vi.fn();
-    const view = render(<StackedMenuFixture onSelect={select} />);
+    const view = renderWithActions(<StackedMenuFixture onSelect={select} />);
     fireEvent.click(view.getByRole("button", { name: "Agent actions" }));
     await view.findByRole("menuitem", { name: "Open agent" });
     fireEvent.click(view.getByRole("button", { name: "Show dialog" }));

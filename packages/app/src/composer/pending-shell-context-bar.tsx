@@ -1,5 +1,7 @@
 import type { AgentShellContextSummary } from "@getpaseo/protocol/messages";
-import { ChevronRight, Terminal, X } from "lucide-react-native";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import Terminal from "lucide-react-native/icons/terminal";
+import X from "lucide-react-native/icons/x";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";

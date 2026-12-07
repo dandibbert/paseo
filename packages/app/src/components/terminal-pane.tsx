@@ -14,11 +14,9 @@ import {
 } from "react-native";
 import Animated, { runOnJS, useAnimatedReaction } from "react-native-reanimated";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import {
-  Keyboard as KeyboardIcon,
-  KeyboardOff as KeyboardOffIcon,
-  LockKeyhole,
-} from "lucide-react-native";
+import KeyboardIcon from "lucide-react-native/icons/keyboard";
+import KeyboardOffIcon from "lucide-react-native/icons/keyboard-off";
+import LockKeyhole from "lucide-react-native/icons/lock-keyhole";
 import type { TerminalKeyInput } from "@getpaseo/protocol/terminal-key-input";
 import {
   DEFAULT_TERMINAL_INPUT_MODE_STATE,

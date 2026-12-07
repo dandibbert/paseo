@@ -1,3 +1,4 @@
+import { ActionCover } from "@/actions";
 import {
   createContext,
   useCallback,
@@ -29,7 +30,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from "react-native-reanimated";
-import { ChevronLeft } from "lucide-react-native";
+import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isWeb } from "@/constants/platform";
 import { BottomSafeAreaInset } from "@/components/ui/bottom-safe-area-inset";
@@ -64,7 +65,7 @@ import {
   resolveSheetCanvasStaticContentHeight,
 } from "./menu-sheet-layout";
 import type { Alignment, Placement } from "../anchor";
-import type { KeyboardFocusScope } from "@/keyboard/actions";
+import type { KeyboardFocusScope } from "@/keyboard";
 
 const ThemedChevronLeft = withUnistyles(ChevronLeft);
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -428,7 +429,7 @@ function MenuSheetSurface({
   );
 
   const handleClose = useCallback(() => menu.setOpen(false), [menu]);
-  const setWebOverlayScope = useMenuOverlayRegistration({
+  const webOverlayHandle = useMenuOverlayRegistration({
     visible: menu.open,
     layer: sheetLayer,
     onClose: handleClose,
@@ -475,7 +476,9 @@ function MenuSheetSurface({
     (content) => (
       <OverlayLayerProvider layer={sheetLayer}>
         <MenuContextProvider value={menu}>
-          <MenuSurfaceContext.Provider value={surfaceValue}>{content}</MenuSurfaceContext.Provider>
+          <MenuSurfaceContext.Provider value={surfaceValue}>
+            <ActionCover name="paseo/menu">{content}</ActionCover>
+          </MenuSurfaceContext.Provider>
         </MenuContextProvider>
       </OverlayLayerProvider>
     ),
@@ -548,7 +551,7 @@ function MenuSheetSurface({
       keyboardBlurBehavior="restore"
     >
       <View
-        ref={setWebOverlayScope}
+        ref={webOverlayHandle.ref}
         collapsable={false}
         tabIndex={-1}
         dataSet={sheetDataSet}

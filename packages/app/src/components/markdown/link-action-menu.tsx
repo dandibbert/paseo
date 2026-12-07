@@ -1,5 +1,7 @@
 import * as Clipboard from "expo-clipboard";
-import { Copy, ExternalLink, Share2 } from "lucide-react-native";
+import Copy from "lucide-react-native/icons/copy";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import Share2 from "lucide-react-native/icons/share-2";
 import {
   createContext,
   useCallback,

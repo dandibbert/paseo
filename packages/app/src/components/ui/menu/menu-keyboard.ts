@@ -29,6 +29,7 @@ export function useMenuOverlayRegistration({
     [onClose],
   );
   return useOverlayRegistration({
+    name: "paseo/menu",
     keys: ["Escape"],
     active: visible,
     layer,

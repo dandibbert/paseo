@@ -1,4 +1,4 @@
-import { Clock } from "lucide-react-native";
+import Clock from "lucide-react-native/icons/clock";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";

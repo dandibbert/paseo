@@ -3,15 +3,13 @@ import { useTranslation } from "react-i18next";
 import { Modal, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import {
-  Check,
-  ChevronRight,
-  ExternalLink,
-  Hand,
-  SquareCheck,
-  Terminal,
-  XCircle,
-} from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import Hand from "lucide-react-native/icons/hand";
+import SquareCheck from "lucide-react-native/icons/square-check";
+import Terminal from "lucide-react-native/icons/terminal";
+import XCircle from "lucide-react-native/icons/circle-x";
 import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import type { TerminalControlPrompt } from "@getpaseo/protocol/messages";
 import { useDisclosureHold } from "@/agent-stream/disclosure";

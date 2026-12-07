@@ -1,4 +1,4 @@
-import { Timer } from "lucide-react-native";
+import Timer from "lucide-react-native/icons/timer";
 import { useTranslation } from "react-i18next";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { Text, View } from "react-native";

@@ -1,18 +1,16 @@
 import { router, usePathname } from "expo-router";
-import {
-  CalendarClock,
-  ChevronsUpDown,
-  History,
-  Plus,
-  Search,
-  UserRound,
-} from "lucide-react-native";
+import CalendarClock from "lucide-react-native/icons/calendar-clock";
+import ChevronsUpDown from "lucide-react-native/icons/chevrons-up-down";
+import History from "lucide-react-native/icons/rotate-ccw-clock";
+import Plus from "lucide-react-native/icons/plus";
+import Search from "lucide-react-native/icons/search";
+import UserRound from "lucide-react-native/icons/user-round";
 import { memo, useCallback, useMemo, useRef, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
 import { useHostFeature, useHostFeatureMap } from "@/runtime/host-features";

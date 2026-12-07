@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Text, View } from "react-native";
-import { MoreHorizontal } from "lucide-react-native";
+import MoreHorizontal from "lucide-react-native/icons/ellipsis";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";

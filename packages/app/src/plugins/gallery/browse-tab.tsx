@@ -23,7 +23,7 @@ import {
   formatInstallCount,
   listingAuthor,
   listingAuthorAvatar,
-  listingImages,
+  listingFirstImage,
   listingText,
   type DirectorySort,
 } from "./listing";
@@ -119,7 +119,7 @@ function FeaturedCard({
   const { i18n } = useTranslation();
   const meta = useListingMeta();
   const { name, description } = listingText(listing, i18n.language);
-  const image = listingImages(listing)[0];
+  const image = listingFirstImage(listing, i18n.language);
   const source = useMemo(() => (image ? { uri: image } : null), [image]);
   const open = useCallback(
     () => router.push(buildPluginListingRoute(serverId, listing.id)),
@@ -174,11 +174,11 @@ function Featured({
   listings: PluginListing[];
   onPrepareOpen(listingId: string): void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const compact = useIsCompactFormFactor();
   const showMedia = useMemo(
-    () => listings.some((listing) => listingImages(listing).length > 0),
-    [listings],
+    () => listings.some((listing) => Boolean(listingFirstImage(listing, i18n.language))),
+    [i18n.language, listings],
   );
   return (
     <SettingsSection title={t("settings.plugins.gallery.sections.featured")}>
