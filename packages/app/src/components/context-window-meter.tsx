@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import {
+  Keyboard,
   Pressable,
   type PressableStateCallbackType,
   Text,
@@ -200,7 +201,10 @@ export function ContextWindowMeter({
   const { finePointer } = usePointerCapabilities();
   const opensSheet = isCompact || (isWeb && !finePointer);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
-  const openSheet = useCallback(() => setIsSheetOpen(true), []);
+  const openSheet = useCallback(() => {
+    if (isNative) Keyboard.dismiss();
+    setIsSheetOpen(true);
+  }, []);
   const closeSheet = useCallback(() => setIsSheetOpen(false), []);
   const geometry = getMeterGeometry(showPercentage, toolbarRing);
   const { percentage, context } = useMemo(
