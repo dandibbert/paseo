@@ -136,6 +136,7 @@ import {
   createAntigravityAccount,
   saveAntigravityAccountApiKey,
 } from "./agent/antigravity-account.js";
+import { AntigravityAccountTools } from "./agent/antigravity-account-tools.js";
 import { toWireDaemonConfig, type DaemonConfigStore } from "./daemon-config-store.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@getpaseo/protocol/error-utils";
@@ -3715,6 +3716,8 @@ export class Session {
     switch (msg.type) {
       case "provider.antigravity.configure.request":
         return this.handleAntigravityAccount(msg);
+      case "provider.antigravity.accounts.request":
+        return this.handleAntigravityAccounts(msg);
       case "set_agent_mode_request":
         return this.agentConfigSession.handleSetAgentModeRequest(msg);
       case "set_agent_model_request":
@@ -6277,6 +6280,42 @@ export class Session {
       case "cancel":
         if (flowId) await this.antigravityLogins.get(source)?.login.cancel(flowId);
         return { provider };
+    }
+  }
+
+  private async handleAntigravityAccounts(
+    request: Extract<SessionInboundMessage, { type: "provider.antigravity.accounts.request" }>,
+  ): Promise<void> {
+    const { requestId, provider, item } = request;
+    const tools = AntigravityAccountTools.for(this.daemonConfigStore, this.sessionLogger);
+    try {
+      switch (request.operation) {
+        case "status":
+          break;
+        case "sync":
+          await tools.sync(provider);
+          break;
+        case "set-excluded":
+          if (!provider || !item) throw new Error("Choose an account and an item.");
+          await tools.setExcluded(provider, item, request.excluded === true);
+          break;
+        case "use-shared-binary":
+          if (!provider) throw new Error("Choose an account.");
+          await tools.useSharedBinary(provider);
+          break;
+      }
+      this.emit({
+        type: "provider.antigravity.accounts.response",
+        payload: { requestId, status: await tools.status(), error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "provider.antigravity.accounts.response",
+        payload: {
+          requestId,
+          error: error instanceof Error ? error.message : "Antigravity accounts request failed",
+        },
+      });
     }
   }
 

@@ -1,6 +1,7 @@
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import { createRateLimitResume } from "./agent/rate-limit-resume/index.js";
+import { AntigravityAccountTools } from "./agent/antigravity-account-tools.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
@@ -783,6 +784,13 @@ async function assemblePaseoDaemon({
   daemonConfigStore.onFieldChange("trustedProxies", (value) => {
     app.set("trust proxy", value ?? ["loopback"]);
   });
+  // Isolated Antigravity accounts carry copies of the default account's plugins, skills, rules
+  // and MCP servers. Copy at startup and when accounts change; launches also sync first.
+  const antigravityAccountTools = AntigravityAccountTools.for(daemonConfigStore, logger);
+  antigravityAccountTools.syncAllInBackground("startup");
+  daemonConfigStore.onFieldChange("providers", () => {
+    antigravityAccountTools.syncAllInBackground("providers changed");
+  });
   let boundListenTarget: ListenTarget | null = null;
   let loopbackAgentEndpoint: LoopbackAgentEndpoint | null = null;
   let workspaceRegistry: FileBackedWorkspaceRegistry | null = null;
@@ -1131,6 +1139,7 @@ async function assemblePaseoDaemon({
     hasActiveVoiceTools,
     resolvePaseoToolPolicy: (provider) =>
       resolvePaseoToolPolicy(provider, daemonConfigStore.get().providers),
+    prepareProviderLaunch: (provider) => antigravityAccountTools.prepareLaunch(provider),
     resolveOriginFence: (fenceId) =>
       managedContinuations
         ? managedContinuations.ledgerStore.readFence(fenceId)

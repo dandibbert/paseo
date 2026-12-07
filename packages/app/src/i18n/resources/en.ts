@@ -4047,6 +4047,43 @@ export const en = {
         openGoogle: "Open Google sign-in",
         code: "Sign-in code or callback URL",
         verify: "Verify",
+        accounts: {
+          agy: "agy",
+          agyMissing: "Not found on the host",
+          agyUnknownVersion: "version unknown",
+          pinned:
+            "This account runs its own agy, not the shared one, so updating Antigravity does not update it.",
+          useShared: "Use shared agy",
+          sharedTitle: "Shared from the default account",
+          sharedHint:
+            "Paseo copies the default account's plugins, skills, rules and MCP servers into this account before each session.",
+          nothingShared:
+            "The default account has no plugins, skills, rules or MCP servers to share.",
+          syncNow: "Sync now",
+          syncAll: "Sync all accounts",
+          accountsTitle: "Antigravity accounts",
+          accountsHint:
+            "Accounts share one agy and carry copies of this account's plugins, skills, rules and MCP servers.",
+          sharedAgy: "Shared agy",
+          toSync: "{{count}} to sync",
+          upToDate: "Up to date",
+          kind: {
+            plugin: "Plugin",
+            skill: "Skill",
+            rule: "Rules",
+            mcp: "MCP server",
+          },
+          state: {
+            synced: "Synced",
+            missing: "Not copied yet",
+            outdated: "Changed in the default account",
+            local: "This account has its own copy",
+            excluded: "Not shared with this account",
+            removed: "Removed from the default account",
+            error: "Copy failed: {{error}}",
+          },
+          failed: "Could not read Antigravity accounts.",
+        },
       },
       cliUpdate: {
         updatedCommand: "Launcher command saved after the update:",

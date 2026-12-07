@@ -2310,6 +2310,15 @@ export const AntigravityAccountConfigureRequestSchema = z.object({
   code: z.string().max(8192).optional(),
 });
 
+export const AntigravityAccountsRequestSchema = z.object({
+  type: z.literal("provider.antigravity.accounts.request"),
+  requestId: z.string(),
+  operation: z.enum(["status", "sync", "set-excluded", "use-shared-binary"]),
+  provider: z.string().min(1).max(128).optional(),
+  item: z.string().min(1).max(256).optional(),
+  excluded: z.boolean().optional(),
+});
+
 export const ProviderDiagnosticRequestMessageSchema = z.object({
   type: z.literal("provider_diagnostic_request"),
   provider: AgentProviderSchema,
@@ -4324,6 +4333,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProviderCliInspectUpdateRequestMessageSchema,
   ProviderCliUpdateRequestMessageSchema,
   AntigravityAccountConfigureRequestSchema,
+  AntigravityAccountsRequestSchema,
   ProviderInstallationInspectRequestMessageSchema,
   ProviderInstallationCheckUpdatesRequestMessageSchema,
   ProviderInstallationUpdateRequestMessageSchema,
@@ -4907,6 +4917,7 @@ export const ServerInfoStatusPayloadSchema = z
         providerCliUpdate: z.boolean().optional(),
         antigravityAccounts: z.boolean().optional(),
         antigravityAccountApiKey: z.boolean().optional(),
+        antigravityAccountTools: z.boolean().optional(),
         antigravityTranscriptImport: z.boolean().optional(),
         antigravityTranscriptDetails: z.boolean().optional(),
         // COMPAT(hopliteProvider): added after v0.11.2, remove after 2027-04-15 once host floor includes the bundled adapter.
@@ -7842,6 +7853,49 @@ export const AntigravityAccountConfigureResponseSchema = z.object({
   }),
 });
 
+const AntigravitySharedItemSchema = z.object({
+  key: z.string(),
+  /** plugin, skill, rule or mcp; kept open so a newer daemon can add kinds. */
+  kind: z.string(),
+  name: z.string(),
+});
+
+export const AntigravityAccountsStatusSchema = z.object({
+  sourceRoot: z.string(),
+  sharedBinary: z.object({ path: z.string().nullable(), version: z.string().nullable() }),
+  items: z.array(AntigravitySharedItemSchema),
+  accounts: z.array(
+    z.object({
+      provider: z.string(),
+      label: z.string(),
+      profile: z.string(),
+      binary: z.object({
+        command: z.string(),
+        path: z.string().nullable(),
+        version: z.string().nullable(),
+        shared: z.boolean(),
+      }),
+      items: z.array(
+        AntigravitySharedItemSchema.extend({
+          /** synced, missing, outdated, local, excluded, removed or error. */
+          state: z.string(),
+          error: z.string().optional(),
+        }),
+      ),
+    }),
+  ),
+});
+export type AntigravityAccountsStatus = z.infer<typeof AntigravityAccountsStatusSchema>;
+
+export const AntigravityAccountsResponseSchema = z.object({
+  type: z.literal("provider.antigravity.accounts.response"),
+  payload: z.object({
+    requestId: z.string(),
+    status: AntigravityAccountsStatusSchema.optional(),
+    error: z.string().nullable(),
+  }),
+});
+
 // COMPAT(providersSnapshot): added in v0.1.48, remove gating when all clients use snapshot
 export const ProviderDiagnosticResponseMessageSchema = z.object({
   type: z.literal("provider_diagnostic_response"),
@@ -9182,6 +9236,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProviderCliInspectUpdateResponseMessageSchema,
   ProviderCliUpdateResponseMessageSchema,
   AntigravityAccountConfigureResponseSchema,
+  AntigravityAccountsResponseSchema,
   ProviderInstallationInspectResponseMessageSchema,
   ProviderInstallationCheckUpdatesResponseMessageSchema,
   ProviderInstallationUpdateResponseMessageSchema,

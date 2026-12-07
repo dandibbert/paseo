@@ -3886,6 +3886,7 @@ export const ja: TranslationResources = {
         openGoogle: "Google ログインを開く",
         code: "ログインコードまたはコールバック URL",
         verify: "確認",
+        accounts: en.settings.providers.antigravity.accounts,
       },
       cliUpdate: {
         updatedCommand: "Launcher command saved after the update:",

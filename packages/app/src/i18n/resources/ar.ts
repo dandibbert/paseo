@@ -3880,6 +3880,7 @@ export const ar: TranslationResources = {
         openGoogle: "فتح صفحة تسجيل الدخول إلى Google",
         code: "رمز تسجيل الدخول أو عنوان URL لإعادة التوجيه",
         verify: "تحقّق",
+        accounts: en.settings.providers.antigravity.accounts,
       },
       cliUpdate: {
         updatedCommand: "Launcher command saved after the update:",

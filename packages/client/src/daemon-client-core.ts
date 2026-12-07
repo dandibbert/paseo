@@ -7262,6 +7262,22 @@ export class DaemonClientCore {
     });
   }
 
+  async antigravityAccounts(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "provider.antigravity.accounts.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"provider.antigravity.accounts.response">({
+        message: { ...input, type: "provider.antigravity.accounts.request" },
+        timeout: 180_000,
+      });
+    if (response.error || !response.status)
+      throw new Error(response.error ?? "Antigravity accounts request failed");
+    return response.status;
+  }
+
   async inspectProviderCliUpdate(provider: AgentProvider) {
     const response =
       await this.sendNamespacedCorrelatedSessionRequest<"provider.cli.inspect_update.response">({

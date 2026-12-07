@@ -3904,6 +3904,7 @@ export const ptBR: TranslationResources = {
         openGoogle: "Abrir login do Google",
         code: "Código de login ou URL de retorno",
         verify: "Verificar",
+        accounts: en.settings.providers.antigravity.accounts,
       },
       cliUpdate: {
         updatedCommand: "Launcher command saved after the update:",

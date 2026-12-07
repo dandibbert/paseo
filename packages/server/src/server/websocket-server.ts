@@ -2759,6 +2759,9 @@ export class VoiceAssistantWebSocketServer {
         providerCliUpdate: process.platform !== "win32",
         antigravityAccounts:
           this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"),
+        // COMPAT(antigravityAccountTools): fork, added in v0.19.3.
+        antigravityAccountTools:
+          this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"),
         // COMPAT(antigravityAccountApiKey): fork, added in v0.17.1.
         antigravityAccountApiKey:
           this.providerSnapshotManager.supportsConfigRequiredProvider("antigravity"),

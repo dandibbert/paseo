@@ -3915,6 +3915,7 @@ export const ru: TranslationResources = {
         openGoogle: "Открыть страницу входа Google",
         code: "Код входа или URL обратного вызова",
         verify: "Проверить",
+        accounts: en.settings.providers.antigravity.accounts,
       },
       cliUpdate: {
         updatedCommand: "Launcher command saved after the update:",

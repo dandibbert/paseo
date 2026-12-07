@@ -24,6 +24,7 @@ import {
   type DetailPresence,
 } from "./detail-sections";
 import { AntigravityAccountSignIn } from "./antigravity-account";
+import { AntigravityAccountSharing, AntigravityAccountsOverview } from "./antigravity-accounts";
 import { DiagnosticSheet } from "./diagnostic-sheet";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
 import { ProviderModels } from "./provider-models";
@@ -131,6 +132,8 @@ export function ProviderDetail({
         action={installation.action}
       />
       <ProviderCliUpdate provider={entry.provider} serverId={serverId} />
+      <AntigravityAccountSharing serverId={serverId} provider={provider} />
+      <AntigravityAccountsOverview serverId={serverId} provider={provider} />
       {sections.models ? (
         <ProviderModels
           serverId={serverId}

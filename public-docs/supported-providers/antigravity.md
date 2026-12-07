@@ -84,6 +84,24 @@ In a linked Git worktree, a completed native turn can record a checkpoint for ch
 Use the latest checkpoint's prompt to rewind files while the worktree still matches the
 checkpoint. Paseo leaves the staging area and conversation intact.
 
+### Shared agy and content {#shared-agy-and-content}
+
+Each account is its own `GEMINI_HOME`, so agy reads plugins, skills, rules and MCP servers from
+that account only. Paseo keeps accounts in step with the default account (`~/.gemini`, or the
+default provider's `GEMINI_HOME`):
+
+- Plugins in `config/plugins`, skills in `config/skills`, `GEMINI.md` and `AGENTS.md`, and MCP
+  servers in `antigravity-cli/mcp` are copied into each account when the daemon starts, when
+  accounts change, and before each session. Install or update a plugin once in the default
+  account.
+- Paseo replaces or deletes only the copies it made. An item the account already had under the
+  same name stays as it is.
+- Open an account in **Settings → Providers** to see each item's state, turn an item off for that
+  account, or select **Sync now**. The default Antigravity provider lists every account and has
+  **Sync all accounts**.
+- An account imported from T3 can run T3's own agy release, which Paseo does not update. The
+  account page says so; select **Use shared agy** to run the default account's agy instead.
+
 ## Account usage {#account-usage}
 
 Open **Usage** and select **Refresh** for an account or **Refresh all** for the host. Paseo runs

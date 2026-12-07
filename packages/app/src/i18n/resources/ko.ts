@@ -3869,6 +3869,7 @@ export const ko: TranslationResources = {
         openGoogle: "Google 로그인 열기",
         code: "로그인 코드 또는 콜백 URL",
         verify: "확인",
+        accounts: en.settings.providers.antigravity.accounts,
       },
       cliUpdate: {
         updatedCommand: "Launcher command saved after the update:",

@@ -3931,6 +3931,7 @@ export const fr: TranslationResources = {
         openGoogle: "Ouvrir la page de connexion Google",
         code: "Code de connexion ou URL de retour",
         verify: "Vérifier",
+        accounts: en.settings.providers.antigravity.accounts,
       },
       cliUpdate: {
         updatedCommand: "Launcher command saved after the update:",

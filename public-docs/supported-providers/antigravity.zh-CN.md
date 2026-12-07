@@ -73,6 +73,20 @@ AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp \
 在 Git 链接工作树中，原生 AGY 完成一轮后可以记录文件 checkpoint。工作树仍与 checkpoint 一致时，
 可以从最近一次 checkpoint 对应的消息回退文件。暂存区和聊天记录会保留。
 
+### 共享 agy 和内容 {#shared-agy-and-content}
+
+每个账号都有自己的 `GEMINI_HOME`，agy 只从这个账号里读取插件、技能、规则和 MCP 服务器。
+Paseo 会让各账号与默认账号（`~/.gemini`，或默认提供方配置的 `GEMINI_HOME`）保持一致：
+
+- `config/plugins` 里的插件、`config/skills` 里的技能、`GEMINI.md` 和 `AGENTS.md`，以及
+  `antigravity-cli/mcp` 里的 MCP 服务器，会在 daemon 启动、账号变化和每次开会话前复制到各账号。
+  插件只需在默认账号里安装或更新一次。
+- Paseo 只替换或删除它自己复制过去的内容。账号里原本就有的同名内容保持不变。
+- 在 **设置 → Providers** 里打开某个账号，可以查看每一项的状态、为这个账号关掉某一项，或选择
+  **立即同步**。默认的 Antigravity 提供方会列出所有账号，并提供 **同步所有账号**。
+- 从 T3 导入的账号可能在用 T3 自己的 agy 版本，Paseo 不会更新它。账号页面会提示这一点；
+  选择 **改用共享 agy** 即可改用默认账号的 agy。
+
 ## 账号用量 {#account-usage}
 
 打开 **用量**，手动刷新 Antigravity 账号或刷新该主机的全部账号。
