@@ -45,8 +45,10 @@ async function prepareCachedTimeline(input: {
   prepareAgent: (agentId: string) => Promise<void>;
   isTurnSettled: () => boolean;
 }): Promise<CachedTimeline | undefined> {
-  const before = useSessionStore.getState().sessions[input.serverId];
-  const beforeTimeline = selectAgentTimelineState(before, input.agentId);
+  const beforeTimeline = selectAgentTimelineState(
+    useSessionStore.getState().sessions[input.serverId],
+    input.agentId,
+  );
   if (beforeTimeline.status === "synced") return undefined;
   const [stored] = await Promise.all([
     input.storage.readTimeline(input.serverId, input.agentId),
@@ -449,8 +451,23 @@ export interface ViewedTimelineSyncPorts {
   onCatchUpOwed(agentId: string): void;
   /** The owed catch-up reached current or failed. The chat can take the true turn status. */
   onCatchUpSettled(agentId: string): void;
+  /**
+   * Whether a hidden active chat is currently doing live work (running turn, unsettled turn,
+   * pending permission, or queued submission) and must not be evicted by the hidden LRU bound.
+   */
+  isRetainedInBackground?: (agentId: string) => boolean;
+  /** Maximum number of hidden, idle, active chats kept resident for instant tab switching. */
+  maxHiddenActiveResidentTimelines?: number;
+  /** Called when hidden idle active chats are evicted by the LRU bound. */
+  onEvicted?: (agentIds: readonly string[]) => void;
   reportError(error: unknown): void;
 }
+
+/**
+ * Keep recent hidden active chats resident so fast tab switching needs no fetch, while
+ * bounding long-running renderer memory once dozens of chats have been visited.
+ */
+export const MAX_HIDDEN_ACTIVE_RESIDENT_TIMELINES = 8;
 
 /**
  * Why a freshness check was asked: opening a chat, the socket coming back, or the app
@@ -507,6 +524,8 @@ export type ViewedTimelineOwnerPorts = Omit<
   | "onCatchUpOwed"
   | "onCatchUpSettled"
   | "applyCurrentTimeline"
+  | "isRetainedInBackground"
+  | "onEvicted"
 >;
 
 /**
@@ -566,15 +585,33 @@ export function createViewedTimelineOwner(input: {
   ports: ViewedTimelineOwnerPorts;
 }): ViewedTimelineOwner {
   const forcedTailReplacements = new Set<string>();
+  const evictedActiveAgentIds = new Set<string>();
   const isArchived = (agentId: string) =>
     isAgentArchived(useSessionStore.getState().sessions[input.serverId], agentId);
-  // Active chats stay resident while hidden so switching back needs no fetch. An archived
-  // chat is resident only while it is shown, as when it is open from History.
-  const isResident = (agentId: string) => sync.isVisible(agentId) || !isArchived(agentId);
+  const isRetainedInBackground = (agentId: string) =>
+    isAgentRetainedInBackground(useSessionStore.getState().sessions[input.serverId], agentId);
+  // Recent active chats stay resident while hidden so switching back needs no fetch. Archived
+  // chats stay resident only while shown, and older hidden idle active chats are evicted by LRU.
+  const isResident = (agentId: string) =>
+    sync.isVisible(agentId) || (!isArchived(agentId) && !evictedActiveAgentIds.has(agentId));
   const retirements = createRetirementHighWater();
+  const releaseAgent = (agentId: string) => {
+    streamQueue.flushAgent(agentId);
+    input.replica.release(agentId);
+    useSessionStore.getState().releaseAgentTimeline(input.serverId, agentId);
+  };
   const sync = createViewedTimelineSync({
     ...input.ports,
+    maxHiddenActiveResidentTimelines:
+      input.ports.maxHiddenActiveResidentTimelines ?? MAX_HIDDEN_ACTIVE_RESIDENT_TIMELINES,
     isArchived,
+    isRetainedInBackground,
+    onEvicted: (agentIds) => {
+      for (const agentId of agentIds) {
+        evictedActiveAgentIds.add(agentId);
+        releaseAgent(agentId);
+      }
+    },
     fetchLatestTail: async (agentId) => {
       forcedTailReplacements.add(agentId);
       try {
@@ -585,7 +622,7 @@ export function createViewedTimelineOwner(input: {
     },
     prepare: async (agentId) => {
       await input.replica.prepare(agentId);
-      // A cache read that lands after its archived chat was left paints a chat nobody shows.
+      // A cache read that lands after its archived or evicted chat was left paints a chat nobody shows.
       releaseHiddenArchivedTimelines();
     },
     readCursor: (agentId) => input.replica.readCursor(agentId) ?? input.ports.readCursor(agentId),
@@ -618,9 +655,7 @@ export function createViewedTimelineOwner(input: {
     if (!session) return;
     for (const agentId of selectResidentTimelineAgentIds(session)) {
       if (isResident(agentId)) continue;
-      streamQueue.flushAgent(agentId);
-      input.replica.release(agentId);
-      useSessionStore.getState().releaseAgentTimeline(input.serverId, agentId);
+      releaseAgent(agentId);
     }
   };
   // Archiving an agent or its workspace reaches this host as the agent leaving the active list.
@@ -632,7 +667,8 @@ export function createViewedTimelineOwner(input: {
       session?.agentDetails !== observedSession?.agentDetails ||
       session?.hasHydratedAgents !== observedSession?.hasHydratedAgents ||
       session?.workspaces !== observedSession?.workspaces ||
-      session?.hasHydratedWorkspaces !== observedSession?.hasHydratedWorkspaces;
+      session?.hasHydratedWorkspaces !== observedSession?.hasHydratedWorkspaces ||
+      session?.agentTimelineUnsettledTurn !== observedSession?.agentTimelineUnsettledTurn;
     observedSession = session;
     if (!changed) return;
     sync.archiveChanged();
@@ -641,11 +677,14 @@ export function createViewedTimelineOwner(input: {
   return {
     ...sync,
     replaceVisibleAgentIds(sourceId, agentIds) {
+      for (const agentId of agentIds) {
+        evictedActiveAgentIds.delete(agentId);
+      }
       sync.replaceVisibleAgentIds(sourceId, agentIds);
       releaseHiddenArchivedTimelines();
     },
     applyTimelineResponse(receivedPayload) {
-      // A read that answers after its archived chat was released must not bring it back.
+      // A read that answers after its archived or evicted chat was released must not bring it back.
       if (!isResident(receivedPayload.agentId)) return "discarded";
       if (retirements.servedBefore(receivedPayload)) return "stale";
       retirements.notePage(receivedPayload);
@@ -676,10 +715,26 @@ export function createViewedTimelineOwner(input: {
     },
     dispose() {
       stopObservingArchive();
+      evictedActiveAgentIds.clear();
       streamQueue.dispose({ flush: true });
       sync.dispose();
     },
   };
+}
+
+function isAgentRetainedInBackground(session: SessionState | undefined, agentId: string): boolean {
+  if (!session) return false;
+  const agent = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+  if (agent?.turn.phase === "open") return true;
+  if ((agent?.pendingPermissions.length ?? 0) > 0) return true;
+  if (session.agentTimelineUnsettledTurn.has(agentId)) return true;
+  if ((session.agentStreamHead.get(agentId)?.length ?? 0) > 0) return true;
+  if (session.initializingAgents.get(agentId) === true) return true;
+  if ((session.messageSubmissions.get(agentId)?.length ?? 0) > 0) return true;
+  for (const permission of session.pendingPermissions.values()) {
+    if (permission.agentId === agentId) return true;
+  }
+  return false;
 }
 
 /**
@@ -817,11 +872,16 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   // Membership then survives hiding, workspace switches, backgrounding and reconnect;
   // only closing the tab or ending the session takes it out.
   let openedAgentIds: string[] = [];
+  let viewSeq = 0;
+  const lastViewedSeq = new Map<string, number>();
 
   const visibleAgentIds = () => normalizeAgentIds([...sources.values()].flat());
 
   const rememberOpenedAgentIds = (agentIds: string[]) => {
     if (agentIds.length === 0) return;
+    for (const agentId of agentIds) {
+      lastViewedSeq.set(agentId, ++viewSeq);
+    }
     const next = normalizeAgentIds([...openedAgentIds, ...agentIds]);
     if (sameAgentIds(next, openedAgentIds)) return;
     openedAgentIds = next;
@@ -1278,18 +1338,43 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
 
   const publishVisibleMembership = () => {
     const visible = visibleAgentIds();
-    const kept = openedAgentIds.filter(
-      (agentId) => visible.includes(agentId) || !ports.isArchived(agentId),
+    const visibleSet = new Set(visible);
+    let kept = openedAgentIds.filter(
+      (agentId) => visibleSet.has(agentId) || !ports.isArchived(agentId),
     );
+    const maxHiddenActive =
+      ports.maxHiddenActiveResidentTimelines === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.max(0, ports.maxHiddenActiveResidentTimelines);
+    const evictableHiddenActive = kept.filter(
+      (agentId) => !visibleSet.has(agentId) && !ports.isRetainedInBackground?.(agentId),
+    );
+    let evictedActive: string[] = [];
+    if (evictableHiddenActive.length > maxHiddenActive) {
+      evictableHiddenActive.sort(
+        (left, right) => (lastViewedSeq.get(left) ?? 0) - (lastViewedSeq.get(right) ?? 0),
+      );
+      evictedActive = evictableHiddenActive.slice(
+        0,
+        evictableHiddenActive.length - maxHiddenActive,
+      );
+      const evictedSet = new Set(evictedActive);
+      kept = kept.filter((agentId) => !evictedSet.has(agentId));
+    }
     if (kept.length !== openedAgentIds.length) {
+      const keptSet = new Set(kept);
       for (const agentId of openedAgentIds) {
-        if (kept.includes(agentId)) continue;
+        if (keptSet.has(agentId)) continue;
         loadedCache.delete(agentId);
         cacheLoads.delete(agentId);
+        lastViewedSeq.delete(agentId);
       }
       openedAgentIds = kept;
     }
     commitDesiredMembership(normalizeAgentIds([...openedAgentIds, ...visible]));
+    if (evictedActive.length > 0) {
+      ports.onEvicted?.(evictedActive);
+    }
   };
 
   return {
@@ -1317,6 +1402,12 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       const openTabs = new Set(agentIds);
       const next = openedAgentIds.filter((agentId) => openTabs.has(agentId));
       if (sameAgentIds(next, openedAgentIds)) return;
+      for (const agentId of openedAgentIds) {
+        if (openTabs.has(agentId)) continue;
+        loadedCache.delete(agentId);
+        cacheLoads.delete(agentId);
+        lastViewedSeq.delete(agentId);
+      }
       openedAgentIds = next;
       publishVisibleMembership();
     },
@@ -1414,6 +1505,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       ports.replaceDemandedAgentIds([]);
       acknowledged = [];
       openedAgentIds = [];
+      lastViewedSeq.clear();
       loadedCache.clear();
       cacheLoads.clear();
       visibilityCatchUpPending.clear();

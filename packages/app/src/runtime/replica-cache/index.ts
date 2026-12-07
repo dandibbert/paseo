@@ -80,6 +80,8 @@ export interface CachedTimeline {
 }
 
 const PERSIST_DELAY_MS = 1_000;
+const MAX_PERSIST_RETRY_DELAY_MS = 30_000;
+const MAX_CONSECUTIVE_PERSIST_FAILURES = 5;
 const MAX_TIMELINE_ITEMS = 50;
 const MAX_CACHE_BYTES = 32 * 1024 * 1024;
 const IsoDateSchema = z.iso.datetime();
@@ -1090,6 +1092,7 @@ export class ReplicaCache {
   private readonly maxBytes: number;
   private totalBytes = 0;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private consecutivePersistFailures = 0;
   private writeQueue: Promise<void> = Promise.resolve();
   private preparePromise: Promise<void> | null = null;
   private storedIndexPromise: Promise<void> | null = null;
@@ -1358,7 +1361,12 @@ export class ReplicaCache {
   commitTimeline(serverId: string, agentId: string, timeline: CachedTimeline): void {
     if (!this.activeServerIds.has(serverId)) return;
     if (timeline.agentId !== agentId) throw new Error("Timeline cache key does not match payload");
-    this.queueUpsert({ serverId, kind: "timeline", id: agentId, value: timeline });
+    this.queueUpsert({
+      serverId,
+      kind: "timeline",
+      id: agentId,
+      value: trimPendingTimeline(timeline),
+    });
     this.schedulePersist();
   }
 
@@ -1446,9 +1454,22 @@ export class ReplicaCache {
           for (const serverId of baselines) {
             this.invalidatedHosts.delete(serverId);
           }
+          this.consecutivePersistFailures = 0;
         } catch {
-          this.restorePendingChanges(pending);
-          if (this.hasPendingChanges()) this.schedulePersist();
+          this.consecutivePersistFailures += 1;
+          if (this.consecutivePersistFailures < MAX_CONSECUTIVE_PERSIST_FAILURES) {
+            this.restorePendingChanges(pending);
+            if (this.hasPendingChanges()) {
+              const delayMs = Math.min(
+                MAX_PERSIST_RETRY_DELAY_MS,
+                PERSIST_DELAY_MS * 2 ** (this.consecutivePersistFailures - 1),
+              );
+              this.schedulePersist(delayMs);
+            }
+          } else {
+            // Drop repeatedly unpersistable mutations instead of pinning timelines in RAM forever.
+            this.consecutivePersistFailures = 0;
+          }
           return false;
         }
         return true;
@@ -1786,11 +1807,37 @@ export class ReplicaCache {
     return this.writeQueue;
   }
 
-  private schedulePersist(): void {
+  private schedulePersist(delayMs = PERSIST_DELAY_MS): void {
     if (this.persistTimer) return;
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
       void this.flushPending();
-    }, PERSIST_DELAY_MS);
+    }, delayMs);
   }
+}
+
+/**
+ * Slices a timeline to the persistable tail window before placing it in `pendingUpserts`.
+ * Prevents a 1s debounce window (or a transient write retry) from retaining thousands of
+ * historical `StreamItem`s and their WeakMap projections in memory.
+ */
+function trimPendingTimeline(timeline: CachedTimeline): CachedTimeline {
+  if (timeline.items.length <= MAX_TIMELINE_ITEMS) return timeline;
+  const canonicalItems = timeline.items.filter(
+    (item) => item.kind !== "user_message" || !isUnreconciledLocalUserMessage(item),
+  );
+  if (canonicalItems.length <= MAX_TIMELINE_ITEMS) return timeline;
+  const start = findMountedWindowStart({
+    items: canonicalItems,
+    minMountedCount: MAX_TIMELINE_ITEMS,
+  });
+  if (start === 0) return timeline;
+  return {
+    ...timeline,
+    items: canonicalItems.slice(start),
+    // Coverage is only persisted when all canonical items fit within MAX_TIMELINE_ITEMS;
+    // dropping older items matches serializeTimeline's display-only cache contract.
+    range: null,
+    hasOlder: true,
+  };
 }

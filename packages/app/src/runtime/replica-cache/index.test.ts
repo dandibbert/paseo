@@ -1161,6 +1161,23 @@ describe("ReplicaCache", () => {
     ]);
   });
 
+  it("stops pinning pending timelines after repeated consecutive storage failures", async () => {
+    const storage = new MemoryStorage();
+    const cache = createCache(storage);
+    cache.commitTimeline(SERVER_ID, "agent-1", timeline("Permanent failure"));
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      storage.nextWriteFailure = new Error("quota exceeded");
+      await cache.flush();
+    }
+    // After 5 consecutive failures, pending changes are dropped instead of retrying forever.
+    storage.nextWriteFailure = null;
+    await cache.flush();
+
+    expect(storage.rows.size).toBe(0);
+    expect(await cache.readTimeline(SERVER_ID, "agent-1")).toBeUndefined();
+  });
+
   it("reads a persisted timeline across a concurrent directory commit", async () => {
     const storage = new MemoryStorage();
     const cache = createCache(storage);

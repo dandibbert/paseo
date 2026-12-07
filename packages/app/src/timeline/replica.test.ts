@@ -2619,4 +2619,56 @@ describe("archived timeline lifetime", () => {
     expect(timelineStatus(ARCHIVED)).toBe("cold");
     expect(residentAgentIds()).toEqual([]);
   });
+
+  it("evicts oldest hidden idle active chats past the LRU bound and reloads them when reopened", async () => {
+    const ids = Array.from({ length: 11 }, (_, i) => `chat-${String(i).padStart(2, "0")}`);
+    const host = openHost(ids);
+    for (const id of ids) {
+      host.view([id]);
+      await expect.poll(() => timelineStatus(id)).toBe("synced");
+    }
+
+    // Current visible chat ("chat-10") plus the 8 most recent hidden chats ("chat-02".."chat-09")
+    // stay resident; the 2 oldest hidden idle chats ("chat-00", "chat-01") are evicted.
+    expect(timelineStatus("chat-00")).toBe("cold");
+    expect(timelineStatus("chat-01")).toBe("cold");
+    expect(residentAgentIds()).toEqual(ids.slice(2));
+
+    // Reopening an evicted chat fetches it again and evicts the next oldest ("chat-02").
+    host.view(["chat-00"]);
+    await expect.poll(() => timelineStatus("chat-00")).toBe("synced");
+    expect(timelineStatus("chat-02")).toBe("cold");
+    expect(residentAgentIds()).toEqual(["chat-00", ...ids.slice(3)]);
+  });
+
+  it("does not LRU-evict a hidden active chat whose turn is currently running", async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `chat-${String(i).padStart(2, "0")}`);
+    const host = openHost(ids);
+    host.view(["chat-00"]);
+    await expect.poll(() => timelineStatus("chat-00")).toBe("synced");
+
+    // Mark chat-00 as running before visiting 9 more chats.
+    const session = useSessionStore.getState().sessions[SERVER_ID]!;
+    const agents = new Map(session.agents);
+    const running = agents.get("chat-00")!;
+    agents.set("chat-00", {
+      ...running,
+      turn: {
+        phase: "open",
+        startedAt: new Date("2026-09-11T00:00:00.000Z"),
+        turnId: "turn-1",
+        cancellationRequestId: null,
+      },
+    });
+    useSessionStore.getState().setAgents(SERVER_ID, agents);
+
+    for (const id of ids.slice(1)) {
+      host.view([id]);
+      await expect.poll(() => timelineStatus(id)).toBe("synced");
+    }
+
+    // All 10 stay resident: chat-09 is visible, chat-00 is running, chat-01..08 fill the 8 idle slots.
+    expect(timelineStatus("chat-00")).toBe("synced");
+    expect(residentAgentIds()).toEqual(ids);
+  });
 });
