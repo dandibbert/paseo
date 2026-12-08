@@ -2863,6 +2863,7 @@ export const es: TranslationResources = {
       resettingNow: "se restablece ahora",
       resetsIn: "se restablece en {{duration}}",
       retryingIn: "Se reintentará en {{duration}}",
+      deferredRetry: "Límite de solicitudes · reintento en {{duration}}",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}}, {{time}}",
       limitReached: "Límite alcanzado",
@@ -2888,6 +2889,7 @@ export const es: TranslationResources = {
     },
     backToWorkspace: "Atrás",
     addHost: "Agregar anfitrión",
+    manageHosts: "Administrar anfitriones",
     enableBuiltInDaemon: "Activar el demonio integrado",
     projects: "Proyectos",
     projectList: {

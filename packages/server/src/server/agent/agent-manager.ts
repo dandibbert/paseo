@@ -2783,6 +2783,7 @@ export class AgentManager {
             attention: extractAttention(record),
             // Shown until the reopened session reports its own.
             sessionMetrics: record.sessionMetrics,
+            storedRuntimeInfo: record.runtimeInfo,
           }
         : {}),
       ...restoredShellState(record),
@@ -7077,6 +7078,7 @@ export class AgentManager {
        */
       importMissingHistory?: boolean;
       lastUsage?: AgentUsage;
+      storedRuntimeInfo?: AgentRuntimeInfo;
       sessionMetrics?: AgentMetric[];
       lastError?: string;
       attention?: AttentionState;
@@ -7411,6 +7413,7 @@ export class AgentManager {
           labels?: Record<string, string>;
           metadata?: AgentMetadata;
           lastUsage?: AgentUsage;
+          storedRuntimeInfo?: AgentRuntimeInfo;
           sessionMetrics?: AgentMetric[];
           lastError?: string;
           attention?: AttentionState;
@@ -7437,7 +7440,7 @@ export class AgentManager {
       config,
       // What the session opened with. Provider defaults edited later reach it when it next opens.
       effectiveOptions,
-      runtimeInfo: undefined,
+      runtimeInfo: this.historySessions.has(session) ? options?.storedRuntimeInfo : undefined,
       lifecycle: "initializing",
       createdAt: options?.createdAt ?? now,
       updatedAt: options?.updatedAt ?? now,
@@ -7828,6 +7831,8 @@ export class AgentManager {
     agent: ActiveManagedAgent,
     options?: { emit?: boolean },
   ): Promise<void> {
+    // A history reader has no new runtime settings to replace the saved snapshot.
+    if (this.historySessions.has(agent.session) && agent.runtimeInfo) return;
     try {
       const newInfo = await agent.session.getRuntimeInfo();
       const changed =

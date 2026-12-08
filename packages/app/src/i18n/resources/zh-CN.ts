@@ -2830,6 +2830,7 @@ export const zhCN: TranslationResources = {
       resettingNow: "正在重置",
       resetsIn: "将在 {{duration}}后重置",
       retryingIn: "将在 {{duration}}后重试",
+      deferredRetry: "触发限流 · 将在 {{duration}}后重试",
       resetsAtWeekday: "{{weekday}} {{time}}",
       resetsAtDate: "{{date}} {{time}}",
       limitReached: "已达到上限",
@@ -2855,6 +2856,7 @@ export const zhCN: TranslationResources = {
     },
     backToWorkspace: "返回",
     addHost: "添加主机",
+    manageHosts: "管理主机",
     enableBuiltInDaemon: "启用内置 daemon",
     projects: "项目",
     projectList: {
