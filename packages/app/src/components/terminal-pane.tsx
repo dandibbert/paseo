@@ -40,10 +40,11 @@ import {
 } from "@/terminal/runtime/terminal-key-dispatch";
 import {
   getTerminalVirtualKeyboardControlId,
+  resolveTerminalPanePresentationPolicy,
   resolveTerminalVirtualKeyboardRows,
-  shouldShowTerminalVirtualKeyBar,
   shouldShowTerminalFloatingCopyAction,
   shouldShowTerminalPasteAction,
+  type TerminalPanePresentation,
   type TerminalVirtualKeyboardControl,
 } from "@/terminal/runtime/terminal-virtual-keyboard";
 import { encodeTerminalPaste, pasteTerminalClipboard } from "@/terminal/runtime/terminal-paste";
@@ -120,6 +121,7 @@ interface TerminalPaneProps {
   terminalId: string;
   isWorkspaceFocused: boolean;
   isPaneFocused: boolean;
+  presentation?: TerminalPanePresentation;
   onOpenFileExplorer: () => void;
   onOpenWorkspaceFile: (request: WorkspaceFileOpenRequest) => void;
   onOpenBrowserUrl?: (url: string) => void;
@@ -169,6 +171,26 @@ function TerminalFileDropSink({ onFiles }: { onFiles: (items: DroppedItem[]) => 
 
 function terminalScopeKey(input: { serverId: string; cwd: string }): string {
   return `${input.serverId}:${input.cwd}`;
+}
+
+function resolveTerminalPaneActiveFlags(input: {
+  policy: ReturnType<typeof resolveTerminalPanePresentationPolicy>;
+  isTerminalPresented: boolean;
+  isPaneFocused: boolean;
+  terminalId: string;
+  rendererReadyStreamKey: string | null;
+  terminalStreamKey: string;
+}) {
+  const isPresentedAndFocused = input.isTerminalPresented && input.isPaneFocused;
+  return {
+    claimKeyboardFocusSurface:
+      input.policy.claimKeyboardFocusSurface && isPresentedAndFocused && input.terminalId != null,
+    showSecureInputTrigger: input.policy.showSecureInputTrigger && isPresentedAndFocused,
+    isFindActive:
+      input.policy.claimKeyboardFocusSurface &&
+      isPresentedAndFocused &&
+      input.rendererReadyStreamKey === input.terminalStreamKey,
+  };
 }
 
 interface ModifierButtonProps {
@@ -275,6 +297,7 @@ export function TerminalPane({
   terminalId,
   isWorkspaceFocused,
   isPaneFocused,
+  presentation = "pane",
   onOpenFileExplorer,
   onOpenWorkspaceFile,
   onOpenBrowserUrl,
@@ -308,10 +331,12 @@ export function TerminalPane({
     return trimmed.length > 0 ? trimmed : undefined;
   }, [settings.monoFontFamily]);
   const isMobile = useIsCompactFormFactor();
-  const showVirtualKeyBar = shouldShowTerminalVirtualKeyBar({
+  const presentationPolicy = resolveTerminalPanePresentationPolicy({
+    presentation,
     hasSoftwareKeyboard,
     isCompact: isMobile,
   });
+  const showVirtualKeyBar = presentationPolicy.showVirtualKeyBar;
   const [keyBarWidth, setKeyBarWidth] = useState(0);
   const virtualKeyboardRows = resolveTerminalVirtualKeyboardRows({
     isCompact: isMobile,
@@ -319,10 +344,10 @@ export function TerminalPane({
   });
   const mobileView = usePanelStore((state) => state.mobilePanel.target);
   const showMobileAgentList = usePanelStore((state) => state.showMobileAgentList);
-  const swipeGesturesEnabled = isMobile;
+  const swipeGesturesEnabled = presentationPolicy.enableSwipeGestures;
   const { shift: keyboardShift, style: keyboardPaddingStyle } = useKeyboardShiftStyle({
     mode: "padding",
-    enabled: hasSoftwareKeyboard || isMobile,
+    enabled: presentationPolicy.enableKeyboardPadding,
   });
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
@@ -489,7 +514,7 @@ export function TerminalPane({
   );
 
   useEffect(() => {
-    if (isMobile || !isPaneFocused || !terminalId) {
+    if (!presentationPolicy.autoFocusOnMount || !isPaneFocused || !terminalId) {
       lastAutoFocusKeyRef.current = null;
       return;
     }
@@ -501,9 +526,25 @@ export function TerminalPane({
       lastAutoFocusKeyRef.current = focusKey;
       requestTerminalFocus();
     }
-  }, [isMobile, isPaneFocused, isWorkspaceFocused, requestTerminalFocus, scopeKey, terminalId]);
+  }, [
+    isPaneFocused,
+    isWorkspaceFocused,
+    presentationPolicy.autoFocusOnMount,
+    requestTerminalFocus,
+    scopeKey,
+    terminalId,
+  ]);
 
-  useKeyboardFocusSurface("terminal", isTerminalPresented && isPaneFocused && terminalId != null);
+  const activeFlags = resolveTerminalPaneActiveFlags({
+    policy: presentationPolicy,
+    isTerminalPresented,
+    isPaneFocused,
+    terminalId,
+    rendererReadyStreamKey,
+    terminalStreamKey,
+  });
+
+  useKeyboardFocusSurface("terminal", activeFlags.claimKeyboardFocusSurface);
 
   useEffect(() => {
     const canRequest = canRequestFocusClaim({
@@ -619,11 +660,13 @@ export function TerminalPane({
 
   const handleKeyboardChange = useCallback(
     (nextShift: number) => {
-      setKeyboardInset(hasSoftwareKeyboard || isMobile ? nextShift : 0);
+      setKeyboardInset(presentationPolicy.enableKeyboardPadding ? nextShift : 0);
       setIsKeyboardVisible(nextShift > 0);
-      pulseKeyboardRefits();
+      if (presentationPolicy.enableKeyboardPadding) {
+        pulseKeyboardRefits();
+      }
     },
-    [isMobile, pulseKeyboardRefits],
+    [presentationPolicy.enableKeyboardPadding, pulseKeyboardRefits],
   );
 
   useEffect(() => {
@@ -1287,7 +1330,7 @@ export function TerminalPane({
       <FileDropZone style={styles.outputContainer}>
         <TerminalFileDropSink onFiles={handleDroppedFiles} />
         <SecureInputTrigger
-          visible={isTerminalPresented && isPaneFocused}
+          visible={activeFlags.showSecureInputTrigger}
           label={t("workspace.terminal.secureInput.open")}
           color={theme.colors.foregroundMuted}
           onPress={openSecureInput}
@@ -1333,9 +1376,7 @@ export function TerminalPane({
           key={terminalStreamKey}
           ref={findRef}
           terminal={emulatorRef}
-          active={
-            isTerminalPresented && isPaneFocused && rendererReadyStreamKey === terminalStreamKey
-          }
+          active={activeFlags.isFindActive}
           focusTerminal={requestTerminalFocus}
         />
 

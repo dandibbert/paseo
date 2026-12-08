@@ -1,16 +1,22 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ScrollView, Text, View } from "react-native";
+import { Modal, ScrollView, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ExternalLink from "lucide-react-native/icons/external-link";
+import Keyboard from "lucide-react-native/icons/keyboard";
+import Maximize2 from "lucide-react-native/icons/maximize-2";
+import Send from "lucide-react-native/icons/send";
 import Terminal from "lucide-react-native/icons/terminal";
 import XCircle from "lucide-react-native/icons/circle-x";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { Button } from "@/components/ui/button";
+import { FormTextInput } from "@/components/ui/form-field";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { TerminalPane } from "@/components/terminal-pane";
 import { isWeb } from "@/constants/platform";
 import { usePaneContextOptional, usePaneFocusOptional } from "@/panels/pane-context";
@@ -23,14 +29,22 @@ const ThemedChevron = withUnistyles(ChevronRight);
 const ThemedCheck = withUnistyles(Check);
 const ThemedXCircle = withUnistyles(XCircle);
 const ThemedSpinner = withUnistyles(LoadingSpinner);
+const ThemedMaximize = withUnistyles(Maximize2);
+const ThemedKeyboard = withUnistyles(Keyboard);
 
 const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const foregroundColor = (theme: Theme) => ({ color: theme.colors.foreground });
 const accentColor = (theme: Theme) => ({ color: theme.colors.palette.blue[500] });
 const successColor = (theme: Theme) => ({ color: theme.colors.palette.green[500] });
 const errorColor = (theme: Theme) => ({ color: theme.colors.palette.red[500] });
 
 const noopFileOpen = () => undefined;
 const externalLinkIcon = (color: string) => <ExternalLink size={13} color={color} />;
+const maximizeIcon = (color: string) => <Maximize2 size={13} color={color} />;
+const sendIcon = (color: string) => <Send size={13} color={color} />;
+
+const MODAL_LIVE_SAFE_AREA_EDGES = ["top", "left", "right"] as const;
+const MODAL_STATIC_SAFE_AREA_EDGES = ["top", "left", "right", "bottom"] as const;
 
 export interface UserShellCommandCardProps {
   serverId: string | null;
@@ -86,11 +100,262 @@ function UserShellStatusBadge({ status, exitCode }: UserShellStatusBadgeProps) {
   );
 }
 
+interface UserShellQuickInputBarProps {
+  disabled: boolean;
+  onSendInput: (data: string) => void;
+}
+
+function UserShellQuickInputBar({ disabled, onSendInput }: UserShellQuickInputBarProps) {
+  const { t } = useTranslation();
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const inputRef = useRef<EditingTextInputHandle>(null);
+
+  const sendYes = useCallback(() => onSendInput("y\r"), [onSendInput]);
+  const sendNo = useCallback(() => onSendInput("n\r"), [onSendInput]);
+  const sendEnter = useCallback(() => onSendInput("\r"), [onSendInput]);
+  const sendInterrupt = useCallback(() => onSendInput("\x03"), [onSendInput]);
+  const toggleReply = useCallback(() => setReplyOpen((current) => !current), []);
+
+  const submitReply = useCallback(() => {
+    if (disabled) return;
+    onSendInput(`${replyText}\r`);
+    setReplyText("");
+    inputRef.current?.reset();
+  }, [disabled, onSendInput, replyText]);
+
+  const handleSendButton = useCallback(() => {
+    if (disabled || replyText.length === 0) return;
+    submitReply();
+  }, [disabled, replyText.length, submitReply]);
+
+  const replyToggleAccessibilityState = useMemo(() => ({ expanded: replyOpen }), [replyOpen]);
+
+  return (
+    <View style={styles.quickInputContainer} testID="user-shell-quick-input">
+      <View style={styles.quickKeyRow}>
+        <PressHighlight
+          onPress={sendYes}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityLabel={t("agentShell.quickYesAccessibility")}
+          style={[styles.quickChip, disabled && styles.quickChipDisabled]}
+          testID="user-shell-quick-yes"
+        >
+          <Text style={styles.quickChipText}>y ↵</Text>
+        </PressHighlight>
+
+        <PressHighlight
+          onPress={sendNo}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityLabel={t("agentShell.quickNoAccessibility")}
+          style={[styles.quickChip, disabled && styles.quickChipDisabled]}
+          testID="user-shell-quick-no"
+        >
+          <Text style={styles.quickChipText}>n ↵</Text>
+        </PressHighlight>
+
+        <PressHighlight
+          onPress={sendEnter}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityLabel={t("agentShell.quickEnterAccessibility")}
+          style={[styles.quickChip, disabled && styles.quickChipDisabled]}
+          testID="user-shell-quick-enter"
+        >
+          <Text style={styles.quickChipText}>↵</Text>
+        </PressHighlight>
+
+        <PressHighlight
+          onPress={sendInterrupt}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityLabel={t("agentShell.quickInterruptAccessibility")}
+          style={[styles.quickChip, styles.quickChipDanger, disabled && styles.quickChipDisabled]}
+          testID="user-shell-quick-ctrl-c"
+        >
+          <Text style={styles.quickChipDangerText}>Ctrl+C</Text>
+        </PressHighlight>
+
+        <PressHighlight
+          onPress={toggleReply}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityState={replyToggleAccessibilityState}
+          style={[
+            styles.quickChip,
+            styles.quickReplyToggle,
+            replyOpen && styles.quickChipActive,
+            disabled && styles.quickChipDisabled,
+          ]}
+          testID="user-shell-quick-reply-toggle"
+        >
+          <ThemedKeyboard size={13} uniProps={replyOpen ? foregroundColor : mutedColor} />
+          <Text style={[styles.quickChipText, replyOpen && styles.quickChipTextActive]}>
+            {t("agentShell.quickReply")}
+          </Text>
+        </PressHighlight>
+      </View>
+
+      {replyOpen ? (
+        <View style={styles.quickReplyRow} testID="user-shell-quick-reply-row">
+          <FormTextInput
+            ref={inputRef}
+            size="sm"
+            monospace
+            autoFocus
+            autoCapitalize="none"
+            autoCorrect={false}
+            spellCheck={false}
+            returnKeyType="send"
+            placeholder={t("agentShell.quickReplyPlaceholder")}
+            onChangeText={setReplyText}
+            onSubmitEditing={submitReply}
+            editable={!disabled}
+            frameStyle={styles.quickReplyField}
+            testID="user-shell-quick-reply-input"
+          />
+          <Button
+            size="sm"
+            variant="default"
+            leftIcon={sendIcon}
+            onPress={handleSendButton}
+            disabled={disabled || replyText.length === 0}
+            testID="user-shell-quick-reply-send"
+          >
+            {t("agentShell.quickSend")}
+          </Button>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+interface UserShellFullscreenModalProps {
+  visible: boolean;
+  serverId: string | null;
+  terminalId?: string;
+  effectiveCwd: string;
+  command: string;
+  status: UserShellCommandCardProps["status"];
+  exitCode?: number | null;
+  output?: string;
+  errorText: string | null;
+  isRunning: boolean;
+  readOnly: boolean;
+  finishing: boolean;
+  hasClient: boolean;
+  onClose: () => void;
+  onMarkComplete: () => void;
+  onOpenWorkspaceFile: (request: WorkspaceFileOpenRequest) => void;
+}
+
+function UserShellFullscreenModal({
+  visible,
+  serverId,
+  terminalId,
+  effectiveCwd,
+  command,
+  status,
+  exitCode,
+  output,
+  errorText,
+  isRunning,
+  readOnly,
+  finishing,
+  hasClient,
+  onClose,
+  onMarkComplete,
+  onOpenWorkspaceFile,
+}: UserShellFullscreenModalProps) {
+  const { t } = useTranslation();
+  const canRenderLiveTerminal = Boolean(isRunning && terminalId && serverId && effectiveCwd);
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={onClose}
+      testID="user-shell-fullscreen-modal"
+    >
+      <SafeAreaView
+        edges={canRenderLiveTerminal ? MODAL_LIVE_SAFE_AREA_EDGES : MODAL_STATIC_SAFE_AREA_EDGES}
+        style={styles.modalSafeArea}
+      >
+        <View style={styles.modalHeader}>
+          <View style={styles.modalTitleRow}>
+            <View style={styles.modalCommandInfo}>
+              <ThemedTerminal size={14} uniProps={accentColor} />
+              <Text style={styles.modalCommandText} numberOfLines={1}>
+                $ {command}
+              </Text>
+            </View>
+            <UserShellStatusBadge status={status} exitCode={exitCode} />
+          </View>
+          <View style={styles.modalHeaderActions}>
+            <Button size="sm" variant="secondary" onPress={onClose} testID="user-shell-modal-close">
+              {t("common.close")}
+            </Button>
+            {isRunning && !readOnly ? (
+              <Button
+                size="sm"
+                variant="default"
+                onPress={onMarkComplete}
+                disabled={finishing || !hasClient}
+                loading={finishing}
+                testID="user-shell-modal-mark-complete"
+              >
+                {t("agentShell.markComplete")}
+              </Button>
+            ) : null}
+          </View>
+        </View>
+
+        {canRenderLiveTerminal && serverId && terminalId ? (
+          <View style={styles.modalTerminalContainer} testID="user-shell-fullscreen-terminal">
+            <TerminalPane
+              serverId={serverId}
+              cwd={effectiveCwd}
+              terminalId={terminalId}
+              presentation="pane"
+              isWorkspaceFocused
+              isPaneFocused
+              onOpenFileExplorer={noopFileOpen}
+              onOpenWorkspaceFile={onOpenWorkspaceFile}
+            />
+          </View>
+        ) : (
+          <ScrollView
+            style={styles.modalStaticScroll}
+            contentContainerStyle={styles.modalStaticContent}
+          >
+            {output && output.length > 0 ? (
+              <Text style={styles.outputText} selectable>
+                {output}
+              </Text>
+            ) : (
+              <Text style={styles.emptyOutput}>{t("agentShell.noOutput")}</Text>
+            )}
+            {errorText ? (
+              <Text style={styles.errorText} selectable>
+                {errorText}
+              </Text>
+            ) : null}
+          </ScrollView>
+        )}
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
 interface UserShellCardBodyProps {
   serverId: string | null;
   terminalId?: string;
   effectiveCwd: string;
   isRunning: boolean;
+  fullscreenOpen: boolean;
   output?: string;
   errorText: string | null;
   readOnly: boolean;
@@ -100,8 +365,84 @@ interface UserShellCardBodyProps {
   isPaneFocused: boolean;
   hasPaneContext: boolean;
   onOpenWorkspaceFile: (request: WorkspaceFileOpenRequest) => void;
+  onOpenFullscreen: () => void;
+  onSendQuickInput: (data: string) => void;
   onOpenInTerminalTab: () => void;
   onMarkComplete: () => void;
+}
+
+function UserShellCardOutput({
+  serverId,
+  terminalId,
+  effectiveCwd,
+  isRunning,
+  fullscreenOpen,
+  output,
+  isWorkspaceFocused,
+  isPaneFocused,
+  onOpenWorkspaceFile,
+  onOpenFullscreen,
+}: Pick<
+  UserShellCardBodyProps,
+  | "serverId"
+  | "terminalId"
+  | "effectiveCwd"
+  | "isRunning"
+  | "fullscreenOpen"
+  | "output"
+  | "isWorkspaceFocused"
+  | "isPaneFocused"
+  | "onOpenWorkspaceFile"
+  | "onOpenFullscreen"
+>) {
+  const { t } = useTranslation();
+  const canRenderLiveTerminal = Boolean(isRunning && terminalId && serverId && effectiveCwd);
+
+  if (canRenderLiveTerminal && serverId && terminalId) {
+    if (fullscreenOpen) {
+      return (
+        <View style={styles.fullscreenPlaceholder} testID="user-shell-fullscreen-placeholder">
+          <Text style={styles.fullscreenPlaceholderText}>
+            {t("agentShell.expandedPlaceholder")}
+          </Text>
+          <Button size="sm" variant="secondary" leftIcon={maximizeIcon} onPress={onOpenFullscreen}>
+            {t("agentShell.returnToFullscreen")}
+          </Button>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.liveTerminalBox} testID="user-shell-live-terminal">
+        <TerminalPane
+          serverId={serverId}
+          cwd={effectiveCwd}
+          terminalId={terminalId}
+          presentation="embedded"
+          isWorkspaceFocused={isWorkspaceFocused}
+          isPaneFocused={isPaneFocused}
+          onOpenFileExplorer={noopFileOpen}
+          onOpenWorkspaceFile={onOpenWorkspaceFile}
+        />
+      </View>
+    );
+  }
+
+  if (output && output.length > 0) {
+    return (
+      <ScrollView style={styles.outputScroll} nestedScrollEnabled testID="user-shell-static-output">
+        <Text style={styles.outputText} selectable>
+          {output}
+        </Text>
+      </ScrollView>
+    );
+  }
+
+  if (!isRunning) {
+    return <Text style={styles.emptyOutput}>{t("agentShell.noOutput")}</Text>;
+  }
+
+  return null;
 }
 
 function UserShellCardBody({
@@ -109,6 +450,7 @@ function UserShellCardBody({
   terminalId,
   effectiveCwd,
   isRunning,
+  fullscreenOpen,
   output,
   errorText,
   readOnly,
@@ -118,42 +460,32 @@ function UserShellCardBody({
   isPaneFocused,
   hasPaneContext,
   onOpenWorkspaceFile,
+  onOpenFullscreen,
+  onSendQuickInput,
   onOpenInTerminalTab,
   onMarkComplete,
 }: UserShellCardBodyProps) {
   const { t } = useTranslation();
   const canRenderLiveTerminal = Boolean(isRunning && terminalId && serverId && effectiveCwd);
 
-  let bodyOutput: React.ReactNode = null;
-  if (canRenderLiveTerminal && serverId && terminalId) {
-    bodyOutput = (
-      <View style={styles.liveTerminalBox} testID="user-shell-live-terminal">
-        <TerminalPane
-          serverId={serverId}
-          cwd={effectiveCwd}
-          terminalId={terminalId}
-          isWorkspaceFocused={isWorkspaceFocused}
-          isPaneFocused={isPaneFocused}
-          onOpenFileExplorer={noopFileOpen}
-          onOpenWorkspaceFile={onOpenWorkspaceFile}
-        />
-      </View>
-    );
-  } else if (output && output.length > 0) {
-    bodyOutput = (
-      <ScrollView style={styles.outputScroll} nestedScrollEnabled testID="user-shell-static-output">
-        <Text style={styles.outputText} selectable>
-          {output}
-        </Text>
-      </ScrollView>
-    );
-  } else if (!isRunning) {
-    bodyOutput = <Text style={styles.emptyOutput}>{t("agentShell.noOutput")}</Text>;
-  }
-
   return (
     <View style={styles.body}>
-      {bodyOutput}
+      <UserShellCardOutput
+        serverId={serverId}
+        terminalId={terminalId}
+        effectiveCwd={effectiveCwd}
+        isRunning={isRunning}
+        fullscreenOpen={fullscreenOpen}
+        output={output}
+        isWorkspaceFocused={isWorkspaceFocused}
+        isPaneFocused={isPaneFocused}
+        onOpenWorkspaceFile={onOpenWorkspaceFile}
+        onOpenFullscreen={onOpenFullscreen}
+      />
+
+      {canRenderLiveTerminal && !readOnly && !fullscreenOpen ? (
+        <UserShellQuickInputBar disabled={!hasClient} onSendInput={onSendQuickInput} />
+      ) : null}
 
       {errorText ? (
         <Text style={styles.errorText} selectable>
@@ -163,6 +495,17 @@ function UserShellCardBody({
 
       {isRunning && !readOnly ? (
         <View style={styles.footerActions}>
+          {canRenderLiveTerminal ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={maximizeIcon}
+              onPress={onOpenFullscreen}
+              testID="user-shell-expand-fullscreen"
+            >
+              {t("agentShell.expandTerminal")}
+            </Button>
+          ) : null}
           {terminalId && hasPaneContext ? (
             <Button
               size="sm"
@@ -207,6 +550,7 @@ export function UserShellCommandCard({
   const { t } = useTranslation();
   const isRunning = status === "running";
   const [expanded, setExpanded] = useState(isRunning || status === "failed");
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
   const hold = useDisclosureHold();
@@ -220,8 +564,22 @@ export function UserShellCommandCard({
     serverId ? state.sessions[serverId]?.agents.get(agentId)?.cwd : undefined,
   );
   const effectiveCwd = cwd ?? agentCwd ?? "";
+  const canRenderLiveTerminal = Boolean(isRunning && terminalId && serverId && effectiveCwd);
 
   const toggleExpanded = useCallback(() => hold(() => setExpanded((current) => !current)), [hold]);
+  const handleOpenFullscreen = useCallback(() => setFullscreenOpen(true), []);
+  const handleCloseFullscreen = useCallback(() => setFullscreenOpen(false), []);
+
+  const handleSendQuickInput = useCallback(
+    (data: string) => {
+      if (!client || !terminalId || readOnly) return;
+      client.sendTerminalInput(terminalId, {
+        type: "input",
+        data,
+      });
+    },
+    [client, readOnly, terminalId],
+  );
 
   const handleMarkComplete = useCallback(() => {
     if (!client || finishing || readOnly) return;
@@ -275,23 +633,37 @@ export function UserShellCommandCard({
 
   return (
     <View style={containerStyle} testID={`user-shell-command-card-${callId}`}>
-      <PressHighlight
-        onPress={toggleExpanded}
-        accessibilityRole="button"
-        accessibilityState={accessibilityState}
-        {...webExpandedProps}
-        style={styles.header}
-        testID="user-shell-card-header"
-      >
-        <View style={styles.headerLeft}>
-          <View style={chevronStyle}>
-            <ThemedChevron size={15} uniProps={mutedColor} />
+      <View style={styles.headerRow}>
+        <PressHighlight
+          onPress={toggleExpanded}
+          accessibilityRole="button"
+          accessibilityState={accessibilityState}
+          {...webExpandedProps}
+          style={styles.headerToggle}
+          testID="user-shell-card-header"
+        >
+          <View style={styles.headerLeft}>
+            <View style={chevronStyle}>
+              <ThemedChevron size={15} uniProps={mutedColor} />
+            </View>
+            <ThemedTerminal size={14} uniProps={accentColor} />
+            <Text style={styles.originLabel}>{t("agentShell.youPrefix")}</Text>
           </View>
-          <ThemedTerminal size={14} uniProps={accentColor} />
-          <Text style={styles.originLabel}>{t("agentShell.youPrefix")}</Text>
-        </View>
-        <UserShellStatusBadge status={status} exitCode={exitCode} />
-      </PressHighlight>
+          <UserShellStatusBadge status={status} exitCode={exitCode} />
+        </PressHighlight>
+
+        {canRenderLiveTerminal ? (
+          <PressHighlight
+            onPress={handleOpenFullscreen}
+            accessibilityRole="button"
+            accessibilityLabel={t("agentShell.expandTerminalAccessibility")}
+            style={styles.headerExpandButton}
+            testID="user-shell-header-expand"
+          >
+            <ThemedMaximize size={14} uniProps={mutedColor} />
+          </PressHighlight>
+        ) : null}
+      </View>
 
       <View style={styles.commandBox}>
         <Text style={styles.commandText} selectable>
@@ -305,6 +677,7 @@ export function UserShellCommandCard({
           terminalId={terminalId}
           effectiveCwd={effectiveCwd}
           isRunning={isRunning}
+          fullscreenOpen={fullscreenOpen}
           output={output}
           errorText={errorText}
           readOnly={readOnly}
@@ -314,8 +687,31 @@ export function UserShellCommandCard({
           isPaneFocused={paneFocus?.isPaneFocused ?? true}
           hasPaneContext={Boolean(paneContext)}
           onOpenWorkspaceFile={handleOpenWorkspaceFile}
+          onOpenFullscreen={handleOpenFullscreen}
+          onSendQuickInput={handleSendQuickInput}
           onOpenInTerminalTab={handleOpenInTerminalTab}
           onMarkComplete={handleMarkComplete}
+        />
+      ) : null}
+
+      {fullscreenOpen ? (
+        <UserShellFullscreenModal
+          visible={fullscreenOpen}
+          serverId={serverId}
+          terminalId={terminalId}
+          effectiveCwd={effectiveCwd}
+          command={command}
+          status={status}
+          exitCode={exitCode}
+          output={output}
+          errorText={errorText}
+          isRunning={isRunning}
+          readOnly={readOnly}
+          finishing={finishing}
+          hasClient={Boolean(client)}
+          onClose={handleCloseFullscreen}
+          onMarkComplete={handleMarkComplete}
+          onOpenWorkspaceFile={handleOpenWorkspaceFile}
         />
       ) : null}
     </View>
@@ -335,7 +731,14 @@ const styles = StyleSheet.create((theme) => ({
   containerCompact: {
     marginVertical: 0,
   },
-  header: {
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+  headerToggle: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -347,6 +750,13 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
     flexShrink: 1,
+  },
+  headerExpandButton: {
+    width: 26,
+    height: 26,
+    borderRadius: theme.borderRadius.sm,
+    alignItems: "center",
+    justifyContent: "center",
   },
   chevron: {},
   chevronExpanded: {
@@ -399,6 +809,81 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
+  fullscreenPlaceholder: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[3],
+    borderRadius: theme.borderRadius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface0,
+  },
+  fullscreenPlaceholderText: {
+    flex: 1,
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+  },
+  quickInputContainer: {
+    gap: theme.spacing[2],
+  },
+  quickKeyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: theme.spacing[1],
+  },
+  quickChip: {
+    minHeight: 30,
+    paddingHorizontal: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface0,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: 4,
+  },
+  quickChipActive: {
+    borderColor: theme.colors.primary,
+    backgroundColor: theme.colors.surface2,
+  },
+  quickChipDanger: {
+    borderColor: theme.colors.border,
+  },
+  quickChipDisabled: {
+    opacity: 0.5,
+  },
+  quickReplyToggle: {
+    marginLeft: "auto",
+  },
+  quickChipText: {
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.code,
+    fontWeight: theme.fontWeight.medium,
+    color: theme.colors.foregroundMuted,
+  },
+  quickChipTextActive: {
+    color: theme.colors.foreground,
+  },
+  quickChipDangerText: {
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.code,
+    fontWeight: theme.fontWeight.medium,
+    color: theme.colors.palette.red[500],
+  },
+  quickReplyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  quickReplyField: {
+    flex: 1,
+    minWidth: 0,
+  },
   outputScroll: {
     maxHeight: 280,
     borderRadius: theme.borderRadius.md,
@@ -427,5 +912,54 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "flex-end",
     gap: theme.spacing[2],
     flexWrap: "wrap",
+  },
+  modalSafeArea: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
+  },
+  modalHeader: {
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+    gap: theme.spacing[2],
+  },
+  modalTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[2],
+  },
+  modalCommandInfo: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  modalCommandText: {
+    flex: 1,
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+  },
+  modalHeaderActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: theme.spacing[2],
+  },
+  modalTerminalContainer: {
+    flex: 1,
+    minHeight: 0,
+  },
+  modalStaticScroll: {
+    flex: 1,
+  },
+  modalStaticContent: {
+    padding: theme.spacing[3],
+    gap: theme.spacing[2],
   },
 }));

@@ -96,11 +96,42 @@ export function resolveTerminalVirtualKeyboardRows(input: {
     : TERMINAL_VIRTUAL_KEYBOARD_ROWS;
 }
 
+export type TerminalPanePresentation = "pane" | "embedded";
+
+export interface TerminalPanePresentationPolicy {
+  showVirtualKeyBar: boolean;
+  enableKeyboardPadding: boolean;
+  enableSwipeGestures: boolean;
+  showSecureInputTrigger: boolean;
+  autoFocusOnMount: boolean;
+  claimKeyboardFocusSurface: boolean;
+}
+
 export function shouldShowTerminalVirtualKeyBar(input: {
   hasSoftwareKeyboard: boolean;
   isCompact: boolean;
+  presentation?: TerminalPanePresentation;
 }): boolean {
+  if (input.presentation === "embedded") {
+    return false;
+  }
   return input.hasSoftwareKeyboard || input.isCompact;
+}
+
+export function resolveTerminalPanePresentationPolicy(input: {
+  presentation?: TerminalPanePresentation;
+  hasSoftwareKeyboard: boolean;
+  isCompact: boolean;
+}): TerminalPanePresentationPolicy {
+  const isEmbedded = input.presentation === "embedded";
+  return {
+    showVirtualKeyBar: shouldShowTerminalVirtualKeyBar(input),
+    enableKeyboardPadding: !isEmbedded && (input.hasSoftwareKeyboard || input.isCompact),
+    enableSwipeGestures: !isEmbedded && input.isCompact,
+    showSecureInputTrigger: !isEmbedded,
+    autoFocusOnMount: !isEmbedded && !input.isCompact,
+    claimKeyboardFocusSurface: !isEmbedded,
+  };
 }
 
 export function getTerminalVirtualKeyboardControlId(

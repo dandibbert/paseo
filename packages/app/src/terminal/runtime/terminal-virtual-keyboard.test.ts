@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   getTerminalVirtualKeyboardControlId,
+  resolveTerminalPanePresentationPolicy,
   resolveTerminalVirtualKeyboardRows,
   shouldShowTerminalVirtualKeyBar,
   shouldShowTerminalFloatingCopyAction,
@@ -58,6 +59,59 @@ describe("terminal virtual keyboard policy", () => {
     expect(shouldShowTerminalVirtualKeyBar({ hasSoftwareKeyboard: false, isCompact: false })).toBe(
       false,
     );
+    expect(
+      shouldShowTerminalVirtualKeyBar({
+        hasSoftwareKeyboard: true,
+        isCompact: true,
+        presentation: "embedded",
+      }),
+    ).toBe(false);
+  });
+
+  it("disables full-pane chrome and keyboard padding when embedded inside a chat card", () => {
+    expect(
+      resolveTerminalPanePresentationPolicy({
+        presentation: "embedded",
+        hasSoftwareKeyboard: true,
+        isCompact: true,
+      }),
+    ).toEqual({
+      showVirtualKeyBar: false,
+      enableKeyboardPadding: false,
+      enableSwipeGestures: false,
+      showSecureInputTrigger: false,
+      autoFocusOnMount: false,
+      claimKeyboardFocusSurface: false,
+    });
+
+    expect(
+      resolveTerminalPanePresentationPolicy({
+        presentation: "pane",
+        hasSoftwareKeyboard: true,
+        isCompact: true,
+      }),
+    ).toEqual({
+      showVirtualKeyBar: true,
+      enableKeyboardPadding: true,
+      enableSwipeGestures: true,
+      showSecureInputTrigger: true,
+      autoFocusOnMount: false,
+      claimKeyboardFocusSurface: true,
+    });
+
+    expect(
+      resolveTerminalPanePresentationPolicy({
+        hasSoftwareKeyboard: false,
+        isCompact: false,
+      }),
+    ).toEqual({
+      showVirtualKeyBar: false,
+      enableKeyboardPadding: false,
+      enableSwipeGestures: false,
+      showSecureInputTrigger: true,
+      autoFocusOnMount: true,
+      claimKeyboardFocusSurface: true,
+    });
   });
 
   it("selects the same controls in narrow and wide row arrangements", () => {
