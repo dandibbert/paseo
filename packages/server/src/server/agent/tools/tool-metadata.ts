@@ -67,6 +67,11 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.write",
   },
+  request_user_command: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   run_background_command: { group: "orchestration", scope: "agent", permission: "workspace.write" },
   get_background_command: { group: "orchestration", scope: "agent", permission: "workspace.read" },
   list_background_commands: {

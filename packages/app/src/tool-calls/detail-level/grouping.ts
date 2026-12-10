@@ -1,6 +1,7 @@
 import {
   isRenderUiToolName,
   isTerminalControlToolName,
+  isUserCommandToolName,
 } from "@getpaseo/protocol/tool-name-normalization";
 import { isTurnTrigger, isTurnBoundary } from "@/agent-stream/turn-membership";
 import type { ToolCallDetail, McpToolIdentity } from "@getpaseo/protocol/agent-types";
@@ -62,6 +63,14 @@ export function isTerminalControlToolCallItem(item: StreamItem): item is ToolCal
   );
 }
 
+export function isUserCommandToolCallItem(item: StreamItem): item is ToolCallItem {
+  return (
+    item.kind === "tool_call" &&
+    item.payload.source === "agent" &&
+    isUserCommandToolName(item.payload.data.name)
+  );
+}
+
 export function describeToolCall(item: ToolCallItem): ToolCallDescriptor {
   if (item.payload.source === "agent") {
     const { data } = item.payload;
@@ -97,13 +106,14 @@ export function isGroupableToolCall(
     return false;
   }
   const descriptor = describeToolCall(item);
-  // speak, render_ui, user shell commands, and terminal control cards stay first-class in the chat flow.
+  // speak, render_ui, user shell commands, terminal control, and user command cards stay first-class in the chat flow.
   return (
     descriptor.detail.type !== "plan" &&
     !(descriptor.detail.type === "shell" && descriptor.detail.origin === "user") &&
     descriptor.name.trim().toLowerCase() !== "speak" &&
     !isRenderUiToolName(descriptor.name) &&
-    !isTerminalControlToolName(descriptor.name)
+    !isTerminalControlToolName(descriptor.name) &&
+    !isUserCommandToolName(descriptor.name)
   );
 }
 

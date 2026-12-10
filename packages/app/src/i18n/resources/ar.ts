@@ -429,6 +429,8 @@ export const ar: TranslationResources = {
     actions: {
       copyQuote: "نسخ الاقتباس",
       copyCode: "نسخ الرمز",
+      fillTerminalCommand: en.message.actions.fillTerminalCommand,
+      filledTerminalCommand: en.message.actions.filledTerminalCommand,
       copyTurn: "نسخ بدوره",
       copyMessage: "انسخ الرسالة",
       forkMenu: "تفريع الرسالة",
@@ -4147,6 +4149,7 @@ export const ar: TranslationResources = {
   },
   agentShell: en.agentShell,
   terminalControl: en.terminalControl,
+  userCommand: en.userCommand,
   externalProtocolPrompt: {
     title: "فتح رابط خارجي",
     message: 'هل تريد فتح رابط "{{protocol}}" في تطبيق آخر؟',

@@ -434,6 +434,8 @@ export const ru: TranslationResources = {
     actions: {
       copyQuote: "Копировать цитату",
       copyCode: "Скопировать код",
+      fillTerminalCommand: en.message.actions.fillTerminalCommand,
+      filledTerminalCommand: en.message.actions.filledTerminalCommand,
       copyTurn: "Скопировать ответ",
       copyMessage: "Копировать сообщение",
       forkMenu: "Форкнуть чат отсюда",
@@ -4182,6 +4184,7 @@ export const ru: TranslationResources = {
   },
   agentShell: en.agentShell,
   terminalControl: en.terminalControl,
+  userCommand: en.userCommand,
   externalProtocolPrompt: {
     title: "Открыть внешнюю ссылку",
     message: "Открыть ссылку «{{protocol}}» в другом приложении?",

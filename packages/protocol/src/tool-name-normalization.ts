@@ -94,6 +94,15 @@ export function isTerminalControlToolName(name: string): boolean {
   );
 }
 
+export function isUserCommandToolName(name: string): boolean {
+  const normalized = normalizeToolName(name);
+  return (
+    normalized === "request_user_command" ||
+    normalized === "paseo_request_user_command" ||
+    getPaseoToolLeafName(normalized) === "request_user_command"
+  );
+}
+
 export function isLikelyExternalToolName(name: string): boolean {
   const normalized = normalizeToolName(name);
   if (!normalized) {

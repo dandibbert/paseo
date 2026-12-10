@@ -71,6 +71,9 @@ interface ActiveShellCommand {
   startedAt: string;
   isWrapped: boolean;
   baselineLines: string[];
+  recordTimelineItem: boolean;
+  queuePendingContext: boolean;
+  onComplete?: (result: AgentShellFinishResult) => void;
   finished: boolean;
   unsubscribeCommandFinished: () => void;
   unsubscribeExit: () => void;
@@ -467,7 +470,13 @@ export class AgentShellService {
     return this.activeByAgentId.has(agentId);
   }
 
-  async runCommand(params: { agentId: string; command: string }): Promise<AgentShellRunResult> {
+  async runCommand(params: {
+    agentId: string;
+    command: string;
+    recordTimelineItem?: boolean;
+    queuePendingContext?: boolean;
+    onComplete?: (result: AgentShellFinishResult) => void;
+  }): Promise<AgentShellRunResult> {
     const trimmed = params.command.trim();
     if (!trimmed) {
       throw new AgentShellInvalidRequestError("Command cannot be empty");
@@ -491,6 +500,8 @@ export class AgentShellService {
     const formatted = formatShellCommandInput(params.command);
     const callId = `user-shell-${randomUUID()}`;
     const startedAt = new Date().toISOString();
+    const recordTimelineItem = params.recordTimelineItem !== false;
+    const queuePendingContext = params.queuePendingContext !== false;
 
     const active: ActiveShellCommand = {
       agentId: agent.id,
@@ -501,6 +512,9 @@ export class AgentShellService {
       startedAt,
       isWrapped: formatted.isWrapped,
       baselineLines: baseline.lines,
+      recordTimelineItem,
+      queuePendingContext,
+      onComplete: params.onComplete,
       finished: false,
       unsubscribeCommandFinished: () => undefined,
       unsubscribeExit: () => undefined,
@@ -527,23 +541,25 @@ export class AgentShellService {
     });
 
     try {
-      const runningItem: Extract<AgentTimelineItem, { type: "tool_call" }> = {
-        type: "tool_call",
-        callId,
-        name: "shell",
-        status: "running",
-        error: null,
-        detail: {
-          type: "shell",
-          command: formatted.normalizedCommand,
-          cwd: terminal.cwd,
-          origin: "user",
-          terminalId: terminal.id,
-        },
-      };
-      await this.agentManager.upsertUserShellTimelineItem(agent.id, runningItem, {
-        timestamp: startedAt,
-      });
+      if (recordTimelineItem) {
+        const runningItem: Extract<AgentTimelineItem, { type: "tool_call" }> = {
+          type: "tool_call",
+          callId,
+          name: "shell",
+          status: "running",
+          error: null,
+          detail: {
+            type: "shell",
+            command: formatted.normalizedCommand,
+            cwd: terminal.cwd,
+            origin: "user",
+            terminalId: terminal.id,
+          },
+        };
+        await this.agentManager.upsertUserShellTimelineItem(agent.id, runningItem, {
+          timestamp: startedAt,
+        });
+      }
 
       terminal.send({ type: "input", data: formatted.input });
     } catch (error) {
@@ -748,29 +764,6 @@ export class AgentShellService {
             error: null,
           };
 
-      if (!this.agentManager.getAgent(active.agentId)) {
-        // The agent was archived or deleted while the command ran; nothing is left to record on.
-        return {
-          callId: active.callId,
-          terminalId: active.terminalId,
-          status: updatedItem.status,
-          exitCode: options.exitCode,
-          entry: {
-            id: active.callId,
-            command: active.command,
-            cwd: active.cwd,
-            exitCode: options.exitCode,
-            output: contextOutput.output,
-            outputBytes: contextOutput.outputBytes,
-            completedAt,
-            terminalId: active.terminalId,
-          },
-        };
-      }
-      await this.agentManager.upsertUserShellTimelineItem(active.agentId, updatedItem, {
-        timestamp: active.startedAt,
-      });
-
       const entry: AgentShellContextEntry = {
         id: active.callId,
         command: active.command,
@@ -783,19 +776,42 @@ export class AgentShellService {
         terminalId: active.terminalId,
       };
 
-      await this.runAgentContextMutation(active.agentId, async () => {
-        const current = this.agentManager.getPendingShellContext(active.agentId);
-        const next = [...current, entry].slice(-MAX_SHELL_CONTEXT_ENTRIES);
-        return this.agentManager.updatePendingShellContext(active.agentId, next);
-      });
-
-      return {
+      const finishResult: AgentShellFinishResult = {
         callId: active.callId,
         terminalId: active.terminalId,
         status: updatedItem.status,
         exitCode: options.exitCode,
         entry,
       };
+
+      if (this.agentManager.getAgent(active.agentId)) {
+        if (active.recordTimelineItem) {
+          await this.agentManager.upsertUserShellTimelineItem(active.agentId, updatedItem, {
+            timestamp: active.startedAt,
+          });
+        }
+
+        if (active.queuePendingContext) {
+          await this.runAgentContextMutation(active.agentId, async () => {
+            const current = this.agentManager.getPendingShellContext(active.agentId);
+            const next = [...current, entry].slice(-MAX_SHELL_CONTEXT_ENTRIES);
+            return this.agentManager.updatePendingShellContext(active.agentId, next);
+          });
+        }
+      }
+
+      if (active.onComplete) {
+        try {
+          active.onComplete(finishResult);
+        } catch (error) {
+          this.logger.warn(
+            { err: error, agentId: active.agentId, callId: active.callId },
+            "Shell command onComplete callback failed",
+          );
+        }
+      }
+
+      return finishResult;
     })();
 
     return active.finalizePromise;

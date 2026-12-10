@@ -4166,6 +4166,45 @@ export const TerminalControlRespondRequestSchema = z.object({
   note: z.string().max(2000).optional(),
 });
 
+// COMPAT(userCommandHandoff): fork, added in v0.20.3.
+export const UserCommandPromptSchema = z.object({
+  id: z.string(),
+  agentId: z.string(),
+  workspaceId: z.string(),
+  cwd: z.string(),
+  command: z.string(),
+  executedCommand: z.string().optional(),
+  reason: z.string(),
+  status: z.enum(["pending", "running"]),
+  terminalId: z.string().optional(),
+  callId: z.string().optional(),
+  shareOutput: z.boolean(),
+  expiresAt: z.number(),
+});
+export type UserCommandPrompt = z.infer<typeof UserCommandPromptSchema>;
+
+export const AgentUserCommandListRequestSchema = z.object({
+  type: z.literal("agent.user_command.list.request"),
+  requestId: z.string(),
+});
+
+export const AgentUserCommandRunRequestSchema = z.object({
+  type: z.literal("agent.user_command.run.request"),
+  requestId: z.string(),
+  promptId: z.string(),
+  command: z.string().optional(),
+  shareOutput: z.boolean().optional(),
+});
+
+export const AgentUserCommandRespondRequestSchema = z.object({
+  type: z.literal("agent.user_command.respond.request"),
+  requestId: z.string(),
+  promptId: z.string(),
+  action: z.enum(["complete", "decline", "set_share_output"]),
+  shareOutput: z.boolean().optional(),
+  note: z.string().max(2000).optional(),
+});
+
 export const KillTerminalRequestSchema = z.object({
   type: z.literal("kill_terminal_request"),
   terminalId: z.string(),
@@ -4569,6 +4608,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentShellContextUpdateRequestSchema,
   TerminalControlListRequestSchema,
   TerminalControlRespondRequestSchema,
+  AgentUserCommandListRequestSchema,
+  AgentUserCommandRunRequestSchema,
+  AgentUserCommandRespondRequestSchema,
   KillTerminalRequestSchema,
   CaptureTerminalRequestSchema,
   ChatCreateRequestSchema,
@@ -4828,6 +4870,8 @@ export const ServerInfoStatusPayloadSchema = z
         agentShellCommands: z.boolean().optional(),
         // COMPAT(terminalControl): fork, added in v0.17.4.
         terminalControl: z.boolean().optional(),
+        // COMPAT(userCommandHandoff): fork, added in v0.20.3.
+        userCommandHandoff: z.boolean().optional(),
         // COMPAT(personalSpace): fork, added in v0.17.4.
         personalSpace: z.boolean().optional(),
         // COMPAT(rateLimitAutoResume): fork, added in v0.17.5.
@@ -8606,6 +8650,44 @@ export const TerminalControlRespondResponseSchema = z.object({
   }),
 });
 
+// COMPAT(userCommandHandoff): fork, added in v0.20.3.
+export const AgentUserCommandListResponseSchema = z.object({
+  type: z.literal("agent.user_command.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    prompts: z.array(UserCommandPromptSchema),
+  }),
+});
+
+export const AgentUserCommandRunResponseSchema = z.object({
+  type: z.literal("agent.user_command.run.response"),
+  payload: z.object({
+    requestId: z.string(),
+    success: z.boolean(),
+    prompt: UserCommandPromptSchema.optional(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentUserCommandRespondResponseSchema = z.object({
+  type: z.literal("agent.user_command.respond.response"),
+  payload: z.object({
+    requestId: z.string(),
+    success: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const UserCommandPromptUpdatedSchema = z.object({
+  type: z.literal("user_command_prompt_updated"),
+  payload: z.object({
+    prompts: z.array(UserCommandPromptSchema),
+    changedPrompt: UserCommandPromptSchema.optional(),
+    resolution: z.enum(["completed", "failed", "declined", "expired", "canceled"]).optional(),
+  }),
+});
+export type UserCommandPromptUpdated = z.infer<typeof UserCommandPromptUpdatedSchema>;
+
 export const CaptureTerminalResponseSchema = z.object({
   type: z.literal("capture_terminal_response"),
   payload: z.object({
@@ -9421,6 +9503,10 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentShellContextUpdateResponseSchema,
   TerminalControlListResponseSchema,
   TerminalControlRespondResponseSchema,
+  AgentUserCommandListResponseSchema,
+  AgentUserCommandRunResponseSchema,
+  AgentUserCommandRespondResponseSchema,
+  UserCommandPromptUpdatedSchema,
   KillTerminalResponseSchema,
   CaptureTerminalResponseSchema,
   TerminalStreamExitSchema,

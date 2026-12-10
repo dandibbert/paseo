@@ -3,7 +3,13 @@ import { View, Text, type StyleProp, type TextStyle, type ViewStyle } from "reac
 import * as Clipboard from "expo-clipboard";
 import { useTranslation } from "react-i18next";
 import type { HighlightToken } from "@getpaseo/highlight";
-import { BlockCopyButton } from "@/components/markdown/block-copy-button";
+import { BlockCopyButton, BlockCornerActions } from "@/components/markdown/block-copy-button";
+import {
+  BlockShellPrefillButton,
+  formatShellComposerPrefill,
+  isShellCodeLanguage,
+  useMarkdownShellPrefill,
+} from "@/components/markdown/shell-code-action";
 import { isWeb } from "@/constants/platform";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { syntaxTokenStyleFor } from "@/styles/syntax-token-styles";
@@ -87,6 +93,7 @@ export const HighlightedCodeBlock = React.memo(function HighlightedCodeBlock({
   );
 
   const { t } = useTranslation();
+  const onPrefillShell = useMarkdownShellPrefill();
   const revealsWithoutHover = useRevealsWithoutHover();
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
@@ -100,6 +107,16 @@ export const HighlightedCodeBlock = React.memo(function HighlightedCodeBlock({
     if (!content) return false;
     return Clipboard.setStringAsync(content);
   }, [code]);
+
+  const shellPrefillText = useMemo(
+    () => (isShellCodeLanguage(language) ? formatShellComposerPrefill(code) : null),
+    [code, language],
+  );
+
+  const handlePrefillShell = useCallback(() => {
+    if (!onPrefillShell || !shellPrefillText) return;
+    onPrefillShell(shellPrefillText);
+  }, [onPrefillShell, shellPrefillText]);
 
   return (
     <View
@@ -117,11 +134,21 @@ export const HighlightedCodeBlock = React.memo(function HighlightedCodeBlock({
           {renderedCode}
         </Text>
       )}
-      <BlockCopyButton
-        onCopy={copyCode}
-        visible={controlsVisible}
-        label={t("message.actions.copyCode")}
-      />
+      <BlockCornerActions>
+        {onPrefillShell && shellPrefillText ? (
+          <BlockShellPrefillButton
+            onPrefill={handlePrefillShell}
+            visible={controlsVisible}
+            label={t("message.actions.fillTerminalCommand")}
+          />
+        ) : null}
+        <BlockCopyButton
+          onCopy={copyCode}
+          visible={controlsVisible}
+          label={t("message.actions.copyCode")}
+          inline
+        />
+      </BlockCornerActions>
     </View>
   );
 });

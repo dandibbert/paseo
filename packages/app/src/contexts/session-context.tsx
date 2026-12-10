@@ -149,12 +149,19 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const supportsTerminalControl = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.terminalControl === true,
   );
+  // COMPAT(userCommandHandoff): fork, added in v0.20.3.
+  const supportsUserCommandHandoff = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.userCommandHandoff === true,
+  );
   const [pendingSecurePrompts, setPendingSecurePrompts] = useState<SecureTerminalPrompt[]>([]);
   const activeSecurePrompt = pendingSecurePrompts[0] ?? null;
   const setPendingTerminalControlPrompts = useSessionStore(
     (state) => state.setPendingTerminalControlPrompts,
   );
   const upsertTerminalControlPrompt = useSessionStore((state) => state.upsertTerminalControlPrompt);
+  const setPendingUserCommandPrompts = useSessionStore(
+    (state) => state.setPendingUserCommandPrompts,
+  );
   // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
   const supportsPluginNotifications =
     useHostFeature(serverId, "pluginNotifications") ||
@@ -180,6 +187,26 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       active = false;
     };
   }, [client, isConnected, serverId, setPendingTerminalControlPrompts, supportsTerminalControl]);
+
+  useEffect(() => {
+    if (!isConnected || !supportsUserCommandHandoff) {
+      setPendingUserCommandPrompts(serverId, []);
+      return;
+    }
+    let active = true;
+    void client
+      .listUserCommandPrompts()
+      .then(({ prompts }) => {
+        if (active) setPendingUserCommandPrompts(serverId, prompts);
+        return undefined;
+      })
+      .catch(() => {
+        // Live broadcasts still update pending prompts; reconnect retries listing.
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, isConnected, serverId, setPendingUserCommandPrompts, supportsUserCommandHandoff]);
 
   useEffect(() => {
     if (!isConnected || !supportsAgentSecureInput) {
@@ -686,6 +713,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
+    const unsubUserCommandUpdated = client.on("user_command_prompt_updated", (message) => {
+      if (message.type !== "user_command_prompt_updated") {
+        return;
+      }
+      setPendingUserCommandPrompts(serverId, message.payload.prompts);
+    });
+
     return () => {
       void feeds
         .release()
@@ -701,6 +735,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubTranscription();
       unsubVoiceInputState();
       unsubTerminalAttention();
+      unsubUserCommandUpdated();
     };
   }, [
     client,
@@ -720,6 +755,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     voiceAudioEngine,
     updateSecurePrompt,
     upsertTerminalControlPrompt,
+    setPendingUserCommandPrompts,
   ]);
 
   useEffect(() => {

@@ -347,6 +347,15 @@ export const PASEO_TOOL_CATALOG = {
     context: field("reason", "terminalId"),
     detail: { inputOrder: ["terminalId", "reason", "requestId"], outputFields: ["status", "note"] },
   },
+  request_user_command: {
+    label: "Request user command",
+    completedLabel: "User command",
+    context: field("command", "reason"),
+    detail: {
+      inputOrder: ["command", "reason", "requestId"],
+      outputFields: ["status", "exitCode", "note"],
+    },
+  },
 
   subscribe_change_request: {
     label: "Watch change request",

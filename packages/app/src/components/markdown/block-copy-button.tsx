@@ -28,7 +28,22 @@ interface BlockCopyButtonProps {
   /** The block's own reveal state. Keyboard focus shows the button regardless. */
   visible: boolean;
   label: string;
+  /** Render the button without its own absolute corner wrapper when hosted inside BlockCornerActions. */
+  inline?: boolean;
 }
+
+export const BlockCornerActions = memo(function BlockCornerActions({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const compact = useIsCompactFormFactor();
+  return (
+    <View style={styles.corner(compact)} dataSet={markdownCopyDataSet.ignore}>
+      {children}
+    </View>
+  );
+});
 
 /**
  * The copy control in the top trailing corner of a Markdown block. The block is its
@@ -38,6 +53,7 @@ export const BlockCopyButton = memo(function BlockCopyButton({
   onCopy,
   visible,
   label,
+  inline = false,
 }: BlockCopyButtonProps) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -76,18 +92,26 @@ export const BlockCopyButton = memo(function BlockCopyButton({
 
   const shown = visible || focused;
   const Glyph = copied ? ThemedCheck : ThemedCopy;
+  const button = (
+    <ToolbarButton
+      compact={compact}
+      label={copied ? t("message.actions.copied") : label}
+      onPress={handlePress}
+      onFocus={focus}
+      onBlur={blur}
+      style={shown ? styles.shown : styles.hidden}
+    >
+      <Glyph size={paneContentToolbarIconSize(compact)} />
+    </ToolbarButton>
+  );
+
+  if (inline) {
+    return button;
+  }
+
   return (
     <View style={styles.corner(compact)} dataSet={markdownCopyDataSet.ignore}>
-      <ToolbarButton
-        compact={compact}
-        label={copied ? t("message.actions.copied") : label}
-        onPress={handlePress}
-        onFocus={focus}
-        onBlur={blur}
-        style={shown ? styles.shown : styles.hidden}
-      >
-        <Glyph size={paneContentToolbarIconSize(compact)} />
-      </ToolbarButton>
+      {button}
     </View>
   );
 });
@@ -102,6 +126,9 @@ const styles = StyleSheet.create((theme) => ({
       position: "absolute" as const,
       top: inset,
       right: inset,
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: theme.spacing[1],
       pointerEvents: "box-none" as const,
     };
   },

@@ -41,6 +41,7 @@ import {
   type CreationSnapshot,
   type KnownHelloRejectedReason,
   type TerminalAttentionRequired,
+  type UserCommandPromptUpdated,
   type WSHelloRejectedMessage,
 } from "@getpaseo/protocol/messages";
 import { CreationService } from "./creation/index.js";
@@ -62,6 +63,7 @@ import type { DownloadTokenStore } from "./file-download/token-store.js";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import type { SecureTerminalPromptBroker } from "./secure-input/secure-terminal-prompt-broker.js";
 import type { TerminalControlBroker } from "./terminal-control/terminal-control-broker.js";
+import type { UserCommandBroker } from "./user-command/user-command-broker.js";
 import type { AgentShellService } from "./agent/agent-shell-service.js";
 import { getActiveHistoryTextIndex } from "./history-search/index.js";
 import type pino from "pino";
@@ -853,6 +855,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly orchestrationSkills: SessionOptions["orchestrationSkills"];
   private readonly secureTerminalPromptBroker: SecureTerminalPromptBroker | undefined;
   private readonly terminalControlBroker: TerminalControlBroker | undefined;
+  private readonly userCommandBroker: UserCommandBroker | undefined;
   private readonly agentShellService: AgentShellService | null | undefined;
 
   private async validateCompletedCreation(snapshot: CreationSnapshot): Promise<void> {
@@ -926,6 +929,7 @@ export class VoiceAssistantWebSocketServer {
     pushNotifications?: PushNotifications,
     tunnelManager?: TunnelManager | null,
     agentMessageQueueStore?: AgentMessageQueueStore,
+    userCommandBroker?: UserCommandBroker,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.httpServer = server;
@@ -951,6 +955,7 @@ export class VoiceAssistantWebSocketServer {
     this.orchestrationSkills = orchestrationSkills;
     this.secureTerminalPromptBroker = secureTerminalPromptBroker;
     this.terminalControlBroker = terminalControlBroker;
+    this.userCommandBroker = userCommandBroker;
     this.agentShellService = agentShellService;
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
@@ -2149,6 +2154,7 @@ export class VoiceAssistantWebSocketServer {
       terminalManager: this.terminalManager,
       secureTerminalPromptBroker: this.secureTerminalPromptBroker,
       terminalControlBroker: this.terminalControlBroker,
+      userCommandBroker: this.userCommandBroker,
       agentShellService: this.agentShellService,
       providerSnapshotManager: this.providerSnapshotManager,
       hubExecutionAgents: options.hubExecutionAgents,
@@ -2729,6 +2735,8 @@ export class VoiceAssistantWebSocketServer {
         agentShellCommands: Boolean(this.agentShellService),
         // COMPAT(terminalControl): fork, added in v0.17.4.
         terminalControl: this.terminalControlBroker !== undefined,
+        // COMPAT(userCommandHandoff): fork, added in v0.20.3.
+        userCommandHandoff: this.userCommandBroker !== undefined,
         // COMPAT(personalSpace): fork, added in v0.17.4.
         personalSpace: true,
         rateLimitAutoResume: true,
@@ -4044,6 +4052,31 @@ export class VoiceAssistantWebSocketServer {
         this.logger.warn(
           { err, terminalId: payload.terminalId },
           "Failed to send terminal control push notification",
+        );
+      });
+  }
+
+  public publishUserCommandPrompt(message: UserCommandPromptUpdated): void {
+    this.broadcast(wrapSessionMessage(message));
+    const changed = message.payload.changedPrompt;
+    if (message.payload.resolution || changed?.status !== "pending") return;
+    void this.pushNotificationSender
+      .send({
+        title: "Command requires your execution",
+        body: changed.reason,
+        urgent: true,
+        data: {
+          serverId: this.serverId,
+          agentId: changed.agentId,
+          workspaceId: changed.workspaceId,
+          cwd: changed.cwd,
+          userCommandPromptId: changed.id,
+        },
+      })
+      .catch((err) => {
+        this.logger.warn(
+          { err, agentId: changed.agentId },
+          "Failed to send user command handoff push notification",
         );
       });
   }

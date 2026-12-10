@@ -435,6 +435,8 @@ export const es: TranslationResources = {
     actions: {
       copyQuote: "Copiar cita",
       copyCode: "Copiar código",
+      fillTerminalCommand: en.message.actions.fillTerminalCommand,
+      filledTerminalCommand: en.message.actions.filledTerminalCommand,
       copyTurn: "Copiar turno",
       copyMessage: "Copiar mensaje",
       forkMenu: "Bifurcar mensaje",
@@ -4189,6 +4191,7 @@ export const es: TranslationResources = {
   },
   agentShell: en.agentShell,
   terminalControl: en.terminalControl,
+  userCommand: en.userCommand,
   externalProtocolPrompt: {
     title: "Abrir enlace externo",
     message: '¿Abrir el enlace "{{protocol}}" en otra aplicación?',

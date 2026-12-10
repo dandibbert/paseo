@@ -91,6 +91,7 @@ import type { TerminalSession } from "../terminal/terminal.js";
 import { TerminalSessionController } from "../terminal/terminal-session-controller.js";
 import type { SecureTerminalPromptBroker } from "./secure-input/secure-terminal-prompt-broker.js";
 import type { TerminalControlBroker } from "./terminal-control/terminal-control-broker.js";
+import type { UserCommandBroker } from "./user-command/user-command-broker.js";
 import {
   appendShellAttachmentsToPrompt,
   type AgentShellService,
@@ -688,6 +689,7 @@ export interface SessionOptions {
   terminalManager: TerminalManager | null;
   secureTerminalPromptBroker?: SecureTerminalPromptBroker;
   terminalControlBroker?: TerminalControlBroker;
+  userCommandBroker?: UserCommandBroker;
   agentShellService?: AgentShellService | null;
   providerSnapshotManager: ProviderSnapshotManager;
   hubExecutionAgents?: HubExecutionAgents;
@@ -1006,6 +1008,7 @@ export class Session {
   private readonly terminalManager: TerminalManager | null;
   private readonly secureTerminalPromptBroker: SecureTerminalPromptBroker | undefined;
   private readonly terminalControlBroker: TerminalControlBroker | undefined;
+  private readonly userCommandBroker: UserCommandBroker | undefined;
   private readonly agentShellService: AgentShellService | null | undefined;
   private readonly antigravityLogins = new Map<
     object,
@@ -1186,6 +1189,7 @@ export class Session {
     this.agentManager = agentManager;
     this.secureTerminalPromptBroker = options.secureTerminalPromptBroker;
     this.terminalControlBroker = options.terminalControlBroker;
+    this.userCommandBroker = options.userCommandBroker;
     this.agentShellService = options.agentShellService;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -4170,6 +4174,28 @@ export class Session {
       case "workspace.script.tunnel.close.request":
         return this.handleWorkspaceScriptTunnelCloseRequest(msg);
       default:
+        return this.dispatchUserCommandOrTerminalMessage(msg);
+    }
+  }
+
+  private dispatchUserCommandOrTerminalMessage(
+    msg: SessionInboundMessage,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.user_command.list.request":
+        this.emit({
+          type: "agent.user_command.list.response",
+          payload: {
+            requestId: msg.requestId,
+            prompts: this.userCommandBroker?.list() ?? [],
+          },
+        });
+        return undefined;
+      case "agent.user_command.run.request":
+        return this.handleUserCommandRunRequest(msg);
+      case "agent.user_command.respond.request":
+        return this.handleUserCommandRespondRequest(msg);
+      default:
         return this.terminalController.dispatch(msg, this.delivery);
     }
   }
@@ -4342,7 +4368,8 @@ export class Session {
 
     // File-backed storage still needs an early delete fence before closeAgent().
     beginAgentDeleteIfSupported(this.agentStorage, agentId);
-    // A deleted agent's dedicated ! shell goes with it.
+    // A deleted agent's dedicated ! shell and pending command prompts go with it.
+    this.userCommandBroker?.cancelForAgent(agentId);
     await this.agentShellService?.closeDedicatedTerminal(knownAgent?.shellTerminalId);
 
     try {
@@ -11376,6 +11403,65 @@ export class Session {
     });
     this.emit({
       type: "terminal.control.respond.response",
+      payload: {
+        requestId: msg.requestId,
+        ...result,
+      },
+    });
+  }
+
+  private async handleUserCommandRunRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.user_command.run.request" }>,
+  ): Promise<void> {
+    if (!this.userCommandBroker) {
+      this.emit({
+        type: "agent.user_command.run.response",
+        payload: {
+          requestId: msg.requestId,
+          success: false,
+          error: "User command handoff is unavailable on this host",
+        },
+      });
+      return;
+    }
+
+    const result = await this.userCommandBroker.run({
+      promptId: msg.promptId,
+      command: msg.command,
+      shareOutput: msg.shareOutput,
+    });
+    this.emit({
+      type: "agent.user_command.run.response",
+      payload: {
+        requestId: msg.requestId,
+        ...result,
+      },
+    });
+  }
+
+  private async handleUserCommandRespondRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.user_command.respond.request" }>,
+  ): Promise<void> {
+    if (!this.userCommandBroker) {
+      this.emit({
+        type: "agent.user_command.respond.response",
+        payload: {
+          requestId: msg.requestId,
+          success: false,
+          error: "User command handoff is unavailable on this host",
+        },
+      });
+      return;
+    }
+
+    const result = await this.userCommandBroker.respond({
+      promptId: msg.promptId,
+      action: msg.action,
+      shareOutput: msg.shareOutput,
+      note: msg.note,
+    });
+    this.emit({
+      type: "agent.user_command.respond.response",
       payload: {
         requestId: msg.requestId,
         ...result,

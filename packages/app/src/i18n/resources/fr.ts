@@ -435,6 +435,8 @@ export const fr: TranslationResources = {
     actions: {
       copyQuote: "Copier la citation",
       copyCode: "Copier le code",
+      fillTerminalCommand: en.message.actions.fillTerminalCommand,
+      filledTerminalCommand: en.message.actions.filledTerminalCommand,
       copyTurn: "Copier l’échange",
       copyMessage: "Copier le message",
       forkMenu: "Forker la conversation à partir d’ici",
@@ -4199,6 +4201,7 @@ export const fr: TranslationResources = {
   },
   agentShell: en.agentShell,
   terminalControl: en.terminalControl,
+  userCommand: en.userCommand,
   externalProtocolPrompt: {
     title: "Ouvrir un lien externe",
     message: "Ouvrir le lien « {{protocol}} » dans une autre application ?",

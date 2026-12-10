@@ -435,6 +435,8 @@ export const ja: TranslationResources = {
     actions: {
       copyQuote: "引用をコピー",
       copyCode: "コードをコピー",
+      fillTerminalCommand: en.message.actions.fillTerminalCommand,
+      filledTerminalCommand: en.message.actions.filledTerminalCommand,
       copyTurn: "ターンをコピー",
       copyMessage: "メッセージをコピー",
       forkMenu: "メッセージをフォーク",
@@ -4148,6 +4150,7 @@ export const ja: TranslationResources = {
   },
   agentShell: en.agentShell,
   terminalControl: en.terminalControl,
+  userCommand: en.userCommand,
   externalProtocolPrompt: {
     title: "外部リンクを開く",
     message: "「{{protocol}}」リンクを別のアプリで開きますか？",

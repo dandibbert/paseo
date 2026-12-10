@@ -44,6 +44,7 @@ import type {
   ProjectPlacementPayload,
   ServerCapabilities,
   TerminalControlPrompt,
+  UserCommandPrompt,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
 } from "@getpaseo/protocol/messages";
@@ -749,6 +750,7 @@ export interface SessionState {
   // Permissions
   pendingPermissions: Map<string, PendingPermission>;
   pendingTerminalControlPrompts: TerminalControlPrompt[];
+  pendingUserCommandPrompts: UserCommandPrompt[];
 
   // File explorer
   fileExplorer: Map<string, AgentFileExplorerState>;
@@ -935,6 +937,7 @@ interface SessionStoreActions {
     serverId: string,
     change: TerminalControlPrompt & { state: "pending" | "resolved" },
   ) => void;
+  setPendingUserCommandPrompts: (serverId: string, prompts: UserCommandPrompt[]) => void;
 
   // File explorer
   setFileExplorer: (
@@ -1004,6 +1007,7 @@ function createInitialSessionState(
     restoringWorkspaces: new Map(),
     pendingPermissions: new Map(),
     pendingTerminalControlPrompts: [],
+    pendingUserCommandPrompts: [],
     fileExplorer: new Map(),
   };
 }
@@ -2371,6 +2375,25 @@ export const useSessionStore = create<SessionStore>()(
             sessions: {
               ...prev.sessions,
               [serverId]: { ...session, pendingTerminalControlPrompts: next },
+            },
+          };
+        });
+      },
+
+      setPendingUserCommandPrompts: (serverId, prompts) => {
+        set((prev) => {
+          const session = prev.sessions[serverId];
+          if (!session) {
+            return prev;
+          }
+          if (equal(session.pendingUserCommandPrompts, prompts)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            sessions: {
+              ...prev.sessions,
+              [serverId]: { ...session, pendingUserCommandPrompts: prompts },
             },
           };
         });

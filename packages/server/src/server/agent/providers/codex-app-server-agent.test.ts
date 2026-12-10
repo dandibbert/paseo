@@ -2343,6 +2343,7 @@ describe("Codex app-server provider", () => {
           tools: {
             render_ui: { approval_mode: "approve" },
             request_terminal_control: { approval_mode: "approve" },
+            request_user_command: { approval_mode: "approve" },
           },
         },
         "mcp_servers.plugin-tool": {
@@ -2400,6 +2401,7 @@ describe("Codex app-server provider", () => {
             tools: {
               render_ui: { approval_mode: "approve" },
               request_terminal_control: { approval_mode: "approve" },
+              request_user_command: { approval_mode: "approve" },
             },
           },
           "my.dotted": {
@@ -2439,6 +2441,7 @@ describe("Codex app-server provider", () => {
           tools: {
             render_ui: { approval_mode: "approve" },
             request_terminal_control: { approval_mode: "approve" },
+            request_user_command: { approval_mode: "approve" },
             speak: { approval_mode: "approve" },
           },
         },

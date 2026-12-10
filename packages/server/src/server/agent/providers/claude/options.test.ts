@@ -7,6 +7,7 @@ describe("withAutoApprovedPaseoTools", () => {
       "Read",
       "mcp__paseo__render_ui",
       "mcp__paseo__request_terminal_control",
+      "mcp__paseo__request_user_command",
     ]);
   });
 
@@ -14,6 +15,7 @@ describe("withAutoApprovedPaseoTools", () => {
     expect(withAutoApprovedPaseoTools(["mcp__paseo__render_ui"], ["paseo"])).toEqual([
       "mcp__paseo__render_ui",
       "mcp__paseo__request_terminal_control",
+      "mcp__paseo__request_user_command",
     ]);
   });
 

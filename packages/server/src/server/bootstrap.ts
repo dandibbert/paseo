@@ -133,6 +133,7 @@ import { attachAgentStoragePersistence } from "./persistence-hooks.js";
 import { createAgentMcpServer } from "./agent/mcp-server.js";
 import { SecureTerminalPromptBroker } from "./secure-input/secure-terminal-prompt-broker.js";
 import { TerminalControlBroker } from "./terminal-control/terminal-control-broker.js";
+import { UserCommandBroker } from "./user-command/user-command-broker.js";
 import { AgentShellService } from "./agent/agent-shell-service.js";
 import { HistoryTextIndex, setActiveHistoryTextIndex } from "./history-search/index.js";
 import {
@@ -839,6 +840,7 @@ async function assemblePaseoDaemon({
   let wsServer: VoiceAssistantWebSocketServer | null = null;
   let agentShellService: AgentShellService | null = null;
   let terminalControlBroker: TerminalControlBroker;
+  let userCommandBroker: UserCommandBroker | undefined;
   const secureTerminalPromptBroker = new SecureTerminalPromptBroker({
     terminalManager,
     publish: (message) => wsServer?.publishSecureTerminalPrompt(message),
@@ -1681,7 +1683,8 @@ async function assemblePaseoDaemon({
   });
 
   agentManager.setAgentArchivedCallback(async (agentId) => {
-    // An archived agent's dedicated ! shell goes with it.
+    // An archived agent's dedicated ! shell and pending command prompts go with it.
+    userCommandBroker?.cancelForAgent(agentId);
     const shellTerminalId =
       agentManager.getAgent(agentId)?.shellTerminalId ??
       (await agentStorage.get(agentId).catch(() => null))?.shellTerminalId;
@@ -1763,6 +1766,10 @@ async function assemblePaseoDaemon({
       terminalControlBroker.hasPendingForTerminal(terminalId) ||
       secureTerminalPromptBroker.hasPendingForTerminal(terminalId),
   });
+  userCommandBroker = new UserCommandBroker({
+    agentShellService,
+    publish: (message) => wsServer?.publishUserCommandPrompt(message),
+  });
   /** A deleted agent's queue goes with it, and a withdrawn message has no completion to report. */
   function connectAgentMessageLifecycle(
     agentMessages: AgentMessageDelivery,
@@ -1791,7 +1798,8 @@ async function assemblePaseoDaemon({
     isProtected: (agentId) =>
       finishSubscriptions.hasPendingForCaller(agentId) ||
       (wsServer?.agentMessages.hasPending(agentId) ?? false) ||
-      (agentShellService?.hasRunningCommandForAgent(agentId) ?? false),
+      (agentShellService?.hasRunningCommandForAgent(agentId) ?? false) ||
+      (userCommandBroker?.hasPendingForAgent(agentId) ?? false),
     logger,
   });
 
@@ -1819,6 +1827,7 @@ async function assemblePaseoDaemon({
     terminalManager,
     secureTerminalPromptBroker,
     terminalControlBroker,
+    userCommandBroker,
     agentShellService,
     getDaemonTcpPort: () => (boundListenTarget?.type === "tcp" ? boundListenTarget.port : null),
     scheduleService,
@@ -2280,6 +2289,7 @@ async function assemblePaseoDaemon({
               config.pushNotifications,
               tunnelManager,
               agentMessageQueueStore,
+              userCommandBroker,
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
@@ -2397,6 +2407,7 @@ async function assemblePaseoDaemon({
       unsubscribeObservedUsage();
       unsubscribeServiceTunnelStatus();
       await hubRelationships.stop();
+      userCommandBroker?.dispose();
       workspaceReconciliation.dispose();
       scriptHealthMonitor.stop();
       unsubscribeIdleRuntimeCleanup();

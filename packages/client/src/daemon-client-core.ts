@@ -8667,6 +8667,70 @@ export class DaemonClientCore {
     });
   }
 
+  async listUserCommandPrompts(): Promise<
+    CorrelatedResponsePayload<"agent.user_command.list.response">
+  > {
+    // COMPAT(userCommandHandoff): fork, added in v0.20.3.
+    if (this.getLastServerInfoMessage()?.features?.userCommandHandoff !== true) {
+      throw new Error("Update the host to use user command handoffs.");
+    }
+    const requestId = this.createRequestId();
+    return this.sendCorrelatedRequest({
+      requestId,
+      message: this.codec.parseInbound({
+        type: "agent.user_command.list.request",
+        requestId,
+      }),
+      responseType: "agent.user_command.list.response",
+      options: { skipQueue: true },
+    });
+  }
+
+  async runUserCommandPrompt(input: {
+    promptId: string;
+    command?: string;
+    shareOutput?: boolean;
+  }): Promise<CorrelatedResponsePayload<"agent.user_command.run.response">> {
+    // COMPAT(userCommandHandoff): fork, added in v0.20.3.
+    if (this.getLastServerInfoMessage()?.features?.userCommandHandoff !== true) {
+      throw new Error("Update the host to use user command handoffs.");
+    }
+    const requestId = this.createRequestId();
+    return this.sendCorrelatedRequest({
+      requestId,
+      message: this.codec.parseInbound({
+        type: "agent.user_command.run.request",
+        requestId,
+        ...input,
+      }),
+      responseType: "agent.user_command.run.response",
+      options: { skipQueue: true },
+    });
+  }
+
+  async respondToUserCommandPrompt(input: {
+    promptId: string;
+    action: "complete" | "decline" | "set_share_output";
+    shareOutput?: boolean;
+    note?: string;
+  }): Promise<CorrelatedResponsePayload<"agent.user_command.respond.response">> {
+    // COMPAT(userCommandHandoff): fork, added in v0.20.3.
+    if (this.getLastServerInfoMessage()?.features?.userCommandHandoff !== true) {
+      throw new Error("Update the host to use user command handoffs.");
+    }
+    const requestId = this.createRequestId();
+    return this.sendCorrelatedRequest({
+      requestId,
+      message: this.codec.parseInbound({
+        type: "agent.user_command.respond.request",
+        requestId,
+        ...input,
+      }),
+      responseType: "agent.user_command.respond.response",
+      options: { skipQueue: true },
+    });
+  }
+
   async killTerminal(terminalId: string, requestId?: string): Promise<KillTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = this.codec.parseInbound({

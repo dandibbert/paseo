@@ -81,6 +81,7 @@ import { expandUserPath, isSameOrDescendantPath, resolvePathFromBase } from "../
 import type { TerminalManager } from "../../../terminal/terminal-manager.js";
 import type { SecureTerminalPromptBroker } from "../../secure-input/secure-terminal-prompt-broker.js";
 import type { TerminalControlBroker } from "../../terminal-control/terminal-control-broker.js";
+import type { UserCommandBroker } from "../../user-command/user-command-broker.js";
 import type { AgentShellService } from "../agent-shell-service.js";
 import { encodeTerminalKeyInput } from "@getpaseo/protocol/terminal-key-input";
 import { TerminalInputModeTracker } from "@getpaseo/protocol/terminal-input-mode";
@@ -192,6 +193,7 @@ export interface PaseoToolHostDependencies {
   terminalManager?: TerminalManager | null;
   secureTerminalPromptBroker?: SecureTerminalPromptBroker;
   terminalControlBroker?: TerminalControlBroker;
+  userCommandBroker?: UserCommandBroker;
   agentShellService?: AgentShellService | null;
   getDaemonTcpPort?: () => number | null;
   scheduleService?: ScheduleService | null;
@@ -842,6 +844,86 @@ function registerSpeakTool(params: {
   );
 }
 
+function registerUserCommandTool(params: {
+  callerAgentId: string | undefined;
+  userCommandBroker: UserCommandBroker | undefined;
+  registerTool: (
+    name: "request_user_command",
+    config: PaseoToolConfig,
+    handler: (
+      input: { command: string; reason: string; requestId?: string },
+      context: PaseoToolExecutionContext,
+    ) => Promise<PaseoToolResult>,
+  ) => void;
+  resolveCallerAgent: () => ManagedAgent | null;
+}): void {
+  const { callerAgentId, userCommandBroker, registerTool, resolveCallerAgent } = params;
+  if (!callerAgentId || !userCommandBroker) {
+    return;
+  }
+  registerTool(
+    "request_user_command",
+    {
+      title: "Request user command execution",
+      description:
+        "Ask the human to run a shell command directly in their interactive agent terminal (e.g., for sudo, interactive login/2FA, local credentials, or actions requiring human confirmation). " +
+        "Paseo shows an interactive card where the human can inspect or edit the command, run it in one tap, enter passwords or prompts directly, and automatically return the exit code and output (when shared). " +
+        "Prefer this over telling the human to copy and paste a command into their terminal. " +
+        "If status is 'waiting', the request stays open for up to 30 minutes; call again with the same requestId to continue waiting.",
+      inputSchema: {
+        command: z
+          .string()
+          .trim()
+          .min(1)
+          .max(4000)
+          .describe("The shell command for the human to run in this workspace."),
+        reason: z
+          .string()
+          .trim()
+          .min(1)
+          .max(300)
+          .describe(
+            "Explain clearly why the human should run this command. Do not include secrets.",
+          ),
+        requestId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Optional requestId returned by an earlier 'waiting' response to keep waiting on the same command request.",
+          ),
+      },
+      outputSchema: {
+        status: z.enum(["completed", "failed", "declined", "waiting", "expired", "canceled"]),
+        requestId: z.string(),
+        command: z.string(),
+        exitCode: z.number().nullable(),
+        output: z.string(),
+        note: z.string().optional(),
+      },
+    },
+    async ({ command, reason, requestId }, context) => {
+      const agent = resolveCallerAgent();
+      if (!agent?.workspaceId) {
+        throw new Error("User command execution requires an agent belonging to a workspace");
+      }
+      const result = await userCommandBroker.request({
+        agentId: callerAgentId,
+        workspaceId: agent.workspaceId,
+        cwd: agent.cwd,
+        command,
+        reason,
+        ...(requestId ? { requestId } : {}),
+        signal: context.signal,
+      });
+      return {
+        content: [],
+        structuredContent: ensureValidJson(result),
+      };
+    },
+  );
+}
+
 function createToolCatalog(
   options: PaseoToolHostDependencies,
   scope: "agent" | "top-level",
@@ -852,6 +934,7 @@ function createToolCatalog(
     terminalManager,
     secureTerminalPromptBroker,
     terminalControlBroker,
+    userCommandBroker,
     agentShellService,
     workspaceScripts,
     scheduleService,
@@ -3577,6 +3660,13 @@ function createToolCatalog(
       },
     );
   }
+
+  registerUserCommandTool({
+    callerAgentId,
+    userCommandBroker,
+    registerTool,
+    resolveCallerAgent,
+  });
 
   registerTool(
     "create_schedule",

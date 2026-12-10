@@ -39,6 +39,7 @@ const CORE_TOOLS = new Set([
   "create_agent",
   "send_agent_prompt",
   "request_terminal_control",
+  "request_user_command",
   "request_secure_terminal_input",
 ]);
 const SEARCH = "paseo_tool_search";

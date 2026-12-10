@@ -2,10 +2,11 @@ import type { AgentSessionConfig, McpServerConfig } from "./agent-sdk-types.js";
 
 export const PASEO_MCP_SERVER_NAME = "paseo";
 // Paseo tools that never ask for permission. `render_ui` only displays content;
-// `request_terminal_control` already prompts the user via the control handoff card.
+// `request_terminal_control` and `request_user_command` already prompt the user via dedicated handoff cards.
 export const AUTO_APPROVED_PASEO_TOOLS: readonly string[] = [
   "render_ui",
   "request_terminal_control",
+  "request_user_command",
 ];
 const PASEO_MCP_PATHNAME = "/mcp/agents";
 

@@ -61,12 +61,12 @@ export interface UserShellCommandCardProps {
   disableOuterSpacing?: boolean;
 }
 
-interface UserShellStatusBadgeProps {
+export interface UserShellStatusBadgeProps {
   status: UserShellCommandCardProps["status"];
   exitCode?: number | null;
 }
 
-function UserShellStatusBadge({ status, exitCode }: UserShellStatusBadgeProps) {
+export function UserShellStatusBadge({ status, exitCode }: UserShellStatusBadgeProps) {
   const { t } = useTranslation();
 
   if (status === "running") {
@@ -100,12 +100,12 @@ function UserShellStatusBadge({ status, exitCode }: UserShellStatusBadgeProps) {
   );
 }
 
-interface UserShellQuickInputBarProps {
+export interface UserShellQuickInputBarProps {
   disabled: boolean;
   onSendInput: (data: string) => void;
 }
 
-function UserShellQuickInputBar({ disabled, onSendInput }: UserShellQuickInputBarProps) {
+export function UserShellQuickInputBar({ disabled, onSendInput }: UserShellQuickInputBarProps) {
   const { t } = useTranslation();
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
@@ -232,7 +232,7 @@ function UserShellQuickInputBar({ disabled, onSendInput }: UserShellQuickInputBa
   );
 }
 
-interface UserShellFullscreenModalProps {
+export interface UserShellFullscreenModalProps {
   visible: boolean;
   serverId: string | null;
   terminalId?: string;
@@ -246,12 +246,13 @@ interface UserShellFullscreenModalProps {
   readOnly: boolean;
   finishing: boolean;
   hasClient: boolean;
+  completeLabel?: string;
   onClose: () => void;
   onMarkComplete: () => void;
   onOpenWorkspaceFile: (request: WorkspaceFileOpenRequest) => void;
 }
 
-function UserShellFullscreenModal({
+export function UserShellFullscreenModal({
   visible,
   serverId,
   terminalId,
@@ -265,6 +266,7 @@ function UserShellFullscreenModal({
   readOnly,
   finishing,
   hasClient,
+  completeLabel,
   onClose,
   onMarkComplete,
   onOpenWorkspaceFile,
@@ -307,7 +309,7 @@ function UserShellFullscreenModal({
                 loading={finishing}
                 testID="user-shell-modal-mark-complete"
               >
-                {t("agentShell.markComplete")}
+                {completeLabel ?? t("agentShell.markComplete")}
               </Button>
             ) : null}
           </View>

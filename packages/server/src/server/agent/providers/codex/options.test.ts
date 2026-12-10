@@ -16,6 +16,7 @@ describe("approveAutoApprovedPaseoTools", () => {
         tools: {
           render_ui: { approval_mode: "approve" },
           request_terminal_control: { approval_mode: "approve" },
+          request_user_command: { approval_mode: "approve" },
         },
       },
       other: { command: "other-mcp" },

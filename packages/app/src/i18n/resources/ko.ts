@@ -431,6 +431,8 @@ export const ko: TranslationResources = {
     actions: {
       copyQuote: "인용문 복사",
       copyCode: "코드 복사",
+      fillTerminalCommand: en.message.actions.fillTerminalCommand,
+      filledTerminalCommand: en.message.actions.filledTerminalCommand,
       copyTurn: "턴 복사",
       copyMessage: "메시지 복사",
       forkMenu: "여기에서 채팅 분기",
@@ -4200,6 +4202,7 @@ export const ko: TranslationResources = {
   },
   agentShell: en.agentShell,
   terminalControl: en.terminalControl,
+  userCommand: en.userCommand,
   externalProtocolPrompt: {
     title: "외부 링크 열기",
     message: '"{{protocol}}" 링크를 다른 앱에서 여시겠습니까?',

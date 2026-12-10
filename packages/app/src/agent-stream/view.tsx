@@ -66,11 +66,15 @@ import { returnToTimelineTail } from "./timeline-tail-navigation";
 import {
   isRenderUiToolName,
   isTerminalControlToolName,
+  isUserCommandToolName,
 } from "@getpaseo/protocol/tool-name-normalization";
 import { RenderUiCard } from "@/genui/render-ui-card";
 import { resolveRenderUiCardState } from "@/genui/render-ui-call";
 import { TerminalControlCard } from "@/components/terminal-control-card";
+import { UserCommandCard } from "@/components/user-command-card";
 import { UserShellCommandCard } from "@/components/user-shell-command-card";
+import { MarkdownShellPrefillProvider } from "@/components/markdown/shell-code-action";
+import { agentComposer } from "@/composer/agent-composer";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
 import { QuestionFormCard } from "@/components/question-form-card";
@@ -914,6 +918,19 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             );
           }
 
+          if (isUserCommandToolName(data.name)) {
+            return (
+              <UserCommandCard
+                serverId={resolvedServerId}
+                agentId={agentId}
+                detail={data.detail}
+                status={data.status}
+                readOnly={readOnly}
+                disableOuterSpacing={!isLastInSequence}
+              />
+            );
+          }
+
           return (
             <ToolCallSlot
               itemId={item.id}
@@ -1313,12 +1330,26 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
+    const handlePrefillShellCommand = useMemo(() => {
+      if (readOnly || !resolvedServerId || !agentId) {
+        return null;
+      }
+      return (prefill: string) => {
+        const composer = agentComposer(resolvedServerId, agentId);
+        composer.setPrompt(prefill);
+        void composer.focus().catch(() => undefined);
+      };
+    }, [agentId, readOnly, resolvedServerId]);
+
     const findItems = useMemo(
       () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
       [effectiveStreamItems, effectiveStreamHead],
     );
     return (
-      <TurnFooterAgentProvider value={turnFooterAgentContext}>
+      <AgentStreamOuterProviders
+        turnFooterAgentContext={turnFooterAgentContext}
+        onPrefillShellCommand={handlePrefillShellCommand}
+      >
         <ChatFind
           agentId={agentId}
           serverId={resolvedServerId}
@@ -1384,10 +1415,28 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             </AssistantSelectionCopySurface>
           </ToolCallSheetProvider>
         </ChatFind>
-      </TurnFooterAgentProvider>
+      </AgentStreamOuterProviders>
     );
   },
 );
+
+function AgentStreamOuterProviders({
+  turnFooterAgentContext,
+  onPrefillShellCommand,
+  children,
+}: {
+  turnFooterAgentContext: TurnFooterAgentContextValue;
+  onPrefillShellCommand: ((prefill: string) => void) | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <TurnFooterAgentProvider value={turnFooterAgentContext}>
+      <MarkdownShellPrefillProvider onPrefillShellCommand={onPrefillShellCommand}>
+        {children}
+      </MarkdownShellPrefillProvider>
+    </TurnFooterAgentProvider>
+  );
+}
 
 function agentCapabilityFlagsEqual(
   left: AgentCapabilityFlags | undefined,

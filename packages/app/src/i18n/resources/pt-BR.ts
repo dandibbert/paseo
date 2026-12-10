@@ -434,6 +434,8 @@ export const ptBR: TranslationResources = {
     actions: {
       copyQuote: "Copiar citação",
       copyCode: "Copiar código",
+      fillTerminalCommand: en.message.actions.fillTerminalCommand,
+      filledTerminalCommand: en.message.actions.filledTerminalCommand,
       copyTurn: "Copiar turno",
       copyMessage: "Copiar mensagem",
       forkMenu: "Bifurcar mensagem",
@@ -4168,6 +4170,7 @@ export const ptBR: TranslationResources = {
   },
   agentShell: en.agentShell,
   terminalControl: en.terminalControl,
+  userCommand: en.userCommand,
   externalProtocolPrompt: {
     title: "Abrir link externo",
     message: 'Abrir o link "{{protocol}}" em outro aplicativo?',
