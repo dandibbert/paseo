@@ -20,6 +20,7 @@ export interface AgentActivityInput {
   status: AgentLifecycleStatus;
   turn: TurnLiveness;
   backgroundWork?: { count: number } | null;
+  waitingOn?: number | null;
   pendingPermissionCount?: number;
   requiresAttention?: boolean;
   attentionReason?: AgentAttentionReason;
@@ -38,11 +39,11 @@ export function settleAgentLifecycle(
   return status === "running" ? "idle" : status;
 }
 
-/** The lifecycle to show: "running" exactly while the tracked turn is open. */
+/** The lifecycle to show: "running" exactly while the tracked turn is active. */
 export function resolveAgentLifecycle(
   agent: Pick<AgentActivityInput, "status" | "turn">,
 ): AgentLifecycleStatus {
-  return settleAgentLifecycle(agent.status, agent.turn.phase === "open");
+  return settleAgentLifecycle(agent.status, agent.turn.phase !== "idle");
 }
 
 /** True while the agent has an open turn or work it left running in the background. */
@@ -56,6 +57,7 @@ export function deriveAgentActivityBucket(agent: AgentActivityInput): SidebarSta
   return deriveSidebarStateBucket({
     status: resolveAgentLifecycle(agent),
     backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
     pendingPermissionCount: agent.pendingPermissionCount,
     requiresAttention: agent.requiresAttention,
     attentionReason: agent.attentionReason,

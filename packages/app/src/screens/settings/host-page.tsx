@@ -545,12 +545,11 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
   const handleRestartAndCloseTerminals = useCallback(() => startRestart(true), [startRestart]);
 
   return (
-    <View style={settingsStyles.card} testID="host-page-restart-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{t("settings.host.daemon.restart.title")}</Text>
-          <Text style={settingsStyles.rowHint}>{t("settings.host.daemon.restart.hint")}</Text>
-        </View>
+    <SettingsCard testID="host-page-restart-card">
+      <SettingsRow
+        label={t("settings.host.daemon.restart.title")}
+        hint={t("settings.host.daemon.restart.hint")}
+      >
         <Button
           variant="outline"
           leftIcon={restartIcon}
@@ -562,14 +561,9 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
             ? t("settings.host.daemon.restart.restarting")
             : t("settings.host.daemon.restart.confirm")}
         </Button>
-      </View>
+      </SettingsRow>
       {terminalsSurviveRestart ? (
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowHint}>
-              {t("settings.host.daemon.restart.closeTerminalsHint")}
-            </Text>
-          </View>
+        <SettingsRow hint={t("settings.host.daemon.restart.closeTerminalsHint")}>
           <Button
             variant="outline"
             onPress={handleRestartAndCloseTerminals}
@@ -578,7 +572,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           >
             {t("settings.host.daemon.restart.closeTerminals")}
           </Button>
-        </View>
+        </SettingsRow>
       ) : null}
       {restartError ? (
         <View style={styles.cardAlert}>
@@ -591,7 +585,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           />
         </View>
       ) : null}
-    </View>
+    </SettingsCard>
   );
 }
 
@@ -753,16 +747,15 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
   const buttonLabel = isUpdating ? updateState.phase : t("settings.host.daemon.update.confirm");
 
   return (
-    <View style={settingsStyles.card} testID="host-page-update-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{t("settings.host.daemon.update.title")}</Text>
-          <Text style={settingsStyles.rowHint}>
-            {desktopManaged
-              ? t("settings.host.daemon.update.desktopManagedHint")
-              : t("settings.host.daemon.update.hint")}
-          </Text>
-        </View>
+    <SettingsCard testID="host-page-update-card">
+      <SettingsRow
+        label={t("settings.host.daemon.update.title")}
+        hint={
+          desktopManaged
+            ? t("settings.host.daemon.update.desktopManagedHint")
+            : t("settings.host.daemon.update.hint")
+        }
+      >
         <Button
           variant="outline"
           leftIcon={updateIcon}
@@ -772,7 +765,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
         >
           {buttonLabel}
         </Button>
-      </View>
+      </SettingsRow>
       {updateState.status === "complete" ? (
         <InlineAlert
           size="sm"
@@ -794,7 +787,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
           />
         </View>
       ) : null}
-    </View>
+    </SettingsCard>
   );
 }
 
@@ -819,24 +812,19 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
   if (!isConnected) return null;
 
   return (
-    <View style={settingsStyles.card} testID="host-page-auto-archive-merged-workspaces-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.host.workspaces.autoArchiveMerged.title")}
-          </Text>
-          <Text style={settingsStyles.rowHint}>
-            {t("settings.host.workspaces.autoArchiveMerged.hint")}
-          </Text>
-        </View>
+    <SettingsCard testID="host-page-auto-archive-merged-workspaces-card">
+      <SettingsRow
+        label={t("settings.host.workspaces.autoArchiveMerged.title")}
+        hint={t("settings.host.workspaces.autoArchiveMerged.hint")}
+      >
         <Switch
           value={config?.autoArchiveAfterMerge === true}
           onValueChange={handleValueChange}
           accessibilityLabel={t("settings.host.workspaces.autoArchiveMerged.title")}
           testID="host-page-auto-archive-merged-workspaces-switch"
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -861,22 +849,19 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
   if (!isConnected) return null;
 
   return (
-    <View style={settingsStyles.card} testID="host-page-terminal-agent-hooks-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.host.terminalAgents.hooks.title")}
-          </Text>
-          <Text style={settingsStyles.rowHint}>{t("settings.host.terminalAgents.hooks.hint")}</Text>
-        </View>
+    <SettingsCard testID="host-page-terminal-agent-hooks-card">
+      <SettingsRow
+        label={t("settings.host.terminalAgents.hooks.title")}
+        hint={t("settings.host.terminalAgents.hooks.hint")}
+      >
         <Switch
           value={config?.enableTerminalAgentHooks === true}
           onValueChange={handleValueChange}
           accessibilityLabel={t("settings.host.terminalAgents.hooks.title")}
           testID="host-page-terminal-agent-hooks-switch"
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -902,24 +887,19 @@ function AgentErrorNotificationsCard({ serverId }: { serverId: string }) {
   if (!isConnected || config?.notifyOnAgentErrors === undefined) return null;
 
   return (
-    <View style={settingsStyles.card} testID="host-page-agent-error-notifications-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.host.agentErrorNotifications.title")}
-          </Text>
-          <Text style={settingsStyles.rowHint}>
-            {t("settings.host.agentErrorNotifications.hint")}
-          </Text>
-        </View>
+    <SettingsCard testID="host-page-agent-error-notifications-card">
+      <SettingsRow
+        label={t("settings.host.agentErrorNotifications.title")}
+        hint={t("settings.host.agentErrorNotifications.hint")}
+      >
         <Switch
           value={config.notifyOnAgentErrors}
           onValueChange={handleValueChange}
           accessibilityLabel={t("settings.host.agentErrorNotifications.title")}
           testID="host-page-agent-error-notifications-switch"
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -945,22 +925,19 @@ function RateLimitAutoResumeCard({ serverId }: { serverId: string }) {
   if (!isConnected || config?.autoResumeOnRateLimit === undefined) return null;
 
   return (
-    <View style={settingsStyles.card} testID="host-page-rate-limit-auto-resume-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.host.rateLimitAutoResume.title")}
-          </Text>
-          <Text style={settingsStyles.rowHint}>{t("settings.host.rateLimitAutoResume.hint")}</Text>
-        </View>
+    <SettingsCard testID="host-page-rate-limit-auto-resume-card">
+      <SettingsRow
+        label={t("settings.host.rateLimitAutoResume.title")}
+        hint={t("settings.host.rateLimitAutoResume.hint")}
+      >
         <Switch
           value={config.autoResumeOnRateLimit}
           onValueChange={handleValueChange}
           accessibilityLabel={t("settings.host.rateLimitAutoResume.title")}
           testID="host-page-rate-limit-auto-resume-switch"
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -988,24 +965,19 @@ function GenuiSystemPromptCard({ serverId }: { serverId: string }) {
   if (!isConnected || !supported) return null;
 
   return (
-    <View style={settingsStyles.card} testID="host-page-genui-prompt-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.host.orchestration.genuiPrompt.title")}
-          </Text>
-          <Text style={settingsStyles.rowHint}>
-            {t("settings.host.orchestration.genuiPrompt.hint")}
-          </Text>
-        </View>
+    <SettingsCard testID="host-page-genui-prompt-card">
+      <SettingsRow
+        label={t("settings.host.orchestration.genuiPrompt.title")}
+        hint={t("settings.host.orchestration.genuiPrompt.hint")}
+      >
         <Switch
           value={config?.genuiSystemPrompt !== false}
           onValueChange={handleValueChange}
           accessibilityLabel={t("settings.host.orchestration.genuiPrompt.accessibilityLabel")}
           testID="host-page-genui-prompt-switch"
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -1033,16 +1005,11 @@ function ManagedContinuationsCard({ serverId }: { serverId: string }) {
   if (!isConnected || !supported) return null;
 
   return (
-    <View style={settingsStyles.card} testID="host-page-managed-continuations-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.host.orchestration.managedContinuations.title")}
-          </Text>
-          <Text style={settingsStyles.rowHint}>
-            {t("settings.host.orchestration.managedContinuations.hint")}
-          </Text>
-        </View>
+    <SettingsCard testID="host-page-managed-continuations-card">
+      <SettingsRow
+        label={t("settings.host.orchestration.managedContinuations.title")}
+        hint={t("settings.host.orchestration.managedContinuations.hint")}
+      >
         <Switch
           value={config?.managedBackgroundCommands === true}
           onValueChange={handleValueChange}
@@ -1051,8 +1018,8 @@ function ManagedContinuationsCard({ serverId }: { serverId: string }) {
           )}
           testID="host-page-managed-continuations-switch"
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -1210,15 +1177,9 @@ function TerminalProfileRow({
       ? `${profile.command} ${profile.args.join(" ")}`
       : profile.command;
 
-  const rowStyle = useMemo(
-    () => [settingsStyles.row, !isFirst && settingsStyles.rowBorder, terminalProfileStyles.row],
-    [isFirst],
-  );
-
   const icon = getTerminalProfileIcon(profile);
-
-  return (
-    <View style={rowStyle} testID={`terminal-profile-row-${profile.id}`}>
+  const leading = useMemo(
+    () => (
       <View style={terminalProfileStyles.iconWrapper}>
         {icon ? (
           <ThemedDynamicProviderIcon
@@ -1230,14 +1191,17 @@ function TerminalProfileRow({
           <ThemedProfileSquareTerminal size={ICON_SIZE.md} uniProps={mutedColorMapping} />
         )}
       </View>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle} numberOfLines={1}>
-          {profile.name}
-        </Text>
-        <Text style={settingsStyles.rowHint} numberOfLines={1}>
-          {commandText}
-        </Text>
-      </View>
+    ),
+    [icon],
+  );
+
+  return (
+    <SettingsRow
+      leading={leading}
+      label={profile.name}
+      hint={commandText}
+      testID={`terminal-profile-row-${profile.id}`}
+    >
       <View style={terminalProfileStyles.rowActions}>
         <Button
           variant="ghost"
@@ -1270,7 +1234,7 @@ function TerminalProfileRow({
           testID={`terminal-profile-remove-${profile.id}`}
         />
       </View>
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -1457,7 +1421,7 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
         trailing={addButton}
         testID="terminal-profiles-section"
       >
-        <View style={settingsStyles.card} testID="terminal-profiles-card">
+        <SettingsCard testID="terminal-profiles-card">
           {profiles && profiles.length > 0 ? (
             profiles.map((profile, index) => (
               <TerminalProfileRow
@@ -1478,7 +1442,7 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
               </Text>
             </View>
           )}
-        </View>
+        </SettingsCard>
       </SettingsSection>
 
       <TerminalProfileEditModal
@@ -1522,10 +1486,6 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
 }
 
 const terminalProfileStyles = StyleSheet.create((theme) => ({
-  row: {
-    gap: theme.spacing[2],
-    minHeight: 56,
-  },
   iconWrapper: {
     width: theme.iconSize.md,
     alignItems: "center",

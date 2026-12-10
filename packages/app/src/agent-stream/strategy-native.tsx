@@ -38,10 +38,10 @@ import {
   MarkdownScrollGuardProvider,
 } from "@/components/markdown/scroll-guard";
 import { useIsMobilePanelActive } from "@/mobile-panels/provider";
+import { useFlickKeyboardDismiss } from "@/keyboard/flick-dismiss";
 import { shouldAnimateNativeScrollToBottom } from "./native-scroll-animation";
 import { useRevisedHistoryRows } from "./history-row-revision";
 import { useBottomAnchorController } from "./bottom-anchor-controller";
-import { useScrollKeyboardDismiss } from "./scroll-keyboard-dismiss/use-scroll-keyboard-dismiss";
 import {
   createNativeDisclosureHold,
   disclosureAnchor,
@@ -50,6 +50,7 @@ import {
 } from "./native-disclosure-hold";
 import { EndPinnedScrollView } from "./native-end-pin";
 import { createNewRowEstimates } from "./new-row-estimates";
+import { estimateInitialStreamItemHeight } from "./initial-row-estimate";
 import { createInitialDrawDistanceExpansion } from "./initial-draw-distance";
 import type {
   DisclosureTriggerEdge,
@@ -87,6 +88,9 @@ const NATIVE_STREAM_DRAW_DISTANCE = 2000;
 // Following resumes after a disclosure or a user scroll only from the end, so resuming never moves
 // the rows the user is looking at. Web resumes within the same distance (strategy-web.tsx).
 const AT_END_OFFSET_PX = 1;
+// "handled" lets links, tool calls, and copy buttons act on the first tap while the keyboard is
+// open. A tap that no child claims still closes it.
+const HISTORY_KEYBOARD_PERSIST_TAPS = "handled";
 // A disclosure settles after this many frames without an item size change.
 const DISCLOSURE_QUIET_FRAMES = 2;
 const BOTTOM_ANCHOR_TRANSPORT_BEHAVIOR = Object.freeze({
@@ -145,9 +149,9 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     segments,
     historyRowRevision,
     liveHeadRowRevision,
-    boundary,
     renderers,
     listEmptyComponent,
+    pluginFooters,
     viewportRef,
     routeBottomAnchorRequest,
     isAuthoritativeHistoryReady,
@@ -193,7 +197,8 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
   });
   const scrollOffsetYRef = useRef(0);
   const isUserScrollActiveRef = useRef(false);
-  const scrollKeyboardDismiss = useScrollKeyboardDismiss();
+  // Older messages sit at the content start.
+  const scrollKeyboardDismiss = useFlickKeyboardDismiss({ farEnd: "start" });
   const userScrollEndFrameIdRef = useRef<number | null>(null);
   const isReleasedAtEndRef = useRef(false);
   const programmaticScrollEventBudgetRef = useRef(0);
@@ -221,7 +226,9 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     newRowEstimates.noteRows(nextRows);
     return nextRows;
   }, [newRowEstimates, historyRows, liveRows]);
-  const getEstimatedItemSize = useStableEvent((item: StreamItem) => newRowEstimates.estimate(item));
+  const getEstimatedItemSize = useStableEvent(
+    (item: StreamItem) => newRowEstimates.estimate(item) ?? estimateInitialStreamItemHeight(item),
+  );
   const getHistoryStartPaginationInput = useStableEvent((): HistoryStartPaginationInput => {
     const metrics = streamViewportMetricsRef.current;
     const hasMeasuredViewport =
@@ -743,16 +750,16 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
 
   const liveAuxiliaryContent = useMemo(() => {
     const liveAuxiliary = renderLiveAuxiliary();
-    if (
-      liveRows.length === 0 &&
-      !liveAuxiliary &&
-      !boundary.hasMountedHistory &&
-      !boundary.hasVirtualizedHistory
-    ) {
-      return (listEmptyComponent ?? null) as ReactElement | null;
+    if (!pluginFooters && !liveAuxiliary) {
+      return undefined;
     }
-    return <View>{liveAuxiliary}</View>;
-  }, [boundary, listEmptyComponent, liveRows.length, renderLiveAuxiliary]);
+    return (
+      <View>
+        {pluginFooters}
+        {liveAuxiliary}
+      </View>
+    );
+  }, [pluginFooters, renderLiveAuxiliary]);
 
   const historyStartContent = useMemo(() => {
     const isLoadingOperation = isHistoryStartLoadingOperation(historyStartPaginationState);
@@ -794,7 +801,8 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
           testID="agent-chat-scroll"
           nativeID="agent-chat-scroll-native-virtualized"
           ListHeaderComponent={historyStartContent}
-          ListFooterComponent={liveAuxiliaryContent ?? undefined}
+          ListEmptyComponent={(listEmptyComponent ?? undefined) as ReactElement | undefined}
+          ListFooterComponent={liveAuxiliaryContent}
           contentContainerStyle={listContentContainerStyle}
           automaticallyAdjustContentInsets={false}
           automaticallyAdjustsScrollIndicatorInsets={false}
@@ -808,7 +816,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
           onMomentumScrollEnd={handleMomentumScrollEnd}
           scrollEventThrottle={16}
           keyboardDismissMode={scrollKeyboardDismiss.keyboardDismissMode}
-          keyboardShouldPersistTaps={scrollKeyboardDismiss.keyboardShouldPersistTaps}
+          keyboardShouldPersistTaps={HISTORY_KEYBOARD_PERSIST_TAPS}
           onContentSizeChange={handleContentSizeChange}
           onItemSizeChanged={handleItemSizeChanged}
           onReady={handleListPlaced}

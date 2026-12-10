@@ -2,13 +2,13 @@ import { useMutation } from "@tanstack/react-query";
 import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Alert as InlineAlert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 import type { HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -73,14 +73,11 @@ export function HostInstallUpdateCard({ host }: { host: HostProfile }) {
       : t("settings.host.daemon.installUpdate.checking");
 
   return (
-    <View style={settingsStyles.card} testID="host-install-update-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.host.daemon.installUpdate.title")}
-          </Text>
-          <Text style={settingsStyles.rowHint}>{t("settings.host.daemon.installUpdate.hint")}</Text>
-        </View>
+    <SettingsCard testID="host-install-update-card">
+      <SettingsRow
+        label={t("settings.host.daemon.installUpdate.title")}
+        hint={t("settings.host.daemon.installUpdate.hint")}
+      >
         {outcome?.next ? (
           <Button
             variant={outcome.next === "force" ? "destructive" : "default"}
@@ -110,7 +107,7 @@ export function HostInstallUpdateCard({ host }: { host: HostProfile }) {
             {busy ? busyLabel : t("settings.host.daemon.installUpdate.check")}
           </Button>
         )}
-      </View>
+      </SettingsRow>
       {outcome ? (
         <View style={styles.alert}>
           <InlineAlert
@@ -133,7 +130,7 @@ export function HostInstallUpdateCard({ host }: { host: HostProfile }) {
           />
         </View>
       ) : null}
-    </View>
+    </SettingsCard>
   );
 }
 

@@ -22,7 +22,7 @@ export interface ArchiveFinishedOutcome {
 
 export type ManagedSubagentSnapshot = Pick<
   Agent,
-  "id" | "status" | "turn" | "parentAgentId" | "archivedAt" | "backgroundWork"
+  "id" | "status" | "turn" | "parentAgentId" | "archivedAt" | "backgroundWork" | "waitingOn"
 >;
 
 export interface ArchiveFinishedSubagentsDeps {
@@ -39,17 +39,26 @@ export interface ArchiveFinishedSubagents {
   archiveFinished(): Promise<ArchiveFinishedOutcome>;
 }
 
-export function isFinishedSubagent(row: SubagentRow): boolean {
-  if (row.kind === "paseo") return isSettled(row);
-  return row.status === "completed" || row.status === "failed" || row.status === "canceled";
+// Anything still listed as background work, and any agent it waits to hear from, keeps it live.
+function hasNothingPending(agent: Pick<ManagedSubagentSnapshot, "backgroundWork" | "waitingOn">) {
+  return (agent.backgroundWork?.count ?? 0) === 0 && (agent.waitingOn ?? 0) === 0;
 }
 
 /** Done with its turn and its background work, whether it ended well or not. */
-function isSettled(agent: Pick<Agent, "status" | "turn" | "backgroundWork">): boolean {
-  if (isAgentWorking(agent)) return false;
+function isSettled(
+  agent: Pick<ManagedSubagentSnapshot, "status" | "turn" | "backgroundWork" | "waitingOn">,
+): boolean {
+  if (agent.turn.phase !== "idle" || isAgentWorking(agent) || !hasNothingPending(agent)) {
+    return false;
+  }
   const lifecycle = resolveAgentLifecycle(agent);
   // A closed agent has no live runtime (finished, or released by idle cleanup).
   return lifecycle === "idle" || lifecycle === "error" || lifecycle === "closed";
+}
+
+export function isFinishedSubagent(row: SubagentRow): boolean {
+  if (row.kind === "paseo") return isSettled(row);
+  return row.status === "completed" || row.status === "failed" || row.status === "canceled";
 }
 
 function canArchiveManagedSubagent(

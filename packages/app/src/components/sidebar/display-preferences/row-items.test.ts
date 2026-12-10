@@ -17,6 +17,8 @@ describe("parseSidebarRowItems", () => {
       directory: false,
       activityTime: false,
       activitySource: false,
+      waitingCount: true,
+      heartbeats: true,
     });
   });
 

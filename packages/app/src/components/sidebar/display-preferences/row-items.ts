@@ -22,6 +22,8 @@ export const SIDEBAR_ROW_ITEMS = [
   "directory",
   "activityTime",
   "activitySource",
+  "waitingCount",
+  "heartbeats",
 ] as const;
 
 export type SidebarRowItem = (typeof SIDEBAR_ROW_ITEMS)[number];
@@ -39,6 +41,8 @@ export const DEFAULT_SIDEBAR_ROW_ITEMS: SidebarRowItems = {
   directory: false,
   activityTime: false,
   activitySource: false,
+  waitingCount: true,
+  heartbeats: true,
 };
 
 /**

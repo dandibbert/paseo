@@ -112,11 +112,13 @@ function makePlugin(
     clientSlashCommands: [],
     attachmentSources: [],
     themes: [],
+    chatFooterItems: [],
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],
     turnFooterItems: [],
     contextWindowItems: [],
+    changesMenuItems: [],
     ...overrides,
   };
 }

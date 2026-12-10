@@ -1,17 +1,16 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform, ScrollView, Text, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { router } from "expo-router";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
-import { SettingsCard } from "@/components/settings";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
+import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import { PluginIconView } from "../icons";
 import { useInstalledPlugin } from "../registry";
@@ -85,9 +84,7 @@ function SettingsNotice({ message }: { message: string }) {
   return (
     <View style={styles.notice}>
       <SettingsCard>
-        <View style={settingsStyles.row}>
-          <Text style={styles.message}>{message}</Text>
-        </View>
+        <SettingsRow hint={message} />
       </SettingsCard>
     </View>
   );
@@ -101,7 +98,6 @@ function SettingsContent({
 }: SettingsIdentity & { theme: PluginHostProps["theme"] }) {
   const { t } = useTranslation();
   const plugin = useInstalledPlugin(serverId, pluginId);
-  const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "pluginSettings");
   const compact = useIsCompactFormFactor();
@@ -133,11 +129,13 @@ function SettingsContent({
     () => ({ compact, platform }),
     [compact, platform],
   );
-  if (!connected) return <SettingsNotice message={t("settings.plugins.screens.offline")} />;
   // COMPAT(pluginSettings): added in v0.8, remove after 2027-03-05.
-  if (!supported) return <SettingsNotice message={t("settings.plugins.screens.update")} />;
-  if (!plugin || !screen || !client)
+  if (!plugin || !screen) {
+    if (!connected) return <SettingsNotice message={t("settings.plugins.screens.offline")} />;
+    if (!supported) return <SettingsNotice message={t("settings.plugins.screens.update")} />;
     return <SettingsNotice message={t("settings.plugins.screens.unavailable")} />;
+  }
+  if (!supported) return <SettingsNotice message={t("settings.plugins.screens.update")} />;
   const Component = screen.Component;
   return (
     <PluginInstallationProvider plugin={plugin}>

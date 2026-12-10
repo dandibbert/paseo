@@ -73,6 +73,8 @@ function installation(
     turnFooterItems: [],
     contextWindowItems: [],
     notificationOpenHandlers: [],
+    chatFooterItems: [],
+    changesMenuItems: [],
   };
 }
 

@@ -14,6 +14,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useHosts,
 } from "@/runtime/host-runtime";
+import { resolveProjectSort } from "@/components/sidebar/sidebar-sort";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import {
@@ -157,11 +158,12 @@ export function useSidebarWorkspacesList(options?: {
   const activitySupport = useHostFeatureMap(directoryServerIds, "workspaceActivity");
   const connectionStatuses = useHostRuntimeConnectionStatuses(directoryServerIds);
   const workspaceActivitySupported = onlineHostsSupport(activitySupport, connectionStatuses);
+  const projectSort = workspaceSort === "activity" ? "activity" : resolveProjectSort(workspaceSort);
   const sort =
-    groupMode !== "status" &&
-    (workspaceSort === "manual" ||
-      (workspaceSortSupported && (workspaceSort !== "activity" || workspaceActivitySupported)))
-      ? workspaceSort
+    (groupMode === "project" || groupMode === "host") &&
+    (projectSort === "manual" ||
+      (workspaceSortSupported && (projectSort !== "activity" || workspaceActivitySupported)))
+      ? projectSort
       : undefined;
   const { projects: hostProjects } = useWorkspaceStructure(directoryServerIds, sort);
 

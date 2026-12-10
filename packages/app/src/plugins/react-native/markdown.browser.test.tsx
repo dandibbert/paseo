@@ -167,9 +167,11 @@ function createInstalledPlugin(serverId: string): InstalledPlugin {
     clientSlashCommands: [],
     attachmentSources: [],
     themes: [],
+    chatFooterItems: [],
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],
+    changesMenuItems: [],
   };
 }
 

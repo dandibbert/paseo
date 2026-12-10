@@ -29,10 +29,12 @@ export interface AssistantHrefParseOptions {
   /** Authored links identify a file; only inferred text needs filename heuristics. */
   explicitLink?: boolean;
   /**
-   * True only when `value` is a markdown href — the renderer percent-encodes
-   * non-ASCII and space characters, so the path must be decoded. Raw path
-   * text (inline code, linkified tokens) is not encoded; decoding it would
-   * send a real file named `my%20file.md` to `my file.md`.
+   * True only when `value` is a markdown href. Hrefs may be percent-encoded
+   * (`my%20file.md`), so the path must be decoded. md4c passes an
+   * angle-bracket destination through as written, so a href may also hold
+   * literal spaces and non-ASCII characters. Raw path text (inline code,
+   * linkified tokens) is not encoded; decoding it would send a real file
+   * named `my%20file.md` to `my file.md`.
    */
   decodeHref?: boolean;
 }
@@ -230,23 +232,18 @@ export function classifyAssistantFileLink(
     };
   }
 
-  // A Markdown link written as `[name](<path with spaces>)` reaches us with its spaces raw, not
-  // percent-encoded. It is still an authored link to that exact path, so encode the spaces and
-  // let the href decoding below restore them. Inferred text with spaces stays prose.
-  const token =
-    options.explicitLink && options.decodeHref
-      ? trimmed.replace(/\s/g, (space) => encodeURIComponent(space))
-      : trimmed;
-  if (/\s/.test(token)) {
+  // Inferred text with whitespace is prose, not a path. Authored link
+  // destinations may hold spaces: `[x](<C:/paseo-link-test/claude code>)` reaches here raw.
+  if (!options.explicitLink && /\s/.test(trimmed)) {
     return null;
   }
 
-  const target = parseAssistantFileLink(token, options);
+  const target = parseAssistantFileLink(trimmed, options);
   if (!target) {
     return null;
   }
 
-  if (!options.explicitLink && isAmbiguousWorkspaceCandidate(token, target, options)) {
+  if (!options.explicitLink && isAmbiguousWorkspaceCandidate(trimmed, target, options)) {
     return {
       kind: "ambiguousFileCandidate",
       target,

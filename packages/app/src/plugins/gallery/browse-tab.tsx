@@ -300,9 +300,7 @@ function ListingList({
     return (
       <SettingsCard testID="plugin-directory-list">
         <View style={styles.empty}>
-          <Text style={settingsStyles.rowHint}>
-            {t("settings.plugins.gallery.empty.noMatches")}
-          </Text>
+          <Text style={styles.emptyText}>{t("settings.plugins.gallery.empty.noMatches")}</Text>
         </View>
       </SettingsCard>
     );
@@ -502,5 +500,6 @@ const styles = StyleSheet.create((theme) => ({
   featuredDescription: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   featuredMeta: { marginTop: "auto", paddingTop: theme.spacing[1] },
   empty: { padding: theme.spacing[6], alignItems: "center" },
+  emptyText: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   more: { alignItems: "center", marginTop: theme.spacing[3] },
 }));

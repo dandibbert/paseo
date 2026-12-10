@@ -221,8 +221,8 @@ function compareWorkspaceStructureItems(left: WorkspaceSortItem, right: Workspac
   );
 }
 
-function workspaceSortTime(
-  workspace: WorkspaceDescriptor,
+export function workspaceSortTime(
+  workspace: Pick<WorkspaceDescriptor, "createdAt" | "lastUserMessageAt" | "activityAt">,
   sort: WorkspaceSort | undefined,
 ): number {
   if (!sort) return 0;

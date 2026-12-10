@@ -84,6 +84,8 @@ export interface Agent {
   provider: AgentProvider;
   status: AgentLifecycleStatus;
   backgroundWork?: AgentBackgroundWorkSummary;
+  /** Everything the agent waits on once its turn ends. Absent from older daemons. */
+  waitingOn?: number;
   turn: TurnLiveness;
   createdAt: Date;
   updatedAt: Date;
@@ -152,6 +154,10 @@ export interface WorkspaceDescriptor {
   metadata?: Record<string, JsonValue>;
   status: WorkspaceDescriptorPayload["status"];
   statusEnteredAt: Date | null;
+  /** What the workspace's agents wait on in total. Absent from older daemons. */
+  waitingOn?: number;
+  /** The active heartbeats on the workspace's agents. Absent from older daemons. */
+  heartbeatCount?: number;
   archivingAt: string | null;
   diffStat: { additions: number; deletions: number } | null;
   scripts: WorkspaceDescriptorPayload["scripts"];
@@ -207,6 +213,8 @@ export function normalizeWorkspaceDescriptor(
     metadata: payload.metadata ?? {},
     status: payload.status,
     statusEnteredAt,
+    waitingOn: payload.waitingOn,
+    heartbeatCount: payload.heartbeatCount,
     archivingAt: payload.archivingAt ?? null,
     diffStat: payload.diffStat ?? null,
     scripts: (payload.scripts ?? []).map((s) => Object.assign({}, s)),
@@ -640,6 +648,40 @@ function updateAgentTasks(
   return next;
 }
 
+// Must exceed the host queue's 100-item cap so a full-batch dispatch never evicts earlier IDs
+// before the server removes the batch from the queue.
+const MAX_OBSERVED_DELIVERED_QUEUE_IDS = 256;
+
+function mergeObservedDeliveredQueueIds(
+  current: Map<string, ReadonlySet<string>>,
+  agentId: string,
+  incoming: readonly string[] | undefined,
+): Map<string, ReadonlySet<string>> {
+  if (!incoming || incoming.length === 0) return current;
+  const existing = current.get(agentId);
+  let hasNew = false;
+  for (const id of incoming) {
+    if (!existing?.has(id)) {
+      hasNew = true;
+      break;
+    }
+  }
+  if (!hasNew) return current;
+  const merged = new Set(existing);
+  for (const id of incoming) {
+    merged.delete(id);
+    merged.add(id);
+  }
+  while (merged.size > MAX_OBSERVED_DELIVERED_QUEUE_IDS) {
+    const oldest = merged.values().next().value;
+    if (oldest === undefined) break;
+    merged.delete(oldest);
+  }
+  const next = new Map(current);
+  next.set(agentId, merged);
+  return next;
+}
+
 export type WorkspaceRestoreStatus = "restoring" | "failed" | "needs-host-upgrade";
 
 // Per-session state
@@ -673,6 +715,8 @@ export interface SessionState {
   agentStreamHead: Map<string, StreamItem[]>;
   agentTasks: Map<string, TodoEntry[]>;
   messageSubmissions: Map<string, MessageSubmissionRecord[]>;
+  /** Accepted queued message IDs already committed to the live timeline (bounded per agent). */
+  observedDeliveredQueueIds: Map<string, ReadonlySet<string>>;
   agentTimelineCursor: Map<string, AgentTimelineCursorState>;
   agentTimelineUnsettledTurn: Map<string, UnsettledTurn>;
   agentTimelineHasOlder: Map<string, boolean>;
@@ -759,6 +803,7 @@ interface SessionStoreActions {
       tail?: StreamItem[];
       head?: StreamItem[];
       acknowledgedClientMessageIds?: readonly string[];
+      deliveredQueueMessageIds?: readonly string[];
       taskSnapshot?: TodoEntry[];
     },
   ) => void;
@@ -937,6 +982,7 @@ function createInitialSessionState(
     agentStreamHead: new Map(),
     agentTasks: new Map(),
     messageSubmissions: new Map(),
+    observedDeliveredQueueIds: new Map(),
     agentTimelineCursor: new Map(),
     agentTimelineUnsettledTurn: new Map(),
     agentTimelineHasOlder: new Map(),
@@ -1374,8 +1420,20 @@ export const useSessionStore = create<SessionStore>()(
           const changedSubmissions = observedSubmissions !== currentSubmissions;
           const agentTasks = updateAgentTasks(session.agentTasks, agentId, state.taskSnapshot);
           const changedTasks = agentTasks !== session.agentTasks;
+          const observedDeliveredQueueIds = mergeObservedDeliveredQueueIds(
+            session.observedDeliveredQueueIds,
+            agentId,
+            state.deliveredQueueMessageIds,
+          );
+          const changedDelivered = observedDeliveredQueueIds !== session.observedDeliveredQueueIds;
 
-          if (!changedTail && !changedHead && !changedSubmissions && !changedTasks) {
+          if (
+            !changedTail &&
+            !changedHead &&
+            !changedSubmissions &&
+            !changedTasks &&
+            !changedDelivered
+          ) {
             return prev;
           }
 
@@ -1399,6 +1457,7 @@ export const useSessionStore = create<SessionStore>()(
                 agentStreamHead: nextHead,
                 agentTasks,
                 messageSubmissions,
+                observedDeliveredQueueIds,
               },
             },
           };
@@ -1588,6 +1647,7 @@ export const useSessionStore = create<SessionStore>()(
             "agentStreamTail",
             "agentStreamHead",
             "agentTasks",
+            "observedDeliveredQueueIds",
             "agentTimelineCursor",
             "agentTimelineUnsettledTurn",
             "agentTimelineHasOlder",

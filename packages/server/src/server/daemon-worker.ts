@@ -26,6 +26,11 @@ type SupervisorLifecycleMessage =
       type: "paseo:restart";
       reason?: string;
       keepTerminals: boolean;
+    }
+  | {
+      type: "paseo:fatal";
+      reason: string;
+      keepTerminals: false;
     };
 
 interface BootstrapResult {
@@ -223,6 +228,28 @@ async function main() {
   };
 
   const handleLifecycleIntent = (intent: DaemonLifecycleIntent) => {
+    if (intent.type === "fatal") {
+      const fields = {
+        reason: intent.reason,
+        keepTerminals: intent.keepTerminals,
+      };
+      logger.fatal(fields, "Fatal daemon error; shutting down without restart");
+      const sent = sendSupervisorLifecycleMessage({
+        type: "paseo:fatal",
+        reason: intent.reason,
+        keepTerminals: false,
+      });
+      recordLifecycleIntentDispatched(intent.type, fields);
+      if (sent) {
+        return;
+      }
+      beginShutdown("fatal lifecycle intent", {
+        reason: intent.reason,
+        successExitCode: 1,
+        keepTerminals: false,
+      });
+      return;
+    }
     const fields = {
       clientId: intent.clientId,
       requestId: intent.requestId,

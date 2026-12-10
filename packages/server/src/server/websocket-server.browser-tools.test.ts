@@ -331,6 +331,8 @@ function createVoiceAssistantWebSocketServer(params: {
     // clients use synthetic IDs, so no agent record is expected to exist.
     getAgent: () => null,
     onStop: () => () => {},
+    setQueuedFollowUpHook() {},
+    releasePendingTurnClaim() {},
     getMetricsSnapshot: () => ({
       total: 0,
       byLifecycle: {},

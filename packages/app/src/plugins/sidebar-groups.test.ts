@@ -54,6 +54,8 @@ function installed(
     turnFooterItems: [],
     contextWindowItems: [],
     notificationOpenHandlers: [],
+    chatFooterItems: [],
+    changesMenuItems: [],
   };
 }
 

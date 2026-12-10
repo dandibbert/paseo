@@ -168,6 +168,20 @@ export interface MenuSurfaceProps {
 export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
   const { presentation, open, setOpen, path, prunePages } = useMenuContext("MenuSurface");
   const active = useRetainedPanelActive();
+  const isSheet = presentation === "sheet";
+  const [sheetMounted, setSheetMounted] = useState(active && isSheet && open);
+
+  if (active && isSheet && open && !sheetMounted) {
+    setSheetMounted(true);
+  }
+  if ((!active || !isSheet) && sheetMounted) {
+    setSheetMounted(false);
+  }
+
+  const handleSheetDismissed = useCallback(() => {
+    setSheetMounted(false);
+  }, []);
+
   // An open page whose definition went away (its row was removed) falls back to its parent, so
   // neither a render nor a later Back walks a path to a page that no longer exists.
   const { pages } = props;
@@ -184,8 +198,10 @@ export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
   // Portals escape the hidden panel. Remove the surface in its inactive commit,
   // before freezing can suspend an async menu action's closing update.
   if (!active) return null;
-  if (presentation === "sheet") {
-    return <MenuSheetSurface {...props} />;
+  if (isSheet) {
+    return sheetMounted || open ? (
+      <MenuSheetSurface {...props} onDismiss={handleSheetDismissed} />
+    ) : null;
   }
   return <MenuPopoverSurface {...props} />;
 }
@@ -197,7 +213,7 @@ function useSubAnchors(): {
   const anchors = useRef(new Map<string, React.RefObject<View | null>>());
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { openSub, closeSub } = useMenuContext("MenuSurface");
+  const { open, openSub, closeSub } = useMenuContext("MenuSurface");
 
   const clearTimers = useCallback(() => {
     if (openTimer.current) clearTimeout(openTimer.current);
@@ -207,6 +223,11 @@ function useSubAnchors(): {
   }, []);
 
   useEffect(() => clearTimers, [clearTimers]);
+  // A hover timer still pending when the menu closes would open its page on the closed menu, and
+  // the next open would draw that flyout before its row exists to anchor it.
+  useEffect(() => {
+    if (!open) clearTimers();
+  }, [open, clearTimers]);
 
   const registerSubAnchor = useCallback((id: string, ref: React.RefObject<View | null>) => {
     anchors.current.set(id, ref);
@@ -415,7 +436,8 @@ function MenuSheetSurface({
   scrollable,
   testID,
   keyboardFocusScope,
-}: MenuSurfaceProps): ReactElement | null {
+  onDismiss,
+}: MenuSurfaceProps & { onDismiss: () => void }): ReactElement | null {
   const { height: windowHeight } = useWindowDimensions();
   const menu = useMenuContext("MenuSurface");
   const { value: surfaceValue } = useSubAnchors();
@@ -442,8 +464,9 @@ function MenuSheetSurface({
     // Android Back steps back through the pages before it closes the sheet.
     onBack: menu.goBack,
   });
-  const handleMenuSheetDismiss = useCallback(() => {
+  const handleDismiss = useCallback(() => {
     handleSheetDismiss();
+    onDismiss();
     if (!isWeb) return;
     // Closing the portal can discard focus restored earlier by the overlay registry.
     // Restore it after the sheet has actually left the DOM, but only when focus was lost:
@@ -455,7 +478,7 @@ function MenuSheetSurface({
       const trigger = menu.triggerRef.current;
       if (trigger instanceof HTMLElement && document.contains(trigger)) trigger.focus();
     }, 0);
-  }, [handleSheetDismiss, menu.triggerRef]);
+  }, [handleSheetDismiss, menu.triggerRef, onDismiss]);
 
   const openPageId = currentPageId(menu.path);
   const openPage = openPageId ? pages.find((page) => page.id === openPageId) : null;
@@ -539,7 +562,7 @@ function MenuSheetSurface({
       enableContentPanningGesture={!fillPage}
       maxDynamicContentSize={maxDynamicContentSize}
       onChange={handleSheetChange}
-      onDismiss={handleMenuSheetDismiss}
+      onDismiss={handleDismiss}
       backdropOpacity={0.45}
       enablePanDownToClose
       // `interactive` rather than `extend`, which is what every other sheet in the app uses.

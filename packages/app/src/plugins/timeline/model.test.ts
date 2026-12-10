@@ -53,6 +53,8 @@ function plugin(input: {
     turnFooterItems: [],
     contextWindowItems: [],
     notificationOpenHandlers: [],
+    chatFooterItems: [],
+    changesMenuItems: [],
   };
 }
 

@@ -129,11 +129,11 @@ function ProviderSkillRow({
 }) {
   return (
     <View>
-      <View style={[settingsStyles.row, withBorder ? settingsStyles.rowBorder : null]}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>/{skill.name}</Text>
+      <View style={[styles.row, withBorder ? settingsStyles.rowBorder : null]}>
+        <View style={styles.rowContent}>
+          <Text style={styles.rowTitle}>/{skill.name}</Text>
           {skill.description ? (
-            <Text style={settingsStyles.rowHint} numberOfLines={2}>
+            <Text style={styles.rowHint} numberOfLines={2}>
               {skill.description}
             </Text>
           ) : null}
@@ -176,13 +176,13 @@ function SkillPreview({ path, load }: { path: string; load: (path: string) => Pr
       .finally(() => setLoading(false));
   }, [load, path, preview]);
   return (
-    <View style={settingsStyles.row}>
-      <View style={settingsStyles.rowContent}>
+    <View style={styles.row}>
+      <View style={styles.rowContent}>
         <Button size="sm" variant="outline" loading={loading} onPress={toggle}>
           {preview === null ? t("panels.file.editor.preview") : t("common.actions.close")}
         </Button>
         {preview === null ? null : (
-          <Text selectable style={settingsStyles.rowHint}>
+          <Text selectable style={styles.rowHint}>
             {preview}
           </Text>
         )}
@@ -210,10 +210,10 @@ function ProviderPluginRow({
   const handleUninstall = useCallback(() => void onAction(plugin, "uninstall"), [onAction, plugin]);
 
   return (
-    <View style={[settingsStyles.row, withBorder ? settingsStyles.rowBorder : null]}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{plugin.name}</Text>
-        <Text style={settingsStyles.rowHint} numberOfLines={2}>
+    <View style={[styles.row, withBorder ? settingsStyles.rowBorder : null]}>
+      <View style={styles.rowContent}>
+        <Text style={styles.rowTitle}>{plugin.name}</Text>
+        <Text style={styles.rowHint} numberOfLines={2}>
           {plugin.id}
           {plugin.description ? ` · ${plugin.description}` : ""}
         </Text>
@@ -447,16 +447,16 @@ export function ProviderResourceSheet({
       {loading ? (
         <View style={styles.centerState}>
           <ThemedLoadingSpinner size="large" uniProps={foregroundMutedColorMapping} />
-          <Text style={settingsStyles.rowHint}>正在读取 {label}…</Text>
+          <Text style={styles.rowHint}>正在读取 {label}…</Text>
         </View>
       ) : null}
 
       {!loading && !supported ? (
         <View style={settingsStyles.card}>
-          <View style={settingsStyles.row}>
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>当前 provider 暂不支持此管理界面</Text>
-              <Text style={settingsStyles.rowHint}>
+          <View style={styles.row}>
+            <View style={styles.rowContent}>
+              <Text style={styles.rowTitle}>当前 provider 暂不支持此管理界面</Text>
+              <Text style={styles.rowHint}>
                 这里只显示 provider 自己的资源，不会跳到 Paseo 编排 skills / plugins。
               </Text>
             </View>
@@ -469,8 +469,8 @@ export function ProviderResourceSheet({
       {!loading && supported && kind === "skills" ? (
         <View style={settingsStyles.card} testID="provider-skills-list">
           {filteredSkills.length === 0 ? (
-            <View style={settingsStyles.row}>
-              <Text style={settingsStyles.rowHint}>没有发现可管理的 skills。</Text>
+            <View style={styles.row}>
+              <Text style={styles.rowHint}>没有发现可管理的 skills。</Text>
             </View>
           ) : (
             filteredSkills.map((skill, index) => (
@@ -491,8 +491,8 @@ export function ProviderResourceSheet({
       {!loading && supported && kind === "plugins" ? (
         <View style={settingsStyles.card} testID="provider-plugins-list">
           {filteredPlugins.length === 0 ? (
-            <View style={settingsStyles.row}>
-              <Text style={settingsStyles.rowHint}>没有发现 plugins。</Text>
+            <View style={styles.row}>
+              <Text style={styles.rowHint}>没有发现 plugins。</Text>
             </View>
           ) : (
             filteredPlugins.map((plugin, index) => (
@@ -512,6 +512,28 @@ export function ProviderResourceSheet({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[3],
+    paddingHorizontal: theme.spacing[4],
+    paddingVertical: theme.spacing[3],
+  },
+  rowContent: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spacing[1],
+  },
+  rowTitle: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.medium,
+  },
+  rowHint: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
   subtitle: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,

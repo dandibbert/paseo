@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -10,8 +10,6 @@ import { DesktopPermissionRow } from "@/desktop/components/desktop-permission-ro
 import { useDesktopPermissions } from "@/desktop/permissions/use-desktop-permissions";
 import { useDesktopSettings } from "@/desktop/settings/desktop-settings";
 import { isElectronRuntimeMac } from "@/desktop/host";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { settingsStyles } from "@/styles/settings";
 
 const ThemedRotateCw = withUnistyles(RotateCw, (theme) => ({
   size: theme.iconSize.md,
@@ -100,7 +98,7 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
       title={title ?? t("settings.notifications.desktop.title")}
       trailing={refreshButton}
     >
-      <View style={settingsStyles.card}>
+      <SettingsCard>
         <DesktopPermissionRow
           title={t("settings.notifications.permission")}
           status={snapshot?.notifications ?? null}
@@ -108,11 +106,10 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
           onRequest={handleRequestNotifications}
           labels={permissionLabels}
         />
-        <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>{t("settings.notifications.playSound")}</Text>
-            <Text style={settingsStyles.rowHint}>{t("settings.notifications.playSoundHint")}</Text>
-          </View>
+        <SettingsRow
+          label={t("settings.notifications.playSound")}
+          hint={t("settings.notifications.playSoundHint")}
+        >
           <Switch
             value={settings.notifications.playSound}
             onValueChange={handlePlaySoundChange}
@@ -120,15 +117,12 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
             accessibilityLabel={t("settings.notifications.playSound")}
             testID="desktop-notifications-play-sound-switch"
           />
-        </View>
+        </SettingsRow>
         {isMac ? (
-          <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>{t("settings.notifications.notchPanel")}</Text>
-              <Text style={settingsStyles.rowHint}>
-                {t("settings.notifications.notchPanelHint")}
-              </Text>
-            </View>
+          <SettingsRow
+            label={t("settings.notifications.notchPanel")}
+            hint={t("settings.notifications.notchPanelHint")}
+          >
             <Switch
               value={settings.notifications.notchPanel}
               onValueChange={handleNotchPanelChange}
@@ -136,17 +130,16 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
               accessibilityLabel={t("settings.notifications.notchPanel")}
               testID="desktop-notifications-notch-panel-switch"
             />
-          </View>
+          </SettingsRow>
         ) : null}
-        <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>{t("settings.notifications.test")}</Text>
-            <Text style={settingsStyles.rowHint}>
-              {notificationsGranted
-                ? t("settings.notifications.testHint")
-                : t("settings.notifications.permissionRequired")}
-            </Text>
-          </View>
+        <SettingsRow
+          label={t("settings.notifications.test")}
+          hint={
+            notificationsGranted
+              ? t("settings.notifications.testHint")
+              : t("settings.notifications.permissionRequired")
+          }
+        >
           <Button
             variant="outline"
             onPress={handleSendTestNotification}
@@ -156,8 +149,8 @@ export function DesktopNotificationsSection({ title }: { title?: string } = {}) 
               ? t("settings.notifications.sending")
               : t("settings.notifications.send")}
           </Button>
-        </View>
-      </View>
+        </SettingsRow>
+      </SettingsCard>
       {testNotificationState.status === "success" ? (
         <Alert
           size="sm"

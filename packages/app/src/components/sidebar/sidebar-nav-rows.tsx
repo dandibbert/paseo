@@ -1,51 +1,38 @@
-import { router, usePathname } from "expo-router";
-import CalendarClock from "lucide-react-native/icons/calendar-clock";
+import { router } from "expo-router";
 import ChevronsUpDown from "lucide-react-native/icons/chevrons-up-down";
-import History from "lucide-react-native/icons/rotate-ccw-clock";
-import Plus from "lucide-react-native/icons/plus";
-import Search from "lucide-react-native/icons/search";
 import UserRound from "lucide-react-native/icons/user-round";
-import { memo, useCallback, useMemo, useRef, type ComponentType, type ReactNode } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
-import { useShortcutKeys } from "@/keyboard";
+import { StatusRing } from "@/components/status-ring";
+import { StatusWaitingRing } from "@/components/status-ring/waiting";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import { useToast } from "@/contexts/toast-api-context";
+import type { HostBadgeModel } from "@/hosts/appearance";
+import { HostBadge } from "@/hosts/host-badge";
+import { useHostChooser } from "@/hosts/host-chooser";
+import { useHostBadges } from "@/hosts/use-host-badges";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
-import { useHostFeature, useHostFeatureMap } from "@/runtime/host-features";
-import { HostBadge } from "@/hosts/host-badge";
-import type { HostBadgeModel } from "@/hosts/appearance";
-import { useHostBadges } from "@/hosts/use-host-badges";
-import { StatusRing } from "@/components/status-ring";
-import { useCreateFlowStore } from "@/stores/create-flow-store";
-import { useSessionStore } from "@/stores/session-store";
+import { selectHostFeature, useHostFeatureMap } from "@/runtime/host-features";
+import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
+import { builtinSidebarNavLabelKey, shownSidebarItems, useSidebarArrangement } from "@/sidebar-nav";
 import { derivePersonalSpaceStatus } from "@/sidebar-nav/personal-status";
-import { aggregateSidebarStateBuckets, type SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import { resolvePersonalServerId, usePersonalSpaceStore } from "@/stores/personal-space-store";
-import { useHostChooser } from "@/hosts/host-chooser";
-import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
-import type { Theme } from "@/styles/theme";
-import { STATUS_INDICATOR_FILLED_DOT_SIZE } from "@/utils/status-indicator-geometry";
-import {
-  builtinSidebarNavLabelKey,
-  builtinSidebarNavShortcutAction,
-  type BuiltinSidebarNavId,
-} from "@/sidebar-nav/model";
-import { useSidebarNavItems } from "@/sidebar-nav/use-sidebar-nav-items";
-import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
+import { useCreateFlowStore } from "@/stores/create-flow-store";
 import {
   navigateToWorkspace,
   useActiveWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
-import { useToast } from "@/contexts/toast-api-context";
-import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
-import { useWorkspace, useWorkspaceFields } from "@/stores/session-store-hooks";
-import {
-  buildNewWorkspaceRoute,
-  buildSchedulesRoute,
-  buildSessionsRoute,
-} from "@/utils/host-routes";
+import { resolvePersonalServerId, usePersonalSpaceStore } from "@/stores/personal-space-store";
+import { useSessionStore } from "@/stores/session-store";
+import { useWorkspaceFields } from "@/stores/session-store-hooks";
+import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
+import type { Theme } from "@/styles/theme";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
+import { aggregateSidebarStateBuckets, type SidebarStateBucket } from "@/utils/sidebar-agent-state";
+import { STATUS_INDICATOR_FILLED_DOT_SIZE } from "@/utils/status-indicator-geometry";
 
 const ThemedChevronsUpDown = withUnistyles(ChevronsUpDown);
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -57,30 +44,41 @@ interface SidebarNavRowProps {
 interface SidebarNavRowsProps extends SidebarNavRowProps {
   /** Style for the group wrapper, which the sidebar owns. */
   style?: StyleProp<ViewStyle>;
-  /** Sits to the right of the first row, which shrinks to make room. */
-  firstRowTrailing?: ReactNode;
 }
 
-/** The top-level items the user keeps visible, in display order. */
+/** The top-level plugin items the user keeps visible, in display order. */
 export function useVisibleSidebarNavItems() {
-  const { items } = useSidebarNavItems("header");
-  return useMemo(() => items.filter((item) => item.visible), [items]);
+  const { arrangement } = useSidebarArrangement("wide");
+  return useMemo(() => shownSidebarItems(arrangement.header), [arrangement]);
+}
+
+/** True when at least one connected host exposes a personal space. */
+export function useHasPersonalSpace(): boolean {
+  const hosts = useHosts();
+  const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
+  const supportByServerId = useHostFeatureMap(serverIds, "personalSpace");
+  return useMemo(
+    () => serverIds.some((serverId) => supportByServerId.get(serverId) === true),
+    [serverIds, supportByServerId],
+  );
 }
 
 /**
- * Top-level sidebar navigation, ordered and filtered by the user's
- * `sidebarNavItems` preference. Renders nothing — not even the bordered group
- * wrapper — when every item is hidden and there is no `firstRowTrailing`.
+ * Top-level sidebar navigation: Personal space (when a host supports it) and plugin items,
+ * ordered and filtered by the user's `sidebarNavItems` preference. Renders nothing — not even the
+ * group wrapper — when neither is visible.
  */
-export function SidebarNavRows({ style, onBeforeNavigate, firstRowTrailing }: SidebarNavRowsProps) {
+export function SidebarNavRows({ style, onBeforeNavigate }: SidebarNavRowsProps) {
   const visibleItems = useVisibleSidebarNavItems();
+  const hasPersonalSpace = useHasPersonalSpace();
   const groupRef = useRef<View | null>(null);
 
-  if (visibleItems.length === 0 && !firstRowTrailing) return null;
+  if (visibleItems.length === 0 && !hasPersonalSpace) return null;
 
-  const [firstRow, ...restRows] = visibleItems.map((item) => {
-    if (item.kind === "plugin") {
-      return (
+  return (
+    <View ref={groupRef} collapsable={false} style={style}>
+      {hasPersonalSpace ? <SidebarPersonalRow onBeforeNavigate={onBeforeNavigate} /> : null}
+      {visibleItems.map((item) => (
         <PluginSidebarItem
           key={item.key}
           group={item.group}
@@ -88,38 +86,24 @@ export function SidebarNavRows({ style, onBeforeNavigate, firstRowTrailing }: Si
           fallbackAnchorRef={groupRef}
           onBeforeNavigate={onBeforeNavigate}
         />
-      );
-    }
-    const Row = BUILTIN_ROWS[item.id];
-    return <Row key={item.key} onBeforeNavigate={onBeforeNavigate} />;
-  });
-
-  return (
-    <View ref={groupRef} collapsable={false} style={style}>
-      {firstRowTrailing ? (
-        <View style={styles.firstRow}>
-          <View style={styles.firstRowItem}>{firstRow}</View>
-          {firstRowTrailing}
-        </View>
-      ) : (
-        firstRow
-      )}
-      {restRows}
+      ))}
     </View>
   );
 }
 
-const SidebarNewWorkspaceRow = memo(function SidebarNewWorkspaceRow({
-  onBeforeNavigate,
-}: SidebarNavRowProps) {
-  const { t } = useTranslation();
-  const shortcutKeys = useShortcutKeys(builtinSidebarNavShortcutAction("new-workspace"));
-  const activeWorkspaceSelection = useActiveWorkspaceSelection();
-  const activeWorkspaceServerId = activeWorkspaceSelection?.serverId ?? null;
-  const activeWorkspaceId = activeWorkspaceSelection?.workspaceId ?? null;
-  const activeWorkspace = useWorkspace(activeWorkspaceServerId, activeWorkspaceId);
-  const supportsWorkspaceMultiplicity = useHostFeature(
-    activeWorkspaceServerId,
+export function resolveOpenNewWorkspaceRoute(
+  sessionState: ReturnType<typeof useSessionStore.getState>,
+  serverId: string | null,
+  workspaceId: string | null,
+) {
+  if (!serverId) {
+    return buildNewWorkspaceRoute();
+  }
+
+  const activeWorkspace = selectWorkspace(sessionState, serverId, workspaceId);
+  const supportsWorkspaceMultiplicity = selectHostFeature(
+    sessionState,
+    serverId,
     "workspaceMultiplicity",
   );
   const canUseActiveWorkspaceContext = Boolean(
@@ -127,41 +111,41 @@ const SidebarNewWorkspaceRow = memo(function SidebarNewWorkspaceRow({
     (supportsWorkspaceMultiplicity || canCreateWorktreeForProjectKind(activeWorkspace.projectKind)),
   );
 
-  const handlePress = useCallback(() => {
+  return buildNewWorkspaceRoute(
+    activeWorkspace && canUseActiveWorkspaceContext
+      ? {
+          serverId,
+          sourceDirectory: activeWorkspace.projectRootPath,
+          projectId: activeWorkspace.projectId,
+        }
+      : { serverId },
+  );
+}
+
+/** Opens New workspace, in the active workspace's project when its host can make another one. */
+export function useOpenNewWorkspace(onBeforeNavigate?: () => void): () => void {
+  const activeWorkspaceSelection = useActiveWorkspaceSelection();
+  const activeWorkspaceServerId = activeWorkspaceSelection?.serverId ?? null;
+  const activeWorkspaceId = activeWorkspaceSelection?.workspaceId ?? null;
+
+  return useCallback(() => {
     onBeforeNavigate?.();
     router.push(
-      activeWorkspaceServerId
-        ? buildNewWorkspaceRoute(
-            activeWorkspace && canUseActiveWorkspaceContext
-              ? {
-                  serverId: activeWorkspaceServerId,
-                  sourceDirectory: activeWorkspace.projectRootPath,
-                  projectId: activeWorkspace.projectId,
-                }
-              : { serverId: activeWorkspaceServerId },
-          )
-        : buildNewWorkspaceRoute(),
+      resolveOpenNewWorkspaceRoute(
+        useSessionStore.getState(),
+        activeWorkspaceServerId,
+        activeWorkspaceId,
+      ),
     );
-  }, [activeWorkspace, activeWorkspaceServerId, canUseActiveWorkspaceContext, onBeforeNavigate]);
-
-  return (
-    <SidebarHeaderRow
-      icon={Plus}
-      label={t(builtinSidebarNavLabelKey("new-workspace"))}
-      onPress={handlePress}
-      testID="sidebar-global-new-workspace"
-      variant="compact"
-      shortcutKeys={shortcutKeys}
-    />
-  );
-});
+  }, [activeWorkspaceId, activeWorkspaceServerId, onBeforeNavigate]);
+}
 
 /**
  * One row opens one host's personal space, so several connected hosts never stack rows. The
  * host is the one pinned on this device; with more than one host, its badge names it and the
  * switch beside it picks another, which then stays pinned.
  */
-function SidebarPersonalRow({ onBeforeNavigate }: SidebarNavRowProps) {
+export function SidebarPersonalRow({ onBeforeNavigate }: SidebarNavRowProps) {
   const { t } = useTranslation();
   const toast = useToast();
   const hosts = useHosts();
@@ -334,6 +318,13 @@ function PersonalStatusIndicator({ bucket }: { bucket: SidebarStateBucket }) {
       </View>
     );
   }
+  if (bucket === "waiting") {
+    return (
+      <View style={styles.personalStatus} testID="sidebar-personal-status-waiting">
+        <StatusWaitingRing />
+      </View>
+    );
+  }
   const dotStyle = PERSONAL_STATUS_DOT_STYLE[bucket];
   if (!dotStyle) return null;
   return (
@@ -351,75 +342,8 @@ const PERSONAL_STATUS_DOT_STYLE: Record<
   failed: "dotFailed",
   attention: "dotAttention",
   running: null,
+  waiting: null,
   done: null,
-};
-
-function SidebarHistoryRow({ onBeforeNavigate }: SidebarNavRowProps) {
-  const { t } = useTranslation();
-  const pathname = usePathname();
-  const handlePress = useCallback(() => {
-    onBeforeNavigate?.();
-    router.push(buildSessionsRoute());
-  }, [onBeforeNavigate]);
-
-  return (
-    <SidebarHeaderRow
-      icon={History}
-      label={t(builtinSidebarNavLabelKey("history"))}
-      onPress={handlePress}
-      isActive={pathname.includes("/sessions")}
-      testID="sidebar-sessions"
-      variant="compact"
-    />
-  );
-}
-
-function SidebarSearchRow() {
-  const { t } = useTranslation();
-  const shortcutKeys = useShortcutKeys(builtinSidebarNavShortcutAction("search"));
-  const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
-  const handlePress = useCallback(() => {
-    setCommandCenterOpen(true);
-  }, [setCommandCenterOpen]);
-
-  return (
-    <SidebarHeaderRow
-      icon={Search}
-      label={t(builtinSidebarNavLabelKey("search"))}
-      onPress={handlePress}
-      testID="sidebar-search"
-      variant="compact"
-      shortcutKeys={shortcutKeys}
-    />
-  );
-}
-
-function SidebarSchedulesRow({ onBeforeNavigate }: SidebarNavRowProps) {
-  const { t } = useTranslation();
-  const pathname = usePathname();
-  const handlePress = useCallback(() => {
-    onBeforeNavigate?.();
-    router.push(buildSchedulesRoute());
-  }, [onBeforeNavigate]);
-
-  return (
-    <SidebarHeaderRow
-      icon={CalendarClock}
-      label={t(builtinSidebarNavLabelKey("schedules"))}
-      onPress={handlePress}
-      isActive={pathname.includes("/schedules")}
-      testID="sidebar-schedules"
-      variant="compact"
-    />
-  );
-}
-
-const BUILTIN_ROWS: Record<BuiltinSidebarNavId, ComponentType<SidebarNavRowProps>> = {
-  "new-workspace": SidebarNewWorkspaceRow,
-  personal: SidebarPersonalRow,
-  history: SidebarHistoryRow,
-  search: SidebarSearchRow,
-  schedules: SidebarSchedulesRow,
 };
 
 const styles = StyleSheet.create((theme) => ({
@@ -454,12 +378,4 @@ const styles = StyleSheet.create((theme) => ({
   dotNeedsInput: { backgroundColor: theme.colors.statusDotWarning },
   dotFailed: { backgroundColor: theme.colors.statusDotDanger },
   dotAttention: { backgroundColor: theme.colors.statusDotSuccess },
-  firstRow: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  firstRowItem: {
-    flex: 1,
-    minWidth: 0,
-  },
 }));

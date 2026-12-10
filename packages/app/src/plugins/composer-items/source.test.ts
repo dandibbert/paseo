@@ -74,6 +74,8 @@ function plugin(): InstalledPlugin {
     turnFooterItems: [],
     contextWindowItems: [],
     notificationOpenHandlers: [],
+    chatFooterItems: [],
+    changesMenuItems: [],
   };
 }
 

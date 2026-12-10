@@ -390,7 +390,10 @@ interface ToolCallBase {
   [key: string]: unknown;
   type: "tool_call";
   callId: string;
+  /** The provider's own name for the tool. */
   name: string;
+  /** Set when the call is to an MCP tool. */
+  mcp?: McpToolIdentity;
   detail: ToolCallDetail;
   metadata?: Record<string, unknown>;
 }
@@ -506,6 +509,7 @@ export type AgentStreamEvent =
       telemetry?: AgentTurnTelemetry;
       turnId?: string;
       metrics?: AgentMetric[];
+      nextTurnPending?: boolean;
     }
   | { type: "usage_updated"; provider: AgentProvider; usage: AgentUsage; turnId?: string }
   | {
@@ -528,7 +532,13 @@ export type AgentStreamEvent =
       diagnostic?: string;
       turnId?: string;
     }
-  | { type: "turn_canceled"; provider: AgentProvider; reason: string; turnId?: string }
+  | {
+      type: "turn_canceled";
+      provider: AgentProvider;
+      reason: string;
+      turnId?: string;
+      nextTurnPending?: boolean;
+    }
   | {
       type: "timeline";
       item: AgentTimelineItem;
@@ -576,6 +586,8 @@ export interface AgentPermissionRequest {
   id: string;
   provider: AgentProvider;
   name: string;
+  /** Set when the request is for an MCP tool. */
+  mcp?: McpToolIdentity;
   kind: AgentPermissionRequestKind;
   title?: string;
   description?: string;
@@ -618,14 +630,40 @@ export type JsonValue =
 
 export type ProviderOptions = Record<string, unknown>;
 
-export interface McpToolRef {
-  kind: "mcp";
+/**
+ * Which MCP server and tool a call goes to. Providers spell this differently in tool names, so each
+ * one reads it at its own edge. `server` is the name the server is configured under.
+ */
+export interface McpToolIdentity {
   server: string;
   tool: string;
 }
 
+export interface McpToolRef extends McpToolIdentity {
+  kind: "mcp";
+}
+
+/** A tool the provider reports without an MCP identity, by the provider's own name for it. */
+export interface NativeToolRef {
+  kind: "tool";
+  name: string;
+}
+
+export type ToolRef = McpToolRef | NativeToolRef;
+
+export type UnmatchedPermissionBehavior = "ask" | "deny";
+
+/**
+ * How the daemon answers the permission requests and questions an agent raises. It sits on top of
+ * the provider's mode: it only decides requests the provider sends to the daemon.
+ */
 export interface ToolPolicy {
-  preapproved: McpToolRef[];
+  /** Approved without asking anyone. */
+  preapproved: ToolRef[];
+  /** What happens to every other request. Defaults to "ask". */
+  unmatched?: UnmatchedPermissionBehavior;
+  /** What the agent is told when "deny" refuses a request. */
+  denyMessage?: string;
 }
 
 export interface AgentSessionConfig {

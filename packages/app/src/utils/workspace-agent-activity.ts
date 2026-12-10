@@ -1,11 +1,16 @@
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
-import { deriveAgentActivityBucket } from "./agent-activity";
+import { deriveSidebarStateBucket } from "./sidebar-agent-state";
 
 export interface WorkspaceAgentActivity {
   agentId: string;
   status: WorkspaceDescriptor["status"];
   enteredAt: Date | null;
+}
+
+function workspaceAgentStatus(agent: Agent): Agent["status"] {
+  if (agent.turn.phase !== "idle") return "running";
+  return agent.status === "running" ? "idle" : agent.status;
 }
 
 export function buildWorkspaceAgentActivityIndex(
@@ -33,10 +38,10 @@ export function buildWorkspaceAgentActivityIndex(
     }
     latestActivityAtByWorkspaceId.set(agent.workspaceId, enteredAt);
 
-    const status = deriveAgentActivityBucket({
-      status: agent.status,
-      turn: agent.turn,
+    const status = deriveSidebarStateBucket({
+      status: workspaceAgentStatus(agent),
       backgroundWork: agent.backgroundWork,
+      waitingOn: agent.waitingOn,
       pendingPermissionCount: agent.pendingPermissions.length,
       requiresAttention: agent.requiresAttention,
       attentionReason: agent.attentionReason,

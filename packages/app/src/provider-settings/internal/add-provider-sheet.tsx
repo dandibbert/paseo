@@ -1,9 +1,8 @@
 import PackagePlus from "lucide-react-native/icons/package-plus";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
 import { SvgXml } from "react-native-svg";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { withUnistyles } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { rankProviderCatalog } from "@/components/provider-catalog-search";
 import { SettingsCard, SettingsRow } from "@/components/settings";
@@ -14,7 +13,6 @@ import {
 } from "@/hooks/use-acp-provider-catalog";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostFeature } from "@/runtime/host-features";
-import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { AntigravityAccountForm } from "./antigravity-account";
 import { useProviderConfigActions } from "./provider-config";
@@ -138,9 +136,7 @@ export function AddProviderSheet({
       ) : null}
       <SettingsCard>
         {available.length === 0 ? (
-          <View style={settingsStyles.row}>
-            <Text style={styles.empty}>{t("providerCatalog.noProviders")}</Text>
-          </View>
+          <SettingsRow hint={t("providerCatalog.noProviders")} />
         ) : (
           available.map((entry) => (
             <CatalogRow
@@ -204,10 +200,3 @@ function CatalogRow({
     </SettingsRow>
   );
 }
-
-const styles = StyleSheet.create((theme) => ({
-  empty: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.base,
-  },
-}));

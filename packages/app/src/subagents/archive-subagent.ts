@@ -1,7 +1,7 @@
-import { isAgentRunning } from "@getpaseo/protocol/agent-state-bucket";
+import { isAgentBusy } from "@getpaseo/protocol/agent-state-bucket";
 import { i18n } from "@/i18n/i18next";
 import type { Agent } from "@/stores/session-store";
-import { isAgentWorking } from "@/utils/agent-activity";
+import { settleAgentLifecycle } from "@/utils/agent-activity";
 import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
 
 export interface ResolveArchiveSubagentDialogInput {
@@ -9,6 +9,7 @@ export interface ResolveArchiveSubagentDialogInput {
   status: Agent["status"] | null | undefined;
   turn?: Agent["turn"] | null | undefined;
   backgroundWork?: Agent["backgroundWork"];
+  waitingOn?: Agent["waitingOn"];
 }
 
 function resolveSubagentLabel(title: Agent["title"] | null | undefined): string | null {
@@ -30,17 +31,15 @@ export function resolveArchiveSubagentDialog(
 ): ConfirmDialogInput {
   const subagentLabel =
     resolveSubagentLabel(input.title) ?? i18n.t("subagents.dialogs.thisSubagentLower");
-  const isRunning =
+  const resolvedStatus =
     input.status && input.turn
-      ? isAgentWorking({
-          status: input.status,
-          turn: input.turn,
-          backgroundWork:
-            input.backgroundWork?.runningCount !== undefined
-              ? { count: input.backgroundWork.runningCount }
-              : input.backgroundWork,
-        })
-      : isAgentRunning(input);
+      ? settleAgentLifecycle(input.status, input.turn.phase !== "idle")
+      : input.status;
+  const isRunning = isAgentBusy({
+    status: resolvedStatus,
+    backgroundWork: input.backgroundWork,
+    waitingOn: input.waitingOn,
+  });
 
   let message = i18n.t("subagents.dialogs.archiveMessage", { label: subagentLabel });
   if (isRunning) {
@@ -83,6 +82,7 @@ export async function requestArchiveSubagent(
       status: subagent?.status,
       turn: subagent?.turn,
       backgroundWork: subagent?.backgroundWork,
+      waitingOn: subagent?.waitingOn,
     }),
   );
   if (!confirmed) {

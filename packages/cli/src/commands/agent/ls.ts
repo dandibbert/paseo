@@ -31,7 +31,7 @@ export function addLsOptions(cmd: Command): Command {
 /** Agent list item for structured output and table display. */
 export interface AgentListItem extends Pick<
   AgentSnapshotPayload,
-  "createdAt" | "updatedAt" | "lastUserMessageAt" | "archivedAt" | "backgroundWork"
+  "createdAt" | "updatedAt" | "lastUserMessageAt" | "archivedAt" | "backgroundWork" | "waitingOn"
 > {
   id: string;
   shortId: string;
@@ -108,6 +108,7 @@ function toListItem(agent: AgentSnapshotPayload): AgentListItem {
     lastUserMessageAt: agent.lastUserMessageAt,
     archivedAt: agent.archivedAt,
     backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
     background: agent.background === true,
     labels: agent.labels,
     workspaceId: agent.workspaceId ?? null,
