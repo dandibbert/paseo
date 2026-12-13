@@ -118,7 +118,6 @@ function makePlugin(
     notificationOpenHandlers: [],
     turnFooterItems: [],
     contextWindowItems: [],
-    changesMenuItems: [],
     ...overrides,
   };
 }

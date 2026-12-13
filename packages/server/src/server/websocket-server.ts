@@ -163,7 +163,6 @@ import {
 import { createGitHubService } from "../services/github-service.js";
 import type { ForgeService } from "../services/forge-service.js";
 import {
-  classifyRequestPeer,
   extractHttpBearerToken,
   extractWsBearerProtocol,
   extractWsBearerToken,
@@ -325,6 +324,7 @@ function createFallbackWorkspaceGitSnapshot(cwd: string): WorkspaceGitRuntimeSna
       isGit: false,
       repoRoot: null,
       mainRepoRoot: null,
+      worktreeRelativeCwd: null,
       currentBranch: null,
       remoteUrl: null,
       isPaseoOwnedWorktree: false,
@@ -753,7 +753,6 @@ function initPushNotifications(
 
 export class VoiceAssistantWebSocketServer {
   private readonly logger: pino.Logger;
-  private readonly httpServer: HTTPServer;
   private readonly wss: WebSocketServer;
   private readonly hostLinks = new Map<WebSocketLike, DaemonLinkEndpoint>();
   private readonly networkTunnel = new NetworkTunnelService();
@@ -932,7 +931,6 @@ export class VoiceAssistantWebSocketServer {
     userCommandBroker?: UserCommandBroker,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
-    this.httpServer = server;
     this.workspaceSetupRuntime = workspaceSetupRuntime;
     this.workspaceArchiveOperations = resolveWorkspaceArchiveOperations(workspaceArchiveOperations);
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
@@ -1901,12 +1899,7 @@ export class VoiceAssistantWebSocketServer {
     }
 
     const requestMetadata = extractSocketRequestMetadata(request);
-    const identity = createWebSocketConnectionIdentity({
-      request,
-      requestMetadata,
-      metadata,
-      httpServer: this.httpServer,
-    });
+    const identity = createWebSocketConnectionIdentity(requestMetadata, metadata);
     if (requestMetadata.localEndpoint)
       this.socketLocalEndpoints.set(ws, requestMetadata.localEndpoint);
     this.socketIdentities.set(ws, identity);
@@ -2191,7 +2184,7 @@ export class VoiceAssistantWebSocketServer {
           ? {
               finalTimeoutMs: this.dictation?.finalTimeoutMs,
               stt: () => this.speech?.resolveDictationStt() ?? null,
-              sttLanguage: this.speech?.resolveDictationSttLanguage() ?? "en",
+              sttLanguage: this.speech?.resolveDictationSttLanguage(),
               getSpeechReadiness: () => this.speech!.getReadiness(),
             }
           : undefined,
@@ -2409,13 +2402,6 @@ export class VoiceAssistantWebSocketServer {
     });
   }
 
-  private isLocalAdmissionTransport(identity: WebSocketConnectionIdentity): boolean {
-    return (
-      identity.transport === "direct" &&
-      (identity.peer === "loopback" || identity.peer === "local_ipc")
-    );
-  }
-
   private async admitPendingHello(
     ws: WebSocketLike,
     message: WSHelloMessage,
@@ -2424,12 +2410,10 @@ export class VoiceAssistantWebSocketServer {
     if (pending.admission) return true;
     try {
       const versionBefore = this.passwordStore.getVersion();
-      const passwordHash = this.passwordStore.getPasswordHash();
       const resolved = await resolveSessionAdmission({
         credential: message.auth,
-        passwordHash,
+        passwordHash: this.passwordStore.getPasswordHash(),
         localCredential: this.credentialSource?.localCredential?.() ?? null,
-        allowLocalCredential: this.isLocalAdmissionTransport(pending.identity),
         verifyPassword: (candidate) => this.passwordStore.verify(candidate),
       });
       if (this.pendingConnections.get(ws) !== pending) return false;
@@ -2440,7 +2424,7 @@ export class VoiceAssistantWebSocketServer {
         } else {
           await this.rejectHello(ws, message, {
             reason: resolved.rejection,
-            accepts: passwordHash ? ["password"] : [],
+            accepts: ["password"],
           });
         }
         return false;
@@ -4304,20 +4288,14 @@ interface SocketRequestMetadata {
   remoteAddress?: string;
 }
 
-function createWebSocketConnectionIdentity(input: {
-  request: unknown;
-  requestMetadata: SocketRequestMetadata;
-  metadata: ExternalSocketMetadata | undefined;
-  httpServer: HTTPServer;
-}): WebSocketConnectionIdentity {
-  const { request, requestMetadata, metadata, httpServer } = input;
+function createWebSocketConnectionIdentity(
+  requestMetadata: SocketRequestMetadata,
+  metadata: ExternalSocketMetadata | undefined,
+): WebSocketConnectionIdentity {
   return {
     connectionId: `conn_${randomUUID().replaceAll("-", "")}`,
     transport: metadata?.transport ?? "direct",
-    peer:
-      metadata !== undefined
-        ? "external"
-        : classifyRequestPeer({ request, fallbackServer: httpServer }),
+    peer: resolveConnectionPeer(requestMetadata, metadata),
     browserOrigin: requestMetadata.origin !== undefined,
     ...(requestMetadata.host ? { host: requestMetadata.host } : {}),
     ...(requestMetadata.origin ? { origin: requestMetadata.origin } : {}),
@@ -4390,6 +4368,22 @@ function toConnectionLogFields(identity: WebSocketConnectionIdentity): Record<st
   };
 }
 
+function resolveConnectionPeer(
+  requestMetadata: SocketRequestMetadata,
+  metadata: ExternalSocketMetadata | undefined,
+): WebSocketConnectionIdentity["peer"] {
+  if (metadata !== undefined) return "external";
+  if (!requestMetadata.remoteAddress) return "local_ipc";
+  return isLoopbackAddress(requestMetadata.remoteAddress) ? "loopback" : "external";
+}
+
+function isLoopbackAddress(address: string): boolean {
+  const normalized = address.toLowerCase();
+  if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") return true;
+  const ipv4 = normalized.startsWith("::ffff:") ? normalized.slice("::ffff:".length) : normalized;
+  return ipv4.startsWith("127.");
+}
+
 function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
   if (!request || typeof request !== "object") {
     return {};
@@ -4401,6 +4395,7 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
       origin?: unknown;
       "user-agent"?: unknown;
     };
+    url?: unknown;
     socket?: {
       remoteAddress?: unknown;
       localAddress?: unknown;

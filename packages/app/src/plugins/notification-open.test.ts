@@ -104,7 +104,6 @@ function makeInstalledPlugin(input: {
     contextWindowItems: [],
     chatFooterItems: [],
     notificationOpenHandlers: input.handlers ?? [],
-    changesMenuItems: [],
   };
 }
 

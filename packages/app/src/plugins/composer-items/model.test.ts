@@ -65,7 +65,6 @@ function installed(): InstalledPlugin {
     contextWindowItems: [],
     notificationOpenHandlers: [],
     chatFooterItems: [],
-    changesMenuItems: [],
   };
 }
 

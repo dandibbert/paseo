@@ -77,7 +77,6 @@ function makePlugin(serverId: string): InstalledPlugin {
     turnFooterItems: [],
     contextWindowItems: [],
     notificationOpenHandlers: [],
-    changesMenuItems: [],
   };
 }
 

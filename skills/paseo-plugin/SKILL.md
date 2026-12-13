@@ -53,7 +53,6 @@ Register these on `client` in `index.client.tsx`. Each returns a remover. `addHe
 | `addAction`, `addKeybinding`                    | A named action the user can run with a key, rebind in Settings > Shortcuts, and find in the Command Center                   | Reference > Actions and keyboard shortcuts   | `shortcuts`                         |
 | `addSlashCommand`                               | A `/name args` command that runs plugin code and sends nothing to the agent                                                  | Reference > Slash commands                   | `translations`                      |
 | `addHeaderButton`                               | An action, menu, or popover in the workspace header                                                                          | Reference > Header buttons                   | `buttons`                           |
-| `addChangesMenuItem`                            | A conditional action in the Changes pane options menu, receiving the active diff comparison                                  | Reference > Changes menu items               |                                     |
 | `addComposerPillItem`                           | Declarative pills above the composer of visible agent tabs, drawn with `ComposerPill`                                        | Reference > Composer pills                   |                                     |
 | `addComposerPill`                               | An imperative button above the composer of one agent, beside Tasks and Subagents                                             | Reference > Composer pills                   | `local-plugin`                      |
 | `addComposerItem`                               | Composer controls that change the prompt, model, mode, provider options, or agent metadata through `useComposer()`           | Reference > Composer items                   | `composer-controls`                 |
@@ -180,9 +179,9 @@ Client code runs on desktop, in browsers, and on iOS and Android. A component th
 - Use React Native primitives: `View`, `Text`, `Pressable`, `ScrollView`, and `TextInput`.
 - Do not use HTML elements, `className`, CSS strings, `onClick`, or DOM globals.
 - Do not add `"DOM"` to `tsconfig.json` or write `/// <reference lib="dom" />`. Put DOM code only in `client/web.ts`, gate each export on `Platform.OS === "web"`, and give native a fallback or a no-op.
-- Take every color from `theme.colors`. Text without a color is black and cannot be read in dark themes. Use `foreground` for text, `foregroundMuted` for labels, and `surface0` for the root view.
+- Take every color from `theme.colors` and scale typography from `theme.fontSize` (`sm`, `base`, `lg`, `xl`, `"2xl"`, `"3xl"`, `"4xl"`, `content`, `code`) with numeric fallbacks such as `theme.fontSize?.base ?? 14` for older apps. Text without a color is black and cannot be read in dark themes. Use `foreground` for text, `foregroundMuted` for labels, and `surface0` for the root view.
 - Use `layout.compact` for padding and stacking. It is true on phones and narrow windows.
-- Set `icon` fields to a [Lucide](https://lucide.dev/icons/) name, an inline `{ svg }`, or a component. Do not import `lucide-react-native` or `react-native-svg`.
+- Set `icon` fields to a [Lucide](https://lucide.dev/icons/) name, an inline `{ svg }`, or a component. Use `<ProviderIcon />` and `<ProjectIcon />` from `@getpaseo/plugin/client/ui` for host provider or project icons. Do not import `lucide-react-native` or `react-native-svg`.
 
 Before you report a plugin done, run this audit on `client/`. A hit outside `client/web.ts` is a bug.
 
@@ -225,7 +224,10 @@ function Overview({ theme, layout, workspaceId, tab }: PluginWorkspacePanelProps
         padding: layout.compact ? 16 : 24,
         backgroundColor: theme.colors.surface0,
       },
-      title: { color: theme.colors.foreground, fontSize: layout.compact ? 20 : 24 },
+      title: {
+        color: theme.colors.foreground,
+        fontSize: theme.fontSize?.xl ?? (layout.compact ? 20 : 24),
+      },
     }),
     [theme, layout.compact],
   );
@@ -471,27 +473,6 @@ export default function contribute(client: PluginClientContext) {
     stopFooter();
     stopScreen();
   };
-}
-```
-
-### Add a Changes menu item
-
-`addChangesMenuItem` appends an item behind a separator in the Changes pane options menu on the plugin's host. `when` and `onPress` receive `{ workspaceId, cwd, comparison }`.
-
-```ts
-// index.client.tsx
-import type { PluginClientContext } from "@getpaseo/plugin/client";
-
-export default function contribute(client: PluginClientContext) {
-  return client.addChangesMenuItem({
-    id: "open-diff-review",
-    title: "Open diff review",
-    icon: "GitCompare",
-    when: ({ comparison }) => comparison.head.kind === "worktree",
-    onPress({ workspaceId, cwd, comparison }) {
-      void [workspaceId, cwd, comparison.mode];
-    },
-  });
 }
 ```
 

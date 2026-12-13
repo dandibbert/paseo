@@ -74,7 +74,6 @@ function installation(
     contextWindowItems: [],
     notificationOpenHandlers: [],
     chatFooterItems: [],
-    changesMenuItems: [],
   };
 }
 

@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useEffect, memo, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import type { GestureResponderEvent } from "react-native";
@@ -32,7 +32,11 @@ import {
   PENDING_MARKDOWN_LINK,
 } from "./streaming";
 import { MarkdownStreamingContext } from "./streaming-context";
-import { useMarkdownSource, type MarkdownImageContext } from "./images";
+import {
+  retainEphemeralMarkdownOccurrence,
+  useMarkdownSource,
+  type MarkdownImageContext,
+} from "./images";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
 
 import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
@@ -128,7 +132,13 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
   // Head and tail are one message: an image keeps its acquisition when its block moves into the head.
   const ownOccurrence = useId();
   const occurrenceContext = useMarkdownOccurrenceContext();
-  const imageOccurrence = props.occurrenceKey ?? occurrenceContext.occurrenceKey ?? ownOccurrence;
+  const stableOccurrence = props.occurrenceKey ?? occurrenceContext.occurrenceKey;
+  const isEphemeral = stableOccurrence === undefined || occurrenceContext.ephemeral === true;
+  const imageOccurrence = stableOccurrence ?? ownOccurrence;
+  useEffect(
+    () => (isEphemeral ? retainEphemeralMarkdownOccurrence(imageOccurrence) : undefined),
+    [imageOccurrence, isEphemeral],
+  );
   const Part = props.agentCommands ? CommandMarkdownPart : MarkdownPart;
   const { head, tail } = props.streaming ? split(props.text) : { head: [], tail: "" };
   // Without a head, the whole message is the first part.
@@ -155,6 +165,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
             text={part.text}
             streaming={part.streaming}
             imageOccurrence={imageOccurrence}
+            ephemeralOccurrence={isEphemeral}
           />
         );
       })}
@@ -166,6 +177,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
           streaming
           preStabilized
           imageOccurrence={imageOccurrence}
+          ephemeralOccurrence={isEphemeral}
         />
       ) : null}
     </MarkdownBlockStack>
@@ -176,6 +188,7 @@ interface MarkdownPartProps extends MarkdownRendererProps {
   preStabilized?: boolean;
   /** Identity of the message's image acquisitions, shared by its parts. */
   imageOccurrence: string;
+  ephemeralOccurrence?: boolean;
 }
 
 const CommandMarkdownPart = memo(function CommandMarkdownPart(props: MarkdownPartProps) {
@@ -232,8 +245,10 @@ function resolveHostImageContext(
     !imageContext.serverId || imageContext.serverId === environment.serverId;
   const client =
     imageContext.client ??
-    (environmentMatchesHost && environment.client?.readFile
-      ? { readFile: environment.client.readFile.bind(environment.client) }
+    (environmentMatchesHost && environment.client?.readFileConditional
+      ? {
+          readFileConditional: environment.client.readFileConditional.bind(environment.client),
+        }
       : undefined);
   return {
     workspaceRoot: environmentMatchesHost ? environment.workspaceRoot : undefined,
@@ -257,6 +272,7 @@ const MarkdownPart = memo(function MarkdownPart({
   commandHints = null,
   occurrenceKey: _occurrenceKey,
   imageOccurrence,
+  ephemeralOccurrence,
   ...imageContext
 }: MarkdownPartProps & { commandHints?: CommandHints | null }) {
   const httpsOnly = destinations === "https";
@@ -278,6 +294,7 @@ const MarkdownPart = memo(function MarkdownPart({
       destinations,
     },
     imageOccurrence,
+    ephemeralOccurrence ? { ephemeral: true } : undefined,
   );
   const { t } = useTranslation();
   const toast = useOptionalToast();

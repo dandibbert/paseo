@@ -78,7 +78,6 @@ function installation(invoked: string[]): InstalledPlugin {
     contextWindowItems: [],
     notificationOpenHandlers: [],
     chatFooterItems: [],
-    changesMenuItems: [],
   };
 }
 

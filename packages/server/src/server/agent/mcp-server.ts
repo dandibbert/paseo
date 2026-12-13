@@ -45,6 +45,20 @@ const CORE_TOOLS = new Set([
 const SEARCH = "paseo_tool_search";
 const CALL = "paseo_tool_call";
 
+function createProgressNotifier(context?: McpToolContext): (() => void) | undefined {
+  const progressToken = context?.mcpReq?._meta?.progressToken;
+  if (progressToken === undefined) {
+    return undefined;
+  }
+  let progress = 0;
+  return () => {
+    progress += 1;
+    void context!.mcpReq
+      .notify({ method: "notifications/progress", params: { progressToken, progress } })
+      .catch(() => {});
+  };
+}
+
 function addDeferredTools(server: McpServer, catalog: PaseoToolCatalog): void {
   const deferred = [...catalog.tools.values()].filter((tool) => !CORE_TOOLS.has(tool.name));
   const names = new Set(deferred.map((tool) => tool.name));
@@ -91,7 +105,10 @@ function addDeferredTools(server: McpServer, catalog: PaseoToolCatalog): void {
         });
       }
       return toMcpToolResult(
-        await catalog.executeTool(name, args, { signal: context?.mcpReq?.signal }),
+        await catalog.executeTool(name, args, {
+          signal: context?.mcpReq?.signal,
+          notifyProgress: createProgressNotifier(context),
+        }),
       );
     },
   );
@@ -124,7 +141,10 @@ export async function createAgentMcpServer(
       },
       async (args: unknown, context?: McpToolContext) =>
         toMcpToolResult(
-          await catalog.executeTool(tool.name, args, { signal: context?.mcpReq?.signal }),
+          await catalog.executeTool(tool.name, args, {
+            signal: context?.mcpReq?.signal,
+            notifyProgress: createProgressNotifier(context),
+          }),
         ),
     );
   }

@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
-import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
@@ -13,7 +12,7 @@ async function closeMenuSheet(page: Page): Promise<void> {
   await expect(backdrop).not.toBeVisible({ timeout: 10_000 });
 }
 
-test("project and workspace kebabs open action sheets on compact layouts", async ({
+test("display preferences and workspace kebabs open action sheets on compact layouts", async ({
   page,
 }, testInfo) => {
   const seeded = await seedWorkspace({ repoPrefix: "sidebar-mobile-menu-sheet-" });
@@ -38,16 +37,6 @@ test("project and workspace kebabs open action sheets on compact layouts", async
     await expect(page.getByText("Work information", { exact: true })).toBeVisible();
     await page.getByTestId("sidebar-row-item-directory").click();
     await page.screenshot({ path: testInfo.outputPath("sidebar-information-mobile.png") });
-    await closeMenuSheet(page);
-
-    await page
-      .getByTestId(`sidebar-project-kebab-${projectEquivalenceViewKey(seeded.projectKey)}`)
-      .click();
-
-    await expect(page.getByRole("button", { name: "Bottom sheet backdrop" }).first()).toBeVisible({
-      timeout: 10_000,
-    });
-    await expect(page.getByText("Project actions", { exact: true })).toBeVisible();
     await closeMenuSheet(page);
 
     const workspaceRow = page.getByTestId(

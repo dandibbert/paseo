@@ -1605,7 +1605,7 @@ describe("plugin chat footer item SDK boundary", () => {
   });
 });
 
-describe("sidebarView controller and changes menu item SDK boundary", () => {
+describe("sidebarView controller SDK boundary", () => {
   it("types scoped client.sidebarView controller methods and cleanup", () => {
     expect(
       typeErrors(`
@@ -1634,77 +1634,93 @@ describe("sidebarView controller and changes menu item SDK boundary", () => {
     `),
     ).toEqual([]);
   });
+});
 
-  it("types addChangesMenuItem with comparison endpoints, icon, when, and onPress", () => {
+describe("theme fontSize SDK boundary", () => {
+  it("exposes PluginFontSizes and optional theme.fontSize matching PluginTheme", () => {
     expect(
       typeErrors(`
-      import {
-        defineTranslations,
-        type PluginChangesComparison,
-        type PluginChangesEndpoint,
-        type PluginChangesMenuContext,
-        type PluginChangesMenuItemContribution,
-        type PluginClientContext,
-        type PluginText,
-      } from "@getpaseo/plugin/client";
+      import type { PluginFontSizes, PluginTheme } from "@getpaseo/plugin";
+      import type { PluginClientContext, PluginScreenProps, PluginSidebarViewProps } from "@getpaseo/plugin/client";
 
-      const messages = defineTranslations({ resources: { en: { title: "Review diff" } } });
+      function readSizes(theme: PluginTheme): number {
+        const fontSize: PluginFontSizes | undefined = theme.fontSize;
+        if (!fontSize) return 14;
+        const sum =
+          fontSize.sm +
+          fontSize.base +
+          fontSize.lg +
+          fontSize.xl +
+          fontSize["2xl"] +
+          fontSize["3xl"] +
+          fontSize["4xl"] +
+          fontSize.content +
+          fontSize.code;
+        // @ts-expect-error fontSize tokens are readonly
+        fontSize.base = 20;
+        // @ts-expect-error xs is not part of PluginFontSizes
+        void fontSize.xs;
+        return sum;
+      }
+
+      function Screen({ theme }: PluginScreenProps) {
+        void readSizes(theme);
+        return null;
+      }
+
+      function Sidebar({ theme }: PluginSidebarViewProps) {
+        void readSizes(theme);
+        return null;
+      }
 
       export default function contribute(client: PluginClientContext) {
-        const baseRev: PluginChangesEndpoint = { kind: "rev", rev: "origin/main" };
-        const emptyBase: PluginChangesEndpoint = { kind: "empty" };
-        const worktreeHead: PluginChangesEndpoint = { kind: "worktree" };
-        void [baseRev, emptyBase, worktreeHead];
-
-        const comparison: PluginChangesComparison = {
-          mode: "all",
-          base: { kind: "rev", rev: "origin/main" },
-          head: { kind: "worktree" },
-          mergeBase: true,
-        };
-        void comparison;
-
-        const item: PluginChangesMenuItemContribution = {
-          id: "open-review",
-          title: "Open review",
-          icon: "GitCompare",
-          when: (ctx: PluginChangesMenuContext) => {
-            const ws: string = ctx.workspaceId;
-            const cwd: string = ctx.cwd;
-            const mergeBase: boolean = ctx.comparison.mergeBase;
-            if (ctx.comparison.base.kind === "rev") {
-              void ctx.comparison.base.rev;
-            }
-            if (ctx.comparison.head.kind === "worktree") {
-              void ctx.comparison.head.kind;
-            }
-            // @ts-expect-error base cannot be worktree
-            ctx.comparison.base.kind === "worktree";
-            // @ts-expect-error head cannot be empty
-            ctx.comparison.head.kind === "empty";
-            // @ts-expect-error context fields are readonly
-            ctx.workspaceId = "other";
-            return Boolean(ws && cwd && !mergeBase);
-          },
-          async onPress(ctx) {
-            void ctx.comparison.mode;
-          },
-        };
-        const translated: PluginChangesMenuItemContribution<PluginText> = {
-          id: "translated-review",
-          title: messages.message("title"),
-          icon: { svg: '<svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>' },
-          onPress() {},
-        };
-        const removeFirst = client.addChangesMenuItem(item);
-        const removeSecond = client.addChangesMenuItem(translated);
-        // @ts-expect-error icon must be serializable (Lucide name or { svg }), not a component
-        client.addChangesMenuItem({ id: "bad-icon", title: "Bad", icon: () => null, onPress() {} });
-        return () => {
-          removeFirst();
-          removeSecond();
-        };
+        client.addScreen({ id: "main", title: "Main", Component: Screen });
+        client.addSidebarView({ id: "view", title: "View", Component: Sidebar });
+        return () => {};
       }
+    `),
+    ).toEqual([]);
+  });
+});
+
+describe("project icon SDK boundary", () => {
+  it("exposes ProjectIcon and ProjectIconProps from client UI", () => {
+    expect(
+      typeErrors(`
+      import type { PluginClientContext, PluginSidebarViewProps, ProjectRef } from "@getpaseo/plugin/client";
+      import { ProjectIcon, type ProjectIconProps } from "@getpaseo/plugin/client/ui";
+
+      function Sidebar({ navigation }: PluginSidebarViewProps) {
+        const project: ProjectRef = {
+          kind: "project",
+          key: '["host-a","proj-1"]',
+          hostId: "host-a",
+          id: "proj-1",
+        };
+        const fullProps: ProjectIconProps = {
+          project,
+          size: 20,
+          displayName: "Demo",
+          testID: "demo-project-icon",
+        };
+        return (
+          <>
+            <ProjectIcon project={project} />
+            <ProjectIcon {...fullProps} />
+            {/* @ts-expect-error project is required */}
+            <ProjectIcon size={16} />
+            {/* @ts-expect-error project must be a ProjectRef */}
+            <ProjectIcon project="proj-1" />
+          </>
+        );
+      }
+
+      export default function contribute(client: PluginClientContext) {
+        void navigationRefCheck;
+        client.addSidebarView({ id: "projects", title: "Projects", Component: Sidebar });
+        return () => {};
+      }
+      function navigationRefCheck() {}
     `),
     ).toEqual([]);
   });

@@ -24,6 +24,11 @@ import { isWeb } from "@/constants/platform";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { ScrollableCodeSurface } from "@/components/ui/scrollable-code-surface";
+import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
+import {
+  MarkdownOccurrenceContext,
+  useMarkdownOccurrenceContext,
+} from "@/components/markdown/occurrence-context";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import {
   areQuestionsAnswered,
@@ -282,7 +287,7 @@ function QuestionNav({
     >
       {questions.map((question, qIndex) => (
         <QuestionNavButton
-          key={question.header}
+          key={question.question}
           index={qIndex}
           total={questions.length}
           header={question.header}
@@ -499,6 +504,24 @@ export function QuestionFormCard({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
+  const outerOccurrence = useMarkdownOccurrenceContext();
+  const occurrenceContext = useMemo(
+    () => ({
+      occurrenceKey:
+        outerOccurrence.occurrenceKey ??
+        createAssistantImageOccurrenceKey({
+          agentId: permission.agentId,
+          itemId: `question:${permission.request.id}`,
+        }),
+      itemTimestampMs: outerOccurrence.itemTimestampMs,
+    }),
+    [
+      outerOccurrence.itemTimestampMs,
+      outerOccurrence.occurrenceKey,
+      permission.agentId,
+      permission.request.id,
+    ],
+  );
   const questions = useMemo(
     () => parseQuestionFormQuestions(permission.request.input),
     [permission.request.input],
@@ -750,105 +773,107 @@ export function QuestionFormCard({
   const showTextInput = questionShowsTextInput(questions[resolvedActiveQuestionIndex]);
 
   return (
-    <View style={containerStyle} testID="question-form-card">
-      <QuestionNav
-        questions={questions}
-        activeIndex={resolvedActiveQuestionIndex}
-        isAnswered={navIsAnswered}
-        isResponding={isResponding}
-        onSelect={handleSelectQuestion}
-      />
-      <View style={styles.questionHeader}>
-        <View testID="question-form-current-question" style={styles.questionText}>
-          <MarkdownRenderer text={questions[resolvedActiveQuestionIndex].question} compact />
+    <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
+      <View style={containerStyle} testID="question-form-card">
+        <QuestionNav
+          questions={questions}
+          activeIndex={resolvedActiveQuestionIndex}
+          isAnswered={navIsAnswered}
+          isResponding={isResponding}
+          onSelect={handleSelectQuestion}
+        />
+        <View style={styles.questionHeader}>
+          <View testID="question-form-current-question" style={styles.questionText}>
+            <MarkdownRenderer text={questions[resolvedActiveQuestionIndex].question} compact />
+          </View>
         </View>
-      </View>
 
-      {activeQuestion ? (
-        <View key={activeQuestion.question} style={styles.questionBlock}>
-          {activeQuestion.options.length > 0 ? (
-            <View style={styles.optionsWrap} {...optionsGroupAccessibility}>
-              {activeQuestion.options.map((opt, optIndex) => (
-                <QuestionOptionRow
-                  key={opt.label}
-                  qIndex={resolvedActiveQuestionIndex}
-                  optIndex={optIndex}
-                  option={opt}
-                  isSelected={selected.has(optIndex)}
-                  multiSelect={activeQuestion.multiSelect}
-                  isResponding={isResponding}
-                  onToggle={toggleOption}
-                />
-              ))}
-            </View>
-          ) : null}
-          {showTextInput ? (
-            <QuestionOtherInput
-              qIndex={resolvedActiveQuestionIndex}
-              inputRef={otherInputRef}
-              accessibilityLabel={activeQuestion.question}
-              value={otherText}
-              placeholder={getQuestionInputPlaceholder({
-                question: activeQuestion,
-                answerPlaceholder: t("message.question.answerPlaceholder"),
-                otherPlaceholder: t("message.question.otherPlaceholder"),
-              })}
-              isResponding={isResponding}
-              onChange={setOtherText}
-              onSubmit={handlePrimaryAction}
+        {activeQuestion ? (
+          <View key={activeQuestion.question} style={styles.questionBlock}>
+            {activeQuestion.options.length > 0 ? (
+              <View style={styles.optionsWrap} {...optionsGroupAccessibility}>
+                {activeQuestion.options.map((opt, optIndex) => (
+                  <QuestionOptionRow
+                    key={opt.label}
+                    qIndex={resolvedActiveQuestionIndex}
+                    optIndex={optIndex}
+                    option={opt}
+                    isSelected={selected.has(optIndex)}
+                    multiSelect={activeQuestion.multiSelect}
+                    isResponding={isResponding}
+                    onToggle={toggleOption}
+                  />
+                ))}
+              </View>
+            ) : null}
+            {showTextInput ? (
+              <QuestionOtherInput
+                qIndex={resolvedActiveQuestionIndex}
+                inputRef={otherInputRef}
+                accessibilityLabel={activeQuestion.question}
+                value={otherText}
+                placeholder={getQuestionInputPlaceholder({
+                  question: activeQuestion,
+                  answerPlaceholder: t("message.question.answerPlaceholder"),
+                  otherPlaceholder: t("message.question.otherPlaceholder"),
+                })}
+                isResponding={isResponding}
+                onChange={setOtherText}
+                onSubmit={handlePrimaryAction}
+              />
+            ) : null}
+            <QuestionAttachments
+              enabled={canAttach}
+              files={filesByQuestion[resolvedActiveQuestionIndex]}
+              error={attachmentError}
+              disabled={attachmentsDisabled}
+              onAttach={handleAttach}
+              onRemove={handleRemoveFile}
             />
-          ) : null}
-          <QuestionAttachments
-            enabled={canAttach}
-            files={filesByQuestion[resolvedActiveQuestionIndex]}
-            error={attachmentError}
-            disabled={attachmentsDisabled}
-            onAttach={handleAttach}
-            onRemove={handleRemoveFile}
-          />
+          </View>
+        ) : null}
+
+        {responseError ? <Alert variant="error" description={responseError} size="sm" /> : null}
+
+        <View style={actionsContainerStyle}>
+          <Pressable
+            style={dismissButtonStyle}
+            onPress={handleDeny}
+            disabled={isResponding}
+            accessibilityRole="button"
+            accessibilityLabel={dismissLabel}
+            testID="question-form-dismiss"
+          >
+            {pendingAction === "dismiss" ? (
+              <LoadingSpinner size="small" color={theme.colors.foregroundMuted} />
+            ) : (
+              <View style={styles.actionContent}>
+                <X size={14} color={theme.colors.foregroundMuted} />
+                <Text style={dismissActionTextStyle}>{dismissLabel}</Text>
+              </View>
+            )}
+          </Pressable>
+
+          <Pressable
+            style={submitButtonStyle}
+            onPress={handlePrimaryAction}
+            disabled={primaryDisabled}
+            accessibilityRole="button"
+            accessibilityLabel={primaryActionLabel}
+            testID="question-form-primary-action"
+          >
+            {pendingAction === "submit" ? (
+              <LoadingSpinner size="small" color={theme.colors.accentForeground} />
+            ) : (
+              <View style={styles.actionContent}>
+                <Check size={14} color={submitActionTextColor} />
+                <Text style={submitActionTextStyle}>{primaryActionLabel}</Text>
+              </View>
+            )}
+          </Pressable>
         </View>
-      ) : null}
-
-      {responseError ? <Alert variant="error" description={responseError} size="sm" /> : null}
-
-      <View style={actionsContainerStyle}>
-        <Pressable
-          style={dismissButtonStyle}
-          onPress={handleDeny}
-          disabled={isResponding}
-          accessibilityRole="button"
-          accessibilityLabel={dismissLabel}
-          testID="question-form-dismiss"
-        >
-          {pendingAction === "dismiss" ? (
-            <LoadingSpinner size="small" color={theme.colors.foregroundMuted} />
-          ) : (
-            <View style={styles.actionContent}>
-              <X size={14} color={theme.colors.foregroundMuted} />
-              <Text style={dismissActionTextStyle}>{dismissLabel}</Text>
-            </View>
-          )}
-        </Pressable>
-
-        <Pressable
-          style={submitButtonStyle}
-          onPress={handlePrimaryAction}
-          disabled={primaryDisabled}
-          accessibilityRole="button"
-          accessibilityLabel={primaryActionLabel}
-          testID="question-form-primary-action"
-        >
-          {pendingAction === "submit" ? (
-            <LoadingSpinner size="small" color={theme.colors.accentForeground} />
-          ) : (
-            <View style={styles.actionContent}>
-              <Check size={14} color={submitActionTextColor} />
-              <Text style={submitActionTextStyle}>{primaryActionLabel}</Text>
-            </View>
-          )}
-        </Pressable>
       </View>
-    </View>
+    </MarkdownOccurrenceContext.Provider>
   );
 }
 

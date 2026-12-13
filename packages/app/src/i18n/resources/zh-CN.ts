@@ -98,6 +98,7 @@ export const zhCN: TranslationResources = {
       workspacePlaceholder: "搜索工作区...",
       actionPlaceholder: "搜索操作...",
       searchingFiles: "正在搜索文件...",
+      searchingArchived: "正在搜索归档…",
       clearSearch: "清除搜索",
       noMatches: "没有匹配项",
       actions: "操作",
@@ -106,12 +107,14 @@ export const zhCN: TranslationResources = {
       workspaces: "工作区",
       recentWorkspaces: "最近的工作区",
       archivedWorkspaces: "已归档的工作区",
-      archivedPlaceholder: "搜索已归档的工作区...",
+      archivedPlaceholder: "搜索归档...",
+      noArchivedWorkspaces: "没有已归档的工作区",
       archivedCut: "显示最近 {{count}} 个。输入以搜索全部。",
       archivedMatchesCut: "显示最近 {{count}} 个匹配项。继续输入以缩小范围。",
       tabs: {
         all: "全部",
         workspaces: "工作区",
+        archived: "已归档",
         actions: "操作",
       },
       newAgent: "新建 Agent",
@@ -359,7 +362,6 @@ export const zhCN: TranslationResources = {
   },
   archivedAgents: {
     title: "已归档的智能体",
-    placeholder: "搜索已归档的智能体...",
     empty: "没有已归档的智能体",
     showAll: "全部显示",
     loading: "加载中...",
@@ -1169,6 +1171,8 @@ export const zhCN: TranslationResources = {
           deletedLines: "删除 {{count}} 行",
           unpushedCommit: "{{count}} 个未 push 的 commit",
           unpushedCommits: "{{count}} 个未 push 的 commit",
+          runningAgent: "将停止 {{count}} 个正在运行的 Agent（撤销无法恢复已停止的轮次）",
+          runningAgents: "将停止 {{count}} 个正在运行的 Agent（撤销无法恢复已停止的轮次）",
         },
       },
       diff: {
@@ -1570,7 +1574,20 @@ export const zhCN: TranslationResources = {
       },
       confirmations: {
         removeTitle: "移除 project？",
-        removeMessage: "从侧边栏移除「{{projectName}}」？\n\n磁盘上的文件不会被更改。",
+        removeMessage:
+          "移除「{{projectName}}」？\n\n这将从 Paseo 中移除该 project。磁盘上的文件不会被更改。",
+        removeMessageWithWorkspaces:
+          "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}并关闭终端。磁盘上的文件不会被更改。",
+        removeMessageWithAgents:
+          "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}和 {{agents}}，并关闭终端。磁盘上的文件不会被更改。",
+        removeMessageWithRunningAgents:
+          "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}并停止 {{runningAgents}}（同时归档 {{agents}}并关闭终端）。磁盘上的文件不会被更改。",
+        workspaceCount_one: "{{count}} 个工作区",
+        workspaceCount_other: "{{count}} 个工作区",
+        agentCount_one: "{{count}} 个 Agent",
+        agentCount_other: "{{count}} 个 Agent",
+        runningAgentCount_one: "{{count}} 个正在运行的 Agent",
+        runningAgentCount_other: "{{count}} 个正在运行的 Agent",
         removeConfirm: "移除",
         cancel: "取消",
       },
@@ -1927,26 +1944,6 @@ export const zhCN: TranslationResources = {
       loading: "正在加载 daemon 日志...",
       unavailable: "没有可用的 daemon 日志。",
       loadFailed: "无法加载 daemon 日志：{{message}}",
-    },
-  },
-  openProject: {
-    tiles: {
-      addProject: {
-        title: "添加 project",
-        description: "打开此机器上的文件夹",
-      },
-      importSession: {
-        title: "导入会话",
-        description: "导入最近的外部 CLI 会话",
-      },
-      setupProviders: {
-        title: "设置 providers",
-        description: "配置 Claude Code、Codex 等",
-      },
-      pairDevice: {
-        title: "配对设备",
-        description: "将手机连接到此 daemon",
-      },
     },
   },
   projectPicker: {
@@ -2673,6 +2670,7 @@ export const zhCN: TranslationResources = {
   },
   turnSummary: {
     details: "查看轮次详情",
+    working: "处理中",
     sentBy: "由 {{name}} 发送",
     showMore: "展开",
     showLess: "收起",
@@ -4180,6 +4178,8 @@ export const zhCN: TranslationResources = {
         saving: "正在保存...",
         cancel: "取消",
       },
+      dangerZone: "危险操作",
+      removeHint: "从 Paseo 移除此 project，不会删除磁盘上的文件",
     },
   },
   rateLimitResume: {

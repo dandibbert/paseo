@@ -157,8 +157,8 @@ import {
   WindowChromeSafeArea,
 } from "@/utils/desktop-window";
 import {
-  buildOpenProjectRoute,
   buildHostWorkspaceOpenRoute,
+  buildNewWorkspaceRoute,
   parseHostWorkspaceRouteFromPathname,
   parseServerIdFromPathname,
 } from "@/utils/host-routes";
@@ -718,7 +718,9 @@ function OfferLinkListener() {
         return;
       try {
         const result = await getHostRuntimeStore().importConnectionLink(url, "openProject");
-        if (!cancelled && result.status === "connected") router.replace(buildOpenProjectRoute());
+        if (!cancelled && result.status === "connected") {
+          router.replace(buildNewWorkspaceRoute({ serverId: result.serverId }));
+        }
       } catch (error) {
         console.warn("[OfferLinkListener] Pairing link failed", error);
       }
@@ -935,8 +937,7 @@ function AppShell() {
     isCompactLayout && hosts.length > 0 && isSettingsPathname(pathname);
   const shouldShowAppChrome =
     storeReady &&
-    (pathname === "/open-project" ||
-      pathname === "/new" ||
+    (pathname === "/new" ||
       pathname === "/schedules" ||
       isCompactSettingsRoute ||
       routeHasKnownHost);

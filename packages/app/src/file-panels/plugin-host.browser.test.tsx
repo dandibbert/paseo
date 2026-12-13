@@ -132,7 +132,6 @@ function createPluginFilePanel(
     notificationOpenHandlers: [],
     turnFooterItems: [],
     contextWindowItems: [],
-    changesMenuItems: [],
   };
   return {
     id: "plugin:test-plugin/notes",

@@ -98,6 +98,7 @@ export const ko: TranslationResources = {
       workspacePlaceholder: "워크스페이스 검색...",
       actionPlaceholder: "작업 검색...",
       searchingFiles: "파일 검색 중...",
+      searchingArchived: "보관함 검색 중…",
       clearSearch: "검색 지우기",
       noMatches: "일치 항목 없음",
       actions: "작업",
@@ -107,11 +108,13 @@ export const ko: TranslationResources = {
       recentWorkspaces: "최근 워크스페이스",
       archivedWorkspaces: "보관된 워크스페이스",
       archivedPlaceholder: "보관함 검색...",
+      noArchivedWorkspaces: "보관된 워크스페이스가 없습니다",
       archivedCut: "최근 {{count}}개 표시 중. 입력하여 전체 검색.",
       archivedMatchesCut: "최근 일치 {{count}}개 표시 중. 더 입력해 좁히세요.",
       tabs: {
         all: "전체",
         workspaces: "워크스페이스",
+        archived: "보관됨",
         actions: "작업",
       },
       newAgent: "새 에이전트",
@@ -360,7 +363,6 @@ export const ko: TranslationResources = {
   },
   archivedAgents: {
     title: "보관된 에이전트",
-    placeholder: "보관된 에이전트 검색...",
     empty: "보관된 에이전트가 없습니다",
     showAll: "모두 보기",
     loading: "불러오는 중...",
@@ -1145,6 +1147,10 @@ export const ko: TranslationResources = {
           deletedLines: "삭제된 줄 {{count}}개",
           unpushedCommit: "푸시되지 않은 커밋 {{count}}개",
           unpushedCommits: "푸시되지 않은 커밋 {{count}}개",
+          runningAgent:
+            "실행 중인 에이전트 {{count}}개가 중단됩니다(실행 취소로 중단된 턴을 재개할 수 없습니다)",
+          runningAgents:
+            "실행 중인 에이전트 {{count}}개가 중단됩니다(실행 취소로 중단된 턴을 재개할 수 없습니다)",
         },
       },
       diff: {
@@ -1548,7 +1554,19 @@ export const ko: TranslationResources = {
       confirmations: {
         removeTitle: "프로젝트를 제거할까요?",
         removeMessage:
-          '"{{projectName}}"을(를) 사이드바에서 제거할까요?\n\n디스크의 파일은 변경되지 않습니다.',
+          '"{{projectName}}"을(를) 제거할까요?\n\nPaseo에서 프로젝트가 제거됩니다. 디스크의 파일은 변경되지 않습니다.',
+        removeMessageWithWorkspaces:
+          '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}를 보관하고 터미널을 닫습니다. 디스크의 파일은 변경되지 않습니다.',
+        removeMessageWithAgents:
+          '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}와 {{agents}}를 보관하고 터미널을 닫습니다. 디스크의 파일은 변경되지 않습니다.',
+        removeMessageWithRunningAgents:
+          '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}를 보관하고 {{runningAgents}}를 중단합니다({{agents}} 보관 및 터미널 종료). 디스크의 파일은 변경되지 않습니다.',
+        workspaceCount_one: "워크스페이스 {{count}}개",
+        workspaceCount_other: "워크스페이스 {{count}}개",
+        agentCount_one: "에이전트 {{count}}개",
+        agentCount_other: "에이전트 {{count}}개",
+        runningAgentCount_one: "실행 중인 에이전트 {{count}}개",
+        runningAgentCount_other: "실행 중인 에이전트 {{count}}개",
         removeConfirm: "제거",
         cancel: "취소",
       },
@@ -1914,26 +1932,6 @@ export const ko: TranslationResources = {
       loading: "데몬 로그 불러오는 중...",
       unavailable: "사용 가능한 데몬 로그가 없습니다.",
       loadFailed: "데몬 로그를 불러올 수 없습니다: {{message}}",
-    },
-  },
-  openProject: {
-    tiles: {
-      addProject: {
-        title: "프로젝트 추가",
-        description: "내 컴퓨터의 폴더를 엽니다",
-      },
-      importSession: {
-        title: "세션 가져오기",
-        description: "최근 외부 CLI 세션을 가져옵니다",
-      },
-      setupProviders: {
-        title: "프로바이더 설정",
-        description: "Claude Code, Codex 등을 구성합니다",
-      },
-      pairDevice: {
-        title: "기기 페어링",
-        description: "휴대폰을 이 데몬에 연결합니다",
-      },
     },
   },
   projectPicker: {
@@ -2678,6 +2676,7 @@ export const ko: TranslationResources = {
   },
   turnSummary: {
     details: "턴 세부 정보 보기",
+    working: "작업 중",
     sentBy: "{{name}}이(가) 보냄",
     showMore: "더 보기",
     showLess: "접기",
@@ -4194,6 +4193,8 @@ export const ko: TranslationResources = {
         saving: "저장하는 중...",
         cancel: "취소",
       },
+      dangerZone: "위험 구역",
+      removeHint: "디스크의 파일을 삭제하지 않고 Paseo에서 이 프로젝트를 제거합니다",
     },
   },
   rateLimitResume: {

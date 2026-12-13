@@ -32,11 +32,24 @@ export function useFileHandle(input: {
       setHandle(null);
       return;
     }
-    const session = createDaemonFileSession(client, { workspaceFileEditing, fileByteWrites });
+    const session = createDaemonFileSession(
+      client,
+      { workspaceFileEditing, fileByteWrites },
+      { serverId },
+    );
     const next = new FileHandle(session, { cwd, path, workspaceId }, absolutePath);
     setHandle({ key: `${workspaceId}:${cwd}:${path}`, handle: next });
     return () => next.dispose();
-  }, [absolutePath, client, cwd, fileByteWrites, path, workspaceFileEditing, workspaceId]);
+  }, [
+    absolutePath,
+    client,
+    cwd,
+    fileByteWrites,
+    path,
+    serverId,
+    workspaceFileEditing,
+    workspaceId,
+  ]);
 
   const current = handle?.key === key ? handle.handle : null;
   useEffect(() => {
