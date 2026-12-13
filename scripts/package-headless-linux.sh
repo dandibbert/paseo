@@ -45,22 +45,22 @@ mkdir -p "$stage/bin" "$stage/lib"
 # node:22-bookworm-slim is Debian 12 compatible. The shipped Node binary means
 # the VPS does not need global npm or a separately managed Node installation.
 docker cp "$container_id:/usr/local/bin/node" "$stage/bin/node"
-docker cp "$container_id:/usr/local/lib/node_modules" "$stage/lib/node_modules"
+docker cp "$container_id:/opt/paseo" "$stage/lib/paseo"
 
 cat > "$stage/bin/paseo" <<'WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
 bin_dir="$(cd "$(dirname "$0")" && pwd -P)"
 export PATH="$bin_dir:$PATH"
-exec "$bin_dir/node" "$bin_dir/../lib/node_modules/@getpaseo/cli/bin/paseo" "$@"
+exec "$bin_dir/node" "$bin_dir/../lib/paseo/packages/cli/bin/paseo" "$@"
 WRAPPER
 # The daemon's remote update runs the helper shipped with the release it is running.
 cp "$repo_root/scripts/paseo-headless-update.sh" "$stage/bin/paseo-headless-update.sh"
 chmod 755 "$stage/bin/paseo" "$stage/bin/node" "$stage/bin/paseo-headless-update.sh"
 
-server="$stage/lib/node_modules/@getpaseo/server/dist/scripts/supervisor-entrypoint.js"
+server="$stage/lib/paseo/packages/server/dist/scripts/supervisor-entrypoint.js"
 test -f "$server" || { echo "Daemon runner missing: $server" >&2; exit 1; }
-test -f "$stage/lib/node_modules/@getpaseo/cli/dist/index.js" || {
+test -f "$stage/lib/paseo/packages/cli/dist/index.js" || {
   echo "Built CLI missing from package" >&2
   exit 1
 }

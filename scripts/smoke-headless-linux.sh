@@ -17,7 +17,7 @@ trap cleanup EXIT
 tar -xzf "$archive" -C "$tmp"
 paseo="$tmp/paseo-headless/bin/paseo"
 test -x "$paseo"
-test -f "$tmp/paseo-headless/lib/node_modules/@getpaseo/server/dist/scripts/supervisor-entrypoint.js"
+test -f "$tmp/paseo-headless/lib/paseo/packages/server/dist/scripts/supervisor-entrypoint.js"
 "$paseo" --version
 
 mkdir -p "$tmp/home"
