@@ -496,6 +496,79 @@ describe("codex tool-call mapper", () => {
       type: "tool_call",
       callId: `call-sub-agent-${childStatus}`,
       status: expectedStatus,
+      detail: {
+        type: "sub_agent",
+        subAgentType: "Close",
+        description: `Close sub-agent (${childStatus})`,
+        log: `- child-th [${childStatus}]`,
+      },
+    });
+  });
+
+  it("summarizes promptless wait collabAgentToolCall with target count, statuses, and child messages", () => {
+    const item = mapCodexToolCallFromThreadItem({
+      type: "collabAgentToolCall",
+      id: "call-sub-agent-wait-1",
+      tool: "wait",
+      status: "inProgress",
+      prompt: null,
+      receiverThreadIds: ["thread-alpha-1234", "thread-beta-5678"],
+      agentsStates: {
+        "thread-alpha-1234": { status: "running", message: null },
+        "thread-beta-5678": { status: "completed", message: "Mapped 12 files\nwith details" },
+      },
+    });
+
+    expect(item).toMatchObject({
+      type: "tool_call",
+      callId: "call-sub-agent-wait-1",
+      status: "running",
+      detail: {
+        type: "sub_agent",
+        subAgentType: "Wait",
+        description: "Waiting for 2 sub-agents (1 running, 1 completed) — Mapped 12 files",
+        log: "- thread-a [running]\n- thread-b [completed]: Mapped 12 files\nwith details",
+      },
+    });
+  });
+
+  it("uses explicit receiver nickname and action fallback for /root subAgentActivity", () => {
+    const waitNamed = mapCodexToolCallFromThreadItem({
+      type: "collabAgentToolCall",
+      id: "call-sub-agent-wait-named",
+      tool: "wait",
+      status: "completed",
+      receiverThreadIds: ["thread-1"],
+      receiverAgents: [{ threadId: "thread-1", nickname: "map" }],
+      agentsStates: {
+        "thread-1": { status: "completed", message: "Done scanning" },
+      },
+    });
+
+    expect(waitNamed).toMatchObject({
+      status: "completed",
+      detail: {
+        type: "sub_agent",
+        subAgentType: "Map",
+        description: "Waiting for map (completed) — Done scanning",
+        log: "- map [completed]: Done scanning",
+      },
+    });
+
+    const rootActivity = mapCodexToolCallFromThreadItem({
+      type: "subAgentActivity",
+      id: "activity-root-only",
+      kind: "started",
+      agentThreadId: "child-thread-root",
+      agentPath: "/root",
+    });
+
+    expect(rootActivity).toMatchObject({
+      detail: {
+        type: "sub_agent",
+        subAgentType: "Sub-agent",
+        description: "Started sub-agent",
+      },
     });
   });
 

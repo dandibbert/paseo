@@ -1069,16 +1069,308 @@ function mapWebSearchItem(
   };
 }
 
+const COLLAB_TOOL_LABELS: Record<string, string> = {
+  spawnagent: "Spawn",
+  spawn_agent: "Spawn",
+  sendinput: "Send input",
+  send_input: "Send input",
+  wait: "Wait",
+  waitagent: "Wait",
+  wait_agent: "Wait",
+  resumeagent: "Resume",
+  resume_agent: "Resume",
+  closeagent: "Close",
+  close_agent: "Close",
+};
+
+const SUB_AGENT_ACTIVITY_KIND_DESCRIPTIONS: Record<
+  z.infer<typeof CodexSubAgentActivityItemSchema>["kind"],
+  string
+> = {
+  started: "Started sub-agent",
+  interacted: "Interacted with sub-agent",
+  interrupted: "Interrupted sub-agent",
+};
+
+function humanizeCollabIdentifier(raw: string): string {
+  const spaced = raw
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim();
+  if (!spaced) return "";
+  return spaced[0]!.toUpperCase() + spaced.slice(1);
+}
+
+function normalizeCollabToolKey(tool: string | undefined): string {
+  return typeof tool === "string" ? tool.trim().toLowerCase() : "";
+}
+
+function resolveCollabToolLabel(tool: string | undefined): string | undefined {
+  const key = normalizeCollabToolKey(tool);
+  if (!key) return undefined;
+  return COLLAB_TOOL_LABELS[key] ?? humanizeCollabIdentifier(tool!.trim());
+}
+
+function readFirstNonEmptyString(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return undefined;
+}
+
+interface ParsedCollabChildState {
+  threadId: string;
+  label: string;
+  status?: string;
+  message?: string;
+}
+
+function shortCollabThreadId(threadId: string): string {
+  const trimmed = threadId.trim();
+  return trimmed.length <= 12 ? trimmed : trimmed.slice(0, 8);
+}
+
+function collectReceiverLabels(record: Record<string, unknown>): Map<string, string> {
+  const labels = new Map<string, string>();
+  let receiverAgents: unknown[] = [];
+  if (Array.isArray(record.receiverAgents)) {
+    receiverAgents = record.receiverAgents;
+  } else if (Array.isArray(record.receiver_agents)) {
+    receiverAgents = record.receiver_agents;
+  }
+  for (const entry of receiverAgents) {
+    if (!isRecord(entry)) continue;
+    const id = readFirstNonEmptyString(entry, ["id", "threadId", "thread_id"]);
+    const name = readFirstNonEmptyString(entry, [
+      "nickname",
+      "name",
+      "agentName",
+      "agent_name",
+      "agentType",
+      "agent_type",
+      "role",
+    ]);
+    if (id && name) {
+      labels.set(id, name);
+    }
+  }
+  return labels;
+}
+
+function collectCollabChildStates(
+  item: z.infer<typeof CodexCollabAgentToolCallItemSchema>,
+): ParsedCollabChildState[] {
+  const record = item as Record<string, unknown>;
+  const receiverLabels = collectReceiverLabels(record);
+  const statesRecord = isRecord(item.agentsStates) ? item.agentsStates : {};
+  const ids = new Set<string>([
+    ...(item.receiverThreadIds ?? []),
+    ...Object.keys(statesRecord),
+    ...receiverLabels.keys(),
+  ]);
+  const children: ParsedCollabChildState[] = [];
+  for (const threadId of ids) {
+    const rawState = statesRecord[threadId];
+    const stateObj = isRecord(rawState) ? rawState : undefined;
+    const explicitName =
+      receiverLabels.get(threadId) ??
+      (stateObj
+        ? readFirstNonEmptyString(stateObj, [
+            "nickname",
+            "name",
+            "agentName",
+            "agent_name",
+            "agentType",
+            "agent_type",
+            "role",
+          ])
+        : undefined);
+    const status = stateObj ? readFirstNonEmptyString(stateObj, ["status"]) : undefined;
+    const message = stateObj ? readFirstNonEmptyString(stateObj, ["message"]) : undefined;
+    children.push({
+      threadId,
+      label: explicitName ?? shortCollabThreadId(threadId),
+      status,
+      message,
+    });
+  }
+  return children;
+}
+
+function formatCollabStatusSummary(
+  children: readonly ParsedCollabChildState[],
+): string | undefined {
+  const counts = new Map<string, number>();
+  for (const child of children) {
+    if (!child.status) continue;
+    counts.set(child.status, (counts.get(child.status) ?? 0) + 1);
+  }
+  if (counts.size === 0) return undefined;
+  if (children.length === 1) {
+    return children[0]?.status;
+  }
+  return [...counts.entries()].map(([status, count]) => `${count} ${status}`).join(", ");
+}
+
+function formatCollabTargetLabel(
+  children: readonly ParsedCollabChildState[],
+  hasExplicitNames: boolean,
+): string {
+  if (children.length === 0) return "sub-agent";
+  if (hasExplicitNames) {
+    const names = children.map((child) => child.label);
+    return names.length <= 2
+      ? names.join(", ")
+      : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  }
+  return children.length === 1 ? "sub-agent" : `${children.length} sub-agents`;
+}
+
+function buildCollabFallbackDescription(params: {
+  toolKey: string;
+  toolLabel: string | undefined;
+  subAgentType: string;
+  children: readonly ParsedCollabChildState[];
+  hasExplicitNames: boolean;
+}): string | undefined {
+  const { toolKey, toolLabel, subAgentType, children, hasExplicitNames } = params;
+  const target = formatCollabTargetLabel(children, hasExplicitNames);
+  const statusSummary = formatCollabStatusSummary(children);
+  const firstMessageLine = children
+    .map((child) => child.message?.split(/\r?\n/, 1)[0]?.trim())
+    .find((line): line is string => Boolean(line));
+  const clippedMessage =
+    firstMessageLine && firstMessageLine.length > 120
+      ? `${firstMessageLine.slice(0, 117)}...`
+      : firstMessageLine;
+
+  let head: string;
+  if (toolKey === "wait" || toolKey === "waitagent" || toolKey === "wait_agent") {
+    head = `Waiting for ${target}`;
+  } else if (toolKey === "closeagent" || toolKey === "close_agent") {
+    head = `Close ${target}`;
+  } else if (toolKey === "sendinput" || toolKey === "send_input") {
+    head = `Send input to ${target}`;
+  } else if (toolKey === "resumeagent" || toolKey === "resume_agent") {
+    head = `Resume ${target}`;
+  } else if (toolKey === "spawnagent" || toolKey === "spawn_agent") {
+    head = subAgentType !== "Sub-agent" ? `Spawn ${subAgentType}` : `Spawn ${target}`;
+  } else if (toolLabel) {
+    head = `${toolLabel} ${target}`;
+  } else {
+    return undefined;
+  }
+
+  const withStatus = statusSummary ? `${head} (${statusSummary})` : head;
+  if (clippedMessage && toolKey !== "spawnagent" && toolKey !== "spawn_agent") {
+    return `${withStatus} — ${clippedMessage}`;
+  }
+  return withStatus;
+}
+
+function buildCollabChildLog(params: {
+  toolKey: string;
+  hasPrompt: boolean;
+  children: readonly ParsedCollabChildState[];
+}): string {
+  const { toolKey, hasPrompt, children } = params;
+  if (children.length === 0) return "";
+  const isSpawn = toolKey === "spawnagent" || toolKey === "spawn_agent";
+  if (isSpawn && hasPrompt) {
+    const completedMessages = children.filter(
+      (child) => child.status?.toLowerCase() === "completed" && child.message,
+    );
+    if (completedMessages.length === 0) return "";
+    return completedMessages
+      .map((child) => `- ${child.label} [completed]: ${child.message}`)
+      .join("\n");
+  }
+  return children
+    .map((child) => {
+      const statusPart = child.status ? ` [${child.status}]` : "";
+      const messagePart = child.message ? `: ${child.message}` : "";
+      return `- ${child.label}${statusPart}${messagePart}`;
+    })
+    .join("\n");
+}
+
+function resolveCollabSubAgentType(params: {
+  item: z.infer<typeof CodexCollabAgentToolCallItemSchema>;
+  toolKey: string;
+  toolLabel: string | undefined;
+  children: readonly ParsedCollabChildState[];
+  hasExplicitNames: boolean;
+}): string {
+  const { item, toolKey, toolLabel, children, hasExplicitNames } = params;
+  const record = item as Record<string, unknown>;
+  const explicitRole = readFirstNonEmptyString(record, [
+    "nickname",
+    "agentName",
+    "agent_name",
+    "agentType",
+    "agent_type",
+    "role",
+  ]);
+  if (explicitRole) {
+    return humanizeCollabIdentifier(explicitRole) || "Sub-agent";
+  }
+  if (hasExplicitNames && children.length === 1 && children[0]?.label) {
+    return humanizeCollabIdentifier(children[0].label) || "Sub-agent";
+  }
+  if (toolLabel && toolKey !== "spawnagent" && toolKey !== "spawn_agent") {
+    return toolLabel;
+  }
+  return "Sub-agent";
+}
+
 function mapCollabAgentToolCallItem(
   item: z.infer<typeof CodexCollabAgentToolCallItemSchema>,
 ): ToolCallTimelineItem {
   const status = resolveCollabAgentStatus(item);
+  const record = item as Record<string, unknown>;
+  const toolKey = normalizeCollabToolKey(item.tool);
+  const toolLabel = resolveCollabToolLabel(item.tool);
+  const children = collectCollabChildStates(item);
+  const hasExplicitNames = children.some(
+    (child) => child.label !== shortCollabThreadId(child.threadId),
+  );
+  const subAgentType = resolveCollabSubAgentType({
+    item,
+    toolKey,
+    toolLabel,
+    children,
+    hasExplicitNames,
+  });
+  const promptText =
+    (typeof item.prompt === "string" && item.prompt.trim().length > 0 ? item.prompt : undefined) ??
+    readFirstNonEmptyString(record, ["message", "input", "task", "description"]);
+  const description =
+    promptText ??
+    buildCollabFallbackDescription({
+      toolKey,
+      toolLabel,
+      subAgentType,
+      children,
+      hasExplicitNames,
+    });
+  const log = buildCollabChildLog({
+    toolKey,
+    hasPrompt: Boolean(promptText),
+    children,
+  });
+
   const detail: ToolCallTimelineItem["detail"] = {
     type: "sub_agent",
-    subAgentType: "Sub-agent",
-    ...(item.prompt ? { description: item.prompt } : {}),
+    subAgentType,
+    ...(description ? { description } : {}),
     // COMPAT(subagent-log): remove after 2027-04-30.
-    log: "",
+    log,
     actions: [],
   };
 
@@ -1106,8 +1398,9 @@ function mapCollabAgentToolCallItem(
 function mapSubAgentActivityItem(
   item: z.infer<typeof CodexSubAgentActivityItemSchema>,
 ): ToolCallTimelineItem {
+  const isRootOnlyPath = item.agentPath === "/root";
   let nativeName = item.agentPath;
-  if (nativeName === "/root") {
+  if (isRootOnlyPath) {
     nativeName = "";
   } else if (nativeName.startsWith("/root/")) {
     nativeName = nativeName.slice("/root/".length);
@@ -1116,7 +1409,8 @@ function mapSubAgentActivityItem(
       Math.max(nativeName.lastIndexOf("/"), nativeName.lastIndexOf("\\")) + 1,
     );
   }
-  const description = nativeName;
+  const description =
+    nativeName || (isRootOnlyPath ? SUB_AGENT_ACTIVITY_KIND_DESCRIPTIONS[item.kind] : "");
   nativeName = nativeName
     .split("/")
     .map((segment) => segment.replace(/[_-]+/g, " ").trim())
