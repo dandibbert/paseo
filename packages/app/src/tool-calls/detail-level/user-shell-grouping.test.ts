@@ -90,6 +90,7 @@ describe("user shell and terminal control timeline grouping", () => {
       tail: [prompt, readTool, controlCall, userShell, reply],
       isLatestTurnOpen: false,
       expandedHostIds: new Set(),
+      unfoldedHostIds: new Set(),
       getGroupedCalls: () => undefined,
       previousSummaryRowsByHostId: new Map(),
     });

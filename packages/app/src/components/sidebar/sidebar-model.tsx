@@ -14,6 +14,7 @@ import {
   useSidebarWorkspacesList,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
+  type SidebarWorkspacePlacement,
   type SidebarWorkspacesListResult,
 } from "@/hooks/use-sidebar-workspaces-list";
 import { useSidebarWorkspaceEntries } from "@/hooks/use-sidebar-workspace-entries";
@@ -41,6 +42,7 @@ import {
 } from "@/workspace-labels";
 
 const EMPTY_WORKSPACE_ENTRIES: ReadonlyMap<string, SidebarWorkspaceEntry> = new Map();
+const EMPTY_PLACEMENTS: SidebarWorkspacePlacement[] = [];
 const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface SidebarEntriesStore {
@@ -306,15 +308,41 @@ export function SidebarModelProvider({
     list.projects,
     visibleWorkspaceKeys,
   ]);
-  const pinnedKeys = usePinnedSidebarKeys(filteredProjects, { enabled: modelActive });
+  // A project filter names projects, and a workspace with no project is in none of them.
+  const filteredUnownedWorkspaces = useMemo(() => {
+    if (hasActiveProjectFilter) {
+      return EMPTY_PLACEMENTS;
+    }
+    if (!hasActiveLabelFilter && showBackground && activityFilter === "all") {
+      return list.unownedWorkspaces;
+    }
+    const workspaces = list.unownedWorkspaces.filter((workspace) =>
+      visibleWorkspaceKeys.has(workspace.workspaceKey),
+    );
+    return workspaces.length === list.unownedWorkspaces.length
+      ? list.unownedWorkspaces
+      : workspaces;
+  }, [
+    activityFilter,
+    hasActiveLabelFilter,
+    hasActiveProjectFilter,
+    list.unownedWorkspaces,
+    showBackground,
+    visibleWorkspaceKeys,
+  ]);
+  const pinnable = useMemo(
+    () => ({ projects: filteredProjects, unownedWorkspaces: filteredUnownedWorkspaces }),
+    [filteredProjects, filteredUnownedWorkspaces],
+  );
+  const pinnedKeys = usePinnedSidebarKeys(pinnable, { enabled: modelActive });
   const structuralProjection = useMemo(
     () =>
       buildSidebarStructuralProjection({
-        projects: filteredProjects,
+        ...pinnable,
         pinnedKeys,
         pinnedWorkspaceOrder,
       }),
-    [filteredProjects, pinnedKeys, pinnedWorkspaceOrder],
+    [pinnable, pinnedKeys, pinnedWorkspaceOrder],
   );
   // Project mode renders rows from structural placements and reads entries per block/row, so
   // status updates must not rebuild workspaceGroups or shortcutModel in project mode.
@@ -397,10 +425,11 @@ export function SidebarModelProvider({
       entriesStore,
       workspaceEntriesByKey: dynamicEntriesByKey,
       projects: filteredProjects,
+      unownedWorkspaces: filteredUnownedWorkspaces,
       allProjects: list.projects,
       resolvedProjectFilters,
       offlineServerIds,
-      hasProjectsBeforeFilter: list.projects.length > 0,
+      hasProjectsBeforeFilter: list.projects.length > 0 || list.unownedWorkspaces.length > 0,
       groupMode,
       workspaceGroups,
       projectIconTargets: structuralProjection.projectIconTargets,
@@ -414,6 +443,7 @@ export function SidebarModelProvider({
       dynamicEntriesByKey,
       entriesStore,
       filteredProjects,
+      filteredUnownedWorkspaces,
       groupMode,
       list,
       offlineServerIds,

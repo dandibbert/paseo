@@ -79,6 +79,7 @@ import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
 import { ExternalProtocolPromptSheet } from "@/external-protocol";
 import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
+import { McpServerApprovalPrompts } from "@/mcp-server";
 import {
   HEADER_INNER_HEIGHT,
   SETTINGS_DESKTOP_SPLIT_MIN_WIDTH,
@@ -575,6 +576,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <HostConfirmationSheet />
         <ExternalProtocolPromptSheet />
         <PluginExecutionApprovalSheet />
+        <McpServerApprovalPrompts />
         <ProviderSettingsHost />
         <WorkspaceSetupDialog />
         <KeyboardShortcutsDialog />

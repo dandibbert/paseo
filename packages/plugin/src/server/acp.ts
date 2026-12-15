@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type {
   ContentBlock,
+  InitializeResponse,
   PromptCapabilities,
   RequestPermissionRequest,
 } from "@agentclientprotocol/sdk";
@@ -107,6 +108,8 @@ export interface AcpOptions {
   steerWithPrompt?: boolean;
   /** Live tool requests or reply chunks can start a turn without a session/prompt. */
   autonomousTurns?: boolean;
+  /** Select agents that finish replay before returning the session/load response. */
+  loadReplayEndsAtResponse?: (agentInfo: InitializeResponse["agentInfo"]) => boolean;
   /**
    * Predicate deciding whether a tool call belongs in the session's timeline, asked once per call
    * on its first update. An excluded call still backs permission requests, but adds no timeline

@@ -16,7 +16,7 @@ function createAgentMcpTransport(
 ): StreamableHTTPClientTransport {
   const localToken = readLocalCredential(daemon.paseoHome);
   return new StreamableHTTPClientTransport(
-    new URL(`http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${agentId}`),
+    new URL(`http://127.0.0.1:${daemon.port}/_internal/mcp/agents?callerAgentId=${agentId}`),
     localToken
       ? {
           requestInit: {

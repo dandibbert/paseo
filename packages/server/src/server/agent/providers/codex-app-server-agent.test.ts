@@ -2326,7 +2326,10 @@ describe("Codex app-server provider", () => {
     const session = await createProviderWithFakeAppServer(appServer).createSession(
       createConfig({
         mcpServers: {
-          paseo: { type: "http", url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1" },
+          paseo: {
+            type: "http",
+            url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
+          },
           "plugin-tool": { type: "stdio", command: "node", args: ["server.js"] },
         },
       }),
@@ -2338,7 +2341,7 @@ describe("Codex app-server provider", () => {
         ?.config;
       expect(startConfig).toEqual({
         "mcp_servers.paseo": {
-          url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
           // The fork auto-approves Paseo's non-prompting tools (codex/options.ts).
           tool_timeout_sec: 660,
           tools: {
@@ -2383,7 +2386,10 @@ describe("Codex app-server provider", () => {
     const session = await createProviderWithFakeAppServer(appServer).createSession(
       createConfig({
         mcpServers: {
-          paseo: { type: "http", url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1" },
+          paseo: {
+            type: "http",
+            url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
+          },
           "my.dotted": { type: "http", url: "http://127.0.0.1:8080/mcp" },
         },
       }),
@@ -2396,7 +2402,7 @@ describe("Codex app-server provider", () => {
       expect(startConfig).toEqual({
         mcp_servers: {
           paseo: {
-            url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+            url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
             // The fork auto-approves Paseo's non-prompting tools (codex/options.ts).
             tool_timeout_sec: 660,
             tools: {
@@ -2424,7 +2430,10 @@ describe("Codex app-server provider", () => {
       createConfig({
         modeId: "auto",
         mcpServers: {
-          paseo: { type: "http", url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1" },
+          paseo: {
+            type: "http",
+            url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
+          },
         },
         toolPolicy: buildVoiceModeToolPolicy(undefined),
       }),
@@ -2436,7 +2445,7 @@ describe("Codex app-server provider", () => {
         ?.config;
       expect(startConfig).toEqual({
         "mcp_servers.paseo": {
-          url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
           // The fork auto-approves Paseo's non-prompting tools (codex/options.ts).
           tool_timeout_sec: 660,
           tools: {
@@ -4096,7 +4105,10 @@ describe("Codex app-server provider", () => {
           daemonAppendSystemPrompt: "Daemon instructions",
           pluginAppendSystemPrompt: ["Plugin instructions"],
           mcpServers: {
-            paseo: { type: "http", url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1" },
+            paseo: {
+              type: "http",
+              url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
+            },
           },
         }),
         null,
@@ -4152,7 +4164,7 @@ describe("Codex app-server provider", () => {
         expect.objectContaining({
           ...customCodexConfig,
           "mcp_servers.paseo": expect.objectContaining({
-            url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+            url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
           }),
         }),
       ]);

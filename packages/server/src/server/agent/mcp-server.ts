@@ -118,11 +118,24 @@ export async function createAgentMcpServer(
   options: AgentMcpServerOptions,
   exposure?: { deferTools?: boolean },
 ): Promise<McpServer> {
-  const catalog = await createPaseoToolCatalog(options);
-  const server = new McpServer({
-    name: "agent-mcp",
-    version: "2.0.0",
-  });
+  return createPaseoMcpServer(
+    await createPaseoToolCatalog(options),
+    {
+      name: "agent-mcp",
+      version: "2.0.0",
+    },
+    exposure,
+  );
+}
+
+/** An MCP server that serves exactly the tools in `catalog`, even when it has none. */
+export function createPaseoMcpServer(
+  catalog: PaseoToolCatalog,
+  info: { name: string; version: string },
+  exposure?: { deferTools?: boolean },
+): McpServer {
+  // Declaring the capability up front keeps tools/list answering with an empty list.
+  const server = new McpServer(info, { capabilities: { tools: {} } });
 
   const deferTools = exposure?.deferTools === true;
   if (deferTools) addDeferredTools(server, catalog);

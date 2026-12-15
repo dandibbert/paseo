@@ -21,8 +21,24 @@ export function createRemoteUpdateClient(input: {
     close: () => client.close(),
     getLastServerInfoMessage: () => client.getLastServerInfoMessage(),
     subscribeConnectionStatus: (listener) => client.subscribeConnectionStatus(listener),
-    on: (type, handler) => client.on(type, (message) => handler(message)),
-    registerDesktopHost: (registration) => client.registerDesktopHost(registration),
+    on: (type, handler) =>
+      client.on(type, (message) =>
+        handler({
+          payload: {
+            ...message.payload,
+            releaseChannel:
+              message.payload.releaseChannel === "beta"
+                ? "nightly"
+                : message.payload.releaseChannel,
+          },
+        }),
+      ),
+    registerDesktopHost: (registration) =>
+      client.registerDesktopHost({
+        ...registration,
+        releaseChannel:
+          registration.releaseChannel === "nightly" ? "beta" : registration.releaseChannel,
+      }),
     reportDesktopHostUpdate: (report) => client.reportDesktopHostUpdate(report),
   };
 }

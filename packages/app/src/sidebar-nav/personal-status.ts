@@ -23,12 +23,12 @@ export function derivePersonalSpaceStatus(input: {
   if (!session) return "done";
   const personalProjectIds = new Set<string>();
   for (const workspace of session.workspaces.values()) {
-    if (workspace.personal) personalProjectIds.add(workspace.projectId);
+    if (workspace.personal && workspace.projectId) personalProjectIds.add(workspace.projectId);
   }
   if (personalProjectIds.size === 0) return "done";
   const buckets: SidebarStateBucket[] = [];
   for (const workspace of session.workspaces.values()) {
-    if (!personalProjectIds.has(workspace.projectId)) continue;
+    if (!workspace.projectId || !personalProjectIds.has(workspace.projectId)) continue;
     buckets.push(
       deriveEffectiveWorkspaceStatus({
         serverId: input.serverId,
