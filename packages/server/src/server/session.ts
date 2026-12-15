@@ -11950,6 +11950,12 @@ function sessionEventCategory(message: SessionOutboundMessage): SessionEventSubs
     case "hub.execution.agent.update":
     case "hub.execution.agent.stream":
       return message.type;
+    // COMPAT(userCommandHandoff): fork, added in v0.20.3.
+    // Piggyback on the existing terminal_attention_required subscription channel so modern
+    // sockets pass SessionDelivery.permits without requiring a new SessionEventSubscription enum
+    // value that older daemons would reject.
+    case "user_command_prompt_updated":
+      return "terminal_attention_required";
     case "status":
       return statusEventCategory(message.payload.status);
     default:

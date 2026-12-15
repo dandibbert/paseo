@@ -85,21 +85,21 @@ export function isRenderUiToolName(name: string): boolean {
   );
 }
 
-export function isTerminalControlToolName(name: string): boolean {
+export function isTerminalControlToolName(name: string, mcp?: McpToolIdentity): boolean {
   const normalized = normalizeToolName(name);
   return (
     normalized === "request_terminal_control" ||
     normalized === "paseo_request_terminal_control" ||
-    getPaseoToolLeafName(normalized) === "request_terminal_control"
+    getPaseoToolLeafName(name, mcp) === "request_terminal_control"
   );
 }
 
-export function isUserCommandToolName(name: string): boolean {
+export function isUserCommandToolName(name: string, mcp?: McpToolIdentity): boolean {
   const normalized = normalizeToolName(name);
   return (
     normalized === "request_user_command" ||
     normalized === "paseo_request_user_command" ||
-    getPaseoToolLeafName(normalized) === "request_user_command"
+    getPaseoToolLeafName(name, mcp) === "request_user_command"
   );
 }
 

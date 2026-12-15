@@ -16,11 +16,15 @@ const { theme, mockTerminalPanes, mockClient, mockStoreState, mockInputState } =
   },
   mockClient: {
     sendTerminalInput: vi.fn(),
+    listUserCommandPrompts: vi.fn(),
     runUserCommandPrompt: vi.fn(),
     respondToUserCommandPrompt: vi.fn(),
   },
   mockStoreState: {
     prompts: [] as UserCommandPrompt[],
+    supportsUserCommandHandoff: true,
+    setPendingUserCommandPrompts: vi.fn(),
+    upsertUserCommandPrompt: vi.fn(),
   },
   theme: {
     spacing: { 1: 4, 2: 8, 3: 12, 4: 16 },
@@ -271,8 +275,13 @@ vi.mock("@/stores/session-store", () => ({
           client: mockClient,
           agents: new Map([["agent-1", { cwd: "/repo" }]]),
           pendingUserCommandPrompts: mockStoreState.prompts,
+          serverInfo: {
+            features: { userCommandHandoff: mockStoreState.supportsUserCommandHandoff },
+          },
         },
       },
+      setPendingUserCommandPrompts: mockStoreState.setPendingUserCommandPrompts,
+      upsertUserCommandPrompt: mockStoreState.upsertUserCommandPrompt,
     }),
 }));
 
@@ -280,6 +289,21 @@ const PENDING_DETAIL = {
   type: "unknown" as const,
   input: { command: "sudo apt update", reason: "Needs sudo privileges" },
   output: null,
+};
+
+const SETTLED_STRUCTURED_DETAIL = {
+  type: "unknown" as const,
+  input: { command: "sudo apt update", reason: "Needs sudo privileges" },
+  output: {
+    content: [],
+    structuredContent: {
+      status: "completed",
+      requestId: "req-1",
+      command: "sudo apt update",
+      exitCode: 0,
+      output: "All packages are up to date.",
+    },
+  },
 };
 
 describe("UserCommandCard", () => {
@@ -297,8 +321,12 @@ describe("UserCommandCard", () => {
     root = createRoot(container);
     mockTerminalPanes.length = 0;
     mockStoreState.prompts = [];
+    mockStoreState.supportsUserCommandHandoff = true;
+    mockStoreState.setPendingUserCommandPrompts.mockReset();
+    mockStoreState.upsertUserCommandPrompt.mockReset();
     mockInputState.latestProps = null;
     mockClient.sendTerminalInput.mockReset();
+    mockClient.listUserCommandPrompts.mockReset().mockResolvedValue({ prompts: [] });
     mockClient.runUserCommandPrompt.mockReset().mockResolvedValue({ success: true, error: null });
     mockClient.respondToUserCommandPrompt
       .mockReset()
@@ -442,6 +470,64 @@ describe("UserCommandCard", () => {
       action: "complete",
       shareOutput: false,
     });
+  });
+
+  it("shows pending syncing state instead of failed header when running without a synced livePrompt and triggers recovery list", async () => {
+    const recoveredPrompt: UserCommandPrompt = {
+      id: "prompt-recovered",
+      agentId: "agent-1",
+      workspaceId: "ws-1",
+      cwd: "/repo",
+      command: "sudo apt update",
+      reason: "Needs sudo privileges",
+      status: "pending",
+      shareOutput: true,
+      expiresAt: Date.now() + 60_000,
+    };
+    mockClient.listUserCommandPrompts.mockResolvedValue({ prompts: [recoveredPrompt] });
+
+    await act(async () => {
+      root.render(
+        <UserCommandCard
+          serverId="srv-1"
+          agentId="agent-1"
+          status="running"
+          detail={PENDING_DETAIL}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain("userCommand.titlePending");
+    expect(container.textContent).not.toContain("userCommand.titleOther");
+    expect(container.querySelector('[data-testid="user-command-syncing"]')).not.toBeNull();
+    expect(mockClient.listUserCommandPrompts).toHaveBeenCalledTimes(1);
+    expect(mockStoreState.setPendingUserCommandPrompts).toHaveBeenCalledWith("srv-1", [
+      recoveredPrompt,
+    ]);
+  });
+
+  it("unwraps MCP structuredContent outputs when rendering settled cards", async () => {
+    await act(async () => {
+      root.render(
+        <UserCommandCard
+          serverId="srv-1"
+          agentId="agent-1"
+          status="completed"
+          detail={SETTLED_STRUCTURED_DETAIL}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain("userCommand.titleCompleted");
+    expect(container.textContent).toContain("agentShell.exitCode:0");
+
+    const header = container.querySelector(
+      '[data-testid="user-command-header"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      header.click();
+    });
+    expect(container.textContent).toContain("All packages are up to date.");
   });
 
   it("formats shell code fences for composer prefill", () => {

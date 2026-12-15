@@ -4412,6 +4412,8 @@ export const en = {
     completeAndReturn: "Complete & return",
     completing: "Returning...",
     actionFailed: "Could not complete this command request",
+    syncingPrompt: "Syncing command request...",
+    fillInTerminal: "Fill in ! terminal",
   },
   externalProtocolPrompt: {
     title: "Open external link",

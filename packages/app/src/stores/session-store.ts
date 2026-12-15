@@ -953,6 +953,7 @@ interface SessionStoreActions {
     change: TerminalControlPrompt & { state: "pending" | "resolved" },
   ) => void;
   setPendingUserCommandPrompts: (serverId: string, prompts: UserCommandPrompt[]) => void;
+  upsertUserCommandPrompt: (serverId: string, prompt: UserCommandPrompt) => void;
 
   // File explorer
   setFileExplorer: (
@@ -2409,6 +2410,27 @@ export const useSessionStore = create<SessionStore>()(
             sessions: {
               ...prev.sessions,
               [serverId]: { ...session, pendingUserCommandPrompts: prompts },
+            },
+          };
+        });
+      },
+
+      upsertUserCommandPrompt: (serverId, prompt) => {
+        set((prev) => {
+          const session = prev.sessions[serverId];
+          if (!session) {
+            return prev;
+          }
+          const others = session.pendingUserCommandPrompts.filter((item) => item.id !== prompt.id);
+          const next = [...others, prompt];
+          if (equal(session.pendingUserCommandPrompts, next)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            sessions: {
+              ...prev.sessions,
+              [serverId]: { ...session, pendingUserCommandPrompts: next },
             },
           };
         });

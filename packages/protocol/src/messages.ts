@@ -8693,6 +8693,7 @@ export const AgentUserCommandRespondResponseSchema = z.object({
 export const UserCommandPromptUpdatedSchema = z.object({
   type: z.literal("user_command_prompt_updated"),
   payload: z.object({
+    subscriptionId: z.string().optional(),
     prompts: z.array(UserCommandPromptSchema),
     changedPrompt: UserCommandPromptSchema.optional(),
     resolution: z.enum(["completed", "failed", "declined", "expired", "canceled"]).optional(),

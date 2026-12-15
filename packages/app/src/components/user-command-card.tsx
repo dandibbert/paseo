@@ -16,6 +16,10 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import type { UserCommandPrompt } from "@getpaseo/protocol/messages";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
+import {
+  formatShellComposerPrefill,
+  useMarkdownShellPrefill,
+} from "@/components/markdown/shell-code-action";
 import { TerminalPane } from "@/components/terminal-pane";
 import {
   UserShellFullscreenModal,
@@ -24,6 +28,7 @@ import {
 } from "@/components/user-shell-command-card";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { isWeb } from "@/constants/platform";
 import { usePaneContextOptional, usePaneFocusOptional } from "@/panels/pane-context";
@@ -39,6 +44,7 @@ const ThemedSquare = withUnistyles(Square);
 const ThemedSquareCheck = withUnistyles(SquareCheck);
 const ThemedXCircle = withUnistyles(XCircle);
 const ThemedMaximize = withUnistyles(Maximize2);
+const ThemedSpinner = withUnistyles(LoadingSpinner);
 
 const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const amberColor = (theme: Theme) => ({ color: theme.colors.palette.amber[500] });
@@ -49,11 +55,16 @@ const errorColor = (theme: Theme) => ({ color: theme.colors.palette.red[500] });
 const EMPTY_PROMPTS: UserCommandPrompt[] = [];
 const noopFileOpen = () => undefined;
 const runIcon = (color: string) => <Play size={13} color={color} />;
+const terminalIcon = (color: string) => <Terminal size={13} color={color} />;
 const openTabIcon = (color: string) => <ExternalLink size={13} color={color} />;
 const maximizeIcon = (color: string) => <Maximize2 size={13} color={color} />;
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function readRecordString(value: unknown, key: string): string | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     return undefined;
   }
   const field = Reflect.get(value, key);
@@ -61,7 +72,7 @@ function readRecordString(value: unknown, key: string): string | undefined {
 }
 
 function readRecordNumber(value: unknown, key: string): number | null | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     return undefined;
   }
   const field = Reflect.get(value, key);
@@ -69,11 +80,82 @@ function readRecordNumber(value: unknown, key: string): number | null | undefine
   return typeof field === "number" ? field : undefined;
 }
 
+function parseJsonRecord(text: string): Record<string, unknown> | undefined {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isPlainRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractRecordFromContentBlocks(
+  blocks: readonly unknown[],
+): Record<string, unknown> | undefined {
+  for (const block of blocks) {
+    if (!isPlainRecord(block)) continue;
+    const text = readRecordString(block, "text");
+    if (!text) continue;
+    const parsed = parseJsonRecord(text);
+    if (parsed) return parsed;
+  }
+  return undefined;
+}
+
+function hasUserCommandOutputFields(record: Record<string, unknown>): boolean {
+  return (
+    "status" in record ||
+    "requestId" in record ||
+    "command" in record ||
+    "exitCode" in record ||
+    "output" in record
+  );
+}
+
+function unwrapUserCommandOutput(output: unknown): Record<string, unknown> | undefined {
+  if (typeof output === "string") {
+    return parseJsonRecord(output);
+  }
+  if (Array.isArray(output)) {
+    return extractRecordFromContentBlocks(output);
+  }
+  if (!isPlainRecord(output)) {
+    return undefined;
+  }
+  if (hasUserCommandOutputFields(output)) {
+    return output;
+  }
+  const structured = Reflect.get(output, "structuredContent");
+  if (isPlainRecord(structured)) {
+    return structured;
+  }
+  const content = Reflect.get(output, "content");
+  if (Array.isArray(content)) {
+    return extractRecordFromContentBlocks(content);
+  }
+  return undefined;
+}
+
+function formatToolError(error: unknown): string | undefined {
+  if (typeof error === "string") {
+    const trimmed = error.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (isPlainRecord(error)) {
+    const message = readRecordString(error, "message");
+    if (message) return message.trim();
+  }
+  return undefined;
+}
+
 export interface UserCommandCardProps {
   serverId: string | null;
   agentId: string;
   detail: ToolCallDetail | undefined;
   status: "running" | "completed" | "failed" | "canceled";
+  error?: unknown;
   readOnly?: boolean;
   disableOuterSpacing?: boolean;
 }
@@ -95,15 +177,16 @@ function findMatchingLivePrompt(params: {
   pendingPrompts: readonly UserCommandPrompt[];
   agentId: string;
   status: UserCommandCardProps["status"];
+  outputStatus?: string;
   inputCommand?: string;
   requestedId?: string;
 }): UserCommandPrompt | undefined {
-  const { pendingPrompts, agentId, status, inputCommand, requestedId } = params;
+  const { pendingPrompts, agentId, status, outputStatus, inputCommand, requestedId } = params;
   if (requestedId) {
     const byId = pendingPrompts.find((item) => item.id === requestedId);
     if (byId) return byId;
   }
-  if (status !== "running") return undefined;
+  if (status !== "running" && outputStatus !== "waiting") return undefined;
   return (
     pendingPrompts.find(
       (item) => item.agentId === agentId && (!inputCommand || item.command === inputCommand),
@@ -121,7 +204,8 @@ function resolveUserCommandData(params: {
 }): ResolvedUserCommandData {
   const { detail, pendingPrompts, agentId, agentCwd, status, readOnly } = params;
   const input = detail?.type === "unknown" ? detail.input : undefined;
-  const output = detail?.type === "unknown" ? detail.output : undefined;
+  const rawOutput = detail?.type === "unknown" ? detail.output : undefined;
+  const output = unwrapUserCommandOutput(rawOutput);
   const inputCommand = readRecordString(input, "command");
   const inputReason = readRecordString(input, "reason");
   const inputRequestId = readRecordString(input, "requestId");
@@ -136,6 +220,7 @@ function resolveUserCommandData(params: {
     pendingPrompts,
     agentId,
     status,
+    outputStatus,
     inputCommand,
     requestedId: inputRequestId ?? outputRequestId,
   });
@@ -158,10 +243,11 @@ function resolveUserCommandData(params: {
 function resolveUserCommandHeaderMeta(
   t: (key: string) => string,
   liveStatus: "pending" | "running" | null,
+  awaitingPrompt: boolean,
   outputStatus: string | undefined,
   callStatus: UserCommandCardProps["status"],
 ) {
-  if (liveStatus === "pending") {
+  if (liveStatus === "pending" || awaitingPrompt) {
     return {
       title: t("userCommand.titlePending"),
       icon: <ThemedHand size={14} uniProps={amberColor} />,
@@ -185,7 +271,7 @@ function resolveUserCommandHeaderMeta(
       icon: <ThemedXCircle size={14} uniProps={errorColor} />,
     };
   }
-  if (outputStatus === "failed") {
+  if (outputStatus === "failed" || callStatus === "failed") {
     return {
       title: t("userCommand.titleFailed"),
       icon: <ThemedXCircle size={14} uniProps={errorColor} />,
@@ -485,14 +571,59 @@ function RunningCommandBody({
   );
 }
 
+interface AwaitingCommandBodyProps {
+  command?: string;
+  onFillInTerminal?: () => void;
+}
+
+function AwaitingCommandBody({ command, onFillInTerminal }: AwaitingCommandBodyProps) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      {command ? (
+        <Text style={styles.commandEchoText} selectable>
+          $ {command}
+        </Text>
+      ) : null}
+      <View style={styles.syncingRow} testID="user-command-syncing">
+        <ThemedSpinner size="small" uniProps={mutedColor} />
+        <Text style={styles.syncingText}>{t("userCommand.syncingPrompt")}</Text>
+      </View>
+      {command && onFillInTerminal ? (
+        <View style={styles.actionsRow}>
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={terminalIcon}
+            onPress={onFillInTerminal}
+            testID="user-command-fill-terminal"
+          >
+            {t("userCommand.fillInTerminal")}
+          </Button>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 interface SettledCommandBodyProps {
   command?: string;
   note?: string;
+  errorText?: string;
   output?: string;
   outputStatus?: string;
+  onFillInTerminal?: () => void;
 }
 
-function SettledCommandBody({ command, note, output, outputStatus }: SettledCommandBodyProps) {
+function SettledCommandBody({
+  command,
+  note,
+  errorText,
+  output,
+  outputStatus,
+  onFillInTerminal,
+}: SettledCommandBodyProps) {
   const { t } = useTranslation();
   const hasOutput = Boolean(output && output.length > 0);
   const showEmptyOutput = !hasOutput && (outputStatus === "completed" || outputStatus === "failed");
@@ -504,6 +635,7 @@ function SettledCommandBody({ command, note, output, outputStatus }: SettledComm
           $ {command}
         </Text>
       ) : null}
+      {errorText ? <Text style={styles.errorText}>{errorText}</Text> : null}
       {note ? <Text style={styles.noteText}>{note}</Text> : null}
       {hasOutput ? (
         <ScrollView style={styles.outputScroll} nestedScrollEnabled>
@@ -513,6 +645,19 @@ function SettledCommandBody({ command, note, output, outputStatus }: SettledComm
         </ScrollView>
       ) : null}
       {showEmptyOutput ? <Text style={styles.emptyOutput}>{t("agentShell.noOutput")}</Text> : null}
+      {command && onFillInTerminal ? (
+        <View style={styles.actionsRow}>
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={terminalIcon}
+            onPress={onFillInTerminal}
+            testID="user-command-fill-terminal"
+          >
+            {t("userCommand.fillInTerminal")}
+          </Button>
+        </View>
+      ) : null}
     </>
   );
 }
@@ -536,16 +681,27 @@ function UserCommandHeaderStatus({
 }
 
 function useUserCommandCardActions(params: {
+  serverId: string | null;
   client: DaemonClient | null | undefined;
   livePrompt: UserCommandPrompt | undefined;
   editedCommand: string;
   shareOutput: boolean;
+  upsertUserCommandPrompt?: (serverId: string, prompt: UserCommandPrompt) => void;
   setShareOutput: React.Dispatch<React.SetStateAction<boolean>>;
   setFullscreenOpen: React.Dispatch<React.SetStateAction<boolean>>;
   t: (key: string) => string;
 }) {
-  const { client, livePrompt, editedCommand, shareOutput, setShareOutput, setFullscreenOpen, t } =
-    params;
+  const {
+    serverId,
+    client,
+    livePrompt,
+    editedCommand,
+    shareOutput,
+    upsertUserCommandPrompt,
+    setShareOutput,
+    setFullscreenOpen,
+    t,
+  } = params;
   const [submitting, setSubmitting] = useState<"run" | "decline" | null>(null);
   const [completing, setCompleting] = useState(false);
   const [togglingShare, setTogglingShare] = useState(false);
@@ -593,13 +749,24 @@ function useUserCommandCardActions(params: {
       });
       if (!response.success) {
         setActionError(response.error ?? t("userCommand.actionFailed"));
+      } else if (response.prompt && serverId) {
+        upsertUserCommandPrompt?.(serverId, response.prompt);
       }
     } catch (error) {
       setActionError(error instanceof Error ? error.message : t("userCommand.actionFailed"));
     } finally {
       setSubmitting(null);
     }
-  }, [client, editedCommand, livePrompt, shareOutput, submitting, t]);
+  }, [
+    client,
+    editedCommand,
+    livePrompt,
+    serverId,
+    shareOutput,
+    submitting,
+    t,
+    upsertUserCommandPrompt,
+  ]);
 
   const handleDecline = useCallback(async () => {
     if (!client || !livePrompt || submitting !== null) return;
@@ -657,6 +824,8 @@ function useUserCommandCardActions(params: {
 
 function UserCommandCardBody(props: {
   data: ResolvedUserCommandData;
+  awaitingPrompt: boolean;
+  errorText?: string;
   serverId: string | null;
   readOnly: boolean;
   editedCommand: string;
@@ -680,6 +849,7 @@ function UserCommandCardBody(props: {
   onSendQuickInput: (data: string) => void;
   onOpenInTerminalTab: () => void;
   onComplete: () => void;
+  onFillInTerminal?: () => void;
 }) {
   const { data } = props;
   if (data.liveStatus === "pending") {
@@ -725,24 +895,35 @@ function UserCommandCardBody(props: {
       />
     );
   }
+  if (props.awaitingPrompt) {
+    return (
+      <AwaitingCommandBody
+        command={data.effectiveCommand}
+        onFillInTerminal={props.onFillInTerminal}
+      />
+    );
+  }
   return (
     <SettledCommandBody
       command={data.effectiveCommand}
       note={data.outputNote}
+      errorText={props.errorText}
       output={data.outputText}
       outputStatus={data.outputStatus}
+      onFillInTerminal={props.onFillInTerminal}
     />
   );
 }
 
-function resolveCardBorderStyle(liveStatus: "pending" | "running" | null) {
-  if (liveStatus === "pending") return styles.cardPending;
+function resolveCardBorderStyle(liveStatus: "pending" | "running" | null, awaitingPrompt: boolean) {
+  if (liveStatus === "pending" || awaitingPrompt) return styles.cardPending;
   if (liveStatus === "running") return styles.cardRunning;
   return styles.cardSettled;
 }
 
 function UserCommandCardHeader(props: {
   liveStatus: "pending" | "running" | null;
+  awaitingPrompt: boolean;
   outputStatus: string | undefined;
   status: UserCommandCardProps["status"];
   outputExitCode: number | null | undefined;
@@ -755,11 +936,13 @@ function UserCommandCardHeader(props: {
   const headerMeta = resolveUserCommandHeaderMeta(
     t,
     props.liveStatus,
+    props.awaitingPrompt,
     props.outputStatus,
     props.status,
   );
   const settledBadgeStatus: UserCommandCardProps["status"] =
     props.outputStatus === "failed" ? "failed" : props.status;
+  const headerLocked = props.liveStatus !== null || props.awaitingPrompt;
   const headerAccessibilityState = useMemo(
     () => ({ expanded: props.isExpanded }),
     [props.isExpanded],
@@ -769,7 +952,7 @@ function UserCommandCardHeader(props: {
     <View style={styles.headerRow}>
       <PressHighlight
         onPress={props.onToggleExpanded}
-        disabled={props.liveStatus !== null}
+        disabled={headerLocked}
         accessibilityRole="button"
         accessibilityState={headerAccessibilityState}
         style={styles.header}
@@ -787,7 +970,7 @@ function UserCommandCardHeader(props: {
             settledBadgeStatus={settledBadgeStatus}
             outputExitCode={props.outputExitCode}
           />
-          {props.liveStatus === null ? (
+          {!headerLocked ? (
             <View style={props.isExpanded ? styles.chevronOpen : undefined}>
               <ThemedChevron size={14} uniProps={mutedColor} />
             </View>
@@ -820,7 +1003,24 @@ function useUserCommandSession(serverId: string | null, agentId: string) {
       ? (state.sessions[serverId]?.pendingUserCommandPrompts ?? EMPTY_PROMPTS)
       : EMPTY_PROMPTS,
   );
-  return { client, agentCwd, pendingPrompts };
+  const supportsUserCommandHandoff = useSessionStore(
+    (state) =>
+      (serverId
+        ? state.sessions[serverId]?.serverInfo?.features?.userCommandHandoff === true
+        : false) || false,
+  );
+  const setPendingUserCommandPrompts = useSessionStore(
+    (state) => state.setPendingUserCommandPrompts,
+  );
+  const upsertUserCommandPrompt = useSessionStore((state) => state.upsertUserCommandPrompt);
+  return {
+    client,
+    agentCwd,
+    pendingPrompts,
+    supportsUserCommandHandoff,
+    setPendingUserCommandPrompts,
+    upsertUserCommandPrompt,
+  };
 }
 
 function canExpandRunningCommand(data: ResolvedUserCommandData, serverId: string | null): boolean {
@@ -834,6 +1034,7 @@ export function UserCommandCard({
   agentId,
   detail,
   status,
+  error,
   readOnly = false,
   disableOuterSpacing = false,
 }: UserCommandCardProps) {
@@ -841,7 +1042,15 @@ export function UserCommandCard({
   const hold = useDisclosureHold();
   const paneContext = usePaneContextOptional();
   const paneFocus = usePaneFocusOptional();
-  const { client, agentCwd, pendingPrompts } = useUserCommandSession(serverId, agentId);
+  const onPrefillShell = useMarkdownShellPrefill();
+  const {
+    client,
+    agentCwd,
+    pendingPrompts,
+    supportsUserCommandHandoff,
+    setPendingUserCommandPrompts,
+    upsertUserCommandPrompt,
+  } = useUserCommandSession(serverId, agentId);
 
   const data = useMemo(
     () =>
@@ -855,6 +1064,12 @@ export function UserCommandCard({
       }),
     [agentCwd, agentId, detail, pendingPrompts, readOnly, status],
   );
+
+  const awaitingPrompt =
+    data.liveStatus === null &&
+    !readOnly &&
+    (status === "running" || data.outputStatus === "waiting");
+  const errorText = useMemo(() => formatToolError(error), [error]);
 
   const [editedCommand, setEditedCommand] = useState(data.effectiveCommand);
   const [shareOutput, setShareOutput] = useState(data.livePrompt?.shareOutput ?? true);
@@ -873,24 +1088,59 @@ export function UserCommandCard({
     if (livePromptShareOutput !== undefined) setShareOutput(livePromptShareOutput);
   }, [livePromptShareOutput, livePromptId]);
 
+  // Recover the live prompt if a broadcast was missed or the host hasn't been updated yet.
+  useEffect(() => {
+    if (
+      !awaitingPrompt ||
+      !serverId ||
+      !client ||
+      !supportsUserCommandHandoff ||
+      typeof client.listUserCommandPrompts !== "function"
+    ) {
+      return;
+    }
+    let active = true;
+    void client
+      .listUserCommandPrompts()
+      .then(({ prompts }) => {
+        if (active) setPendingUserCommandPrompts?.(serverId, prompts);
+        return undefined;
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [awaitingPrompt, client, serverId, setPendingUserCommandPrompts, supportsUserCommandHandoff]);
+
   const actions = useUserCommandCardActions({
+    serverId,
     client,
     livePrompt: data.livePrompt,
     editedCommand,
     shareOutput,
+    upsertUserCommandPrompt,
     setShareOutput,
     setFullscreenOpen,
     t,
   });
 
-  const isExpanded = data.liveStatus !== null || userExpanded;
+  const isExpanded = data.liveStatus !== null || awaitingPrompt || userExpanded;
   const toggleExpanded = useCallback(() => {
-    if (data.liveStatus !== null) return;
+    if (data.liveStatus !== null || awaitingPrompt) return;
     hold(() => setUserExpanded((current) => !current));
-  }, [data.liveStatus, hold]);
+  }, [awaitingPrompt, data.liveStatus, hold]);
 
   const handleOpenFullscreen = useCallback(() => setFullscreenOpen(true), []);
   const handleCloseFullscreen = useCallback(() => setFullscreenOpen(false), []);
+
+  const shellPrefillText = useMemo(
+    () => (data.effectiveCommand ? formatShellComposerPrefill(data.effectiveCommand) : null),
+    [data.effectiveCommand],
+  );
+  const handleFillInTerminal = useMemo(() => {
+    if (readOnly || !onPrefillShell || !shellPrefillText) return undefined;
+    return () => onPrefillShell(shellPrefillText);
+  }, [onPrefillShell, readOnly, shellPrefillText]);
 
   const handleSendQuickInput = useCallback(
     (inputData: string) => {
@@ -919,13 +1169,14 @@ export function UserCommandCard({
     <View
       style={[
         styles.card,
-        resolveCardBorderStyle(data.liveStatus),
+        resolveCardBorderStyle(data.liveStatus, awaitingPrompt),
         disableOuterSpacing && styles.cardNoOuterSpacing,
       ]}
       testID="user-command-card"
     >
       <UserCommandCardHeader
         liveStatus={data.liveStatus}
+        awaitingPrompt={awaitingPrompt}
         outputStatus={data.outputStatus}
         status={status}
         outputExitCode={data.outputExitCode}
@@ -942,6 +1193,8 @@ export function UserCommandCard({
           ) : null}
           <UserCommandCardBody
             data={data}
+            awaitingPrompt={awaitingPrompt}
+            errorText={errorText}
             serverId={serverId}
             readOnly={readOnly}
             editedCommand={editedCommand}
@@ -965,6 +1218,7 @@ export function UserCommandCard({
             onSendQuickInput={handleSendQuickInput}
             onOpenInTerminalTab={handleOpenInTerminalTab}
             onComplete={actions.handleComplete}
+            onFillInTerminal={handleFillInTerminal}
           />
         </View>
       ) : null}
@@ -1153,6 +1407,15 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     fontStyle: "italic",
+  },
+  syncingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  syncingText: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   errorText: {
     color: theme.colors.palette.red[500],

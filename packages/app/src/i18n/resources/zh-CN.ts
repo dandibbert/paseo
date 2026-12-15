@@ -4243,6 +4243,8 @@ export const zhCN: TranslationResources = {
     completeAndReturn: "完成并回传",
     completing: "回传中...",
     actionFailed: "无法完成该命令请求",
+    syncingPrompt: "正在同步命令请求...",
+    fillInTerminal: "填入 ! 终端执行",
   },
   externalProtocolPrompt: {
     title: "打开外部链接",

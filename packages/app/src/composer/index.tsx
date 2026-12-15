@@ -897,7 +897,7 @@ interface ComposerProps {
   /** Controlled agent controls rendered in input area (draft flows). */
   agentControls?: DraftAgentControlsProps;
   /** Extra styles merged onto the message input wrapper (e.g. elevated background). */
-  inputWrapperStyle?: import("react-native").ViewStyle;
+  inputWrapperStyle?: import("react-native").StyleProp<import("react-native").ViewStyle>;
   /** Optional panel/container layout breakpoint. Defaults to the screen breakpoint. */
   isCompactLayout?: boolean;
   /**
@@ -2632,13 +2632,7 @@ function ComposerContentImpl({
     (waitForForgeAutoAttachOnSubmit && isForgeResolving) ||
     isShellBlocked;
   const effectiveInputWrapperStyle = useMemo(
-    () =>
-      isShellDraft
-        ? (RNStyleSheet.flatten([
-            inputWrapperStyle,
-            styles.shellInputWrapper,
-          ]) as import("react-native").ViewStyle)
-        : inputWrapperStyle,
+    () => (isShellDraft ? [inputWrapperStyle, styles.shellInputWrapper] : inputWrapperStyle),
     [inputWrapperStyle, isShellDraft],
   );
   const shellModeBanner = useMemo(() => {
@@ -3079,6 +3073,35 @@ const styles = StyleSheet.create((theme: Theme) => ({
     flex: 1,
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
+  },
+  shellInputWrapper: {
+    borderColor: theme.colors.palette.blue[500],
+  },
+  shellModeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: theme.spacing[2],
+  },
+  shellModeBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: 2,
+    borderRadius: theme.borderRadius.sm,
+    backgroundColor: theme.colors.surface2,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.palette.blue[500],
+  },
+  shellModeBadgeText: {
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+    color: theme.colors.palette.blue[500],
+  },
+  shellModeHintText: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.palette.amber[500],
   },
 })) as unknown as Record<string, object>;
 

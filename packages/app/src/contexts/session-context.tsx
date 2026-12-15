@@ -713,7 +713,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
-    const unsubUserCommandUpdated = client.on("user_command_prompt_updated", (message) => {
+    const unsubUserCommandUpdated = onFeed("user_command_prompt_updated", (message) => {
       if (message.type !== "user_command_prompt_updated") {
         return;
       }

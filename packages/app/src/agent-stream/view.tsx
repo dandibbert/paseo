@@ -994,7 +994,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             );
           }
 
-          if (isTerminalControlToolName(data.name)) {
+          if (isTerminalControlToolName(data.name, data.mcp)) {
             return (
               <TerminalControlCard
                 serverId={resolvedServerId}
@@ -1007,13 +1007,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             );
           }
 
-          if (isUserCommandToolName(data.name)) {
+          if (isUserCommandToolName(data.name, data.mcp)) {
             return (
               <UserCommandCard
                 serverId={resolvedServerId}
                 agentId={agentId}
                 detail={data.detail}
                 status={data.status}
+                error={data.error}
                 readOnly={readOnly}
                 disableOuterSpacing={!isLastInSequence}
               />

@@ -59,7 +59,7 @@ export function isTerminalControlToolCallItem(item: StreamItem): item is ToolCal
   return (
     item.kind === "tool_call" &&
     item.payload.source === "agent" &&
-    isTerminalControlToolName(item.payload.data.name)
+    isTerminalControlToolName(item.payload.data.name, item.payload.data.mcp)
   );
 }
 
@@ -67,7 +67,7 @@ export function isUserCommandToolCallItem(item: StreamItem): item is ToolCallIte
   return (
     item.kind === "tool_call" &&
     item.payload.source === "agent" &&
-    isUserCommandToolName(item.payload.data.name)
+    isUserCommandToolName(item.payload.data.name, item.payload.data.mcp)
   );
 }
 
@@ -112,8 +112,8 @@ export function isGroupableToolCall(
     !(descriptor.detail.type === "shell" && descriptor.detail.origin === "user") &&
     descriptor.name.trim().toLowerCase() !== "speak" &&
     !isRenderUiToolName(descriptor.name) &&
-    !isTerminalControlToolName(descriptor.name) &&
-    !isUserCommandToolName(descriptor.name)
+    !isTerminalControlToolName(descriptor.name, descriptor.mcp) &&
+    !isUserCommandToolName(descriptor.name, descriptor.mcp)
   );
 }
 

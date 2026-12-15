@@ -6,8 +6,26 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { AgentPromptInput } from "./agent/agent-sdk-types.js";
 import { DaemonClient } from "./test-utils/daemon-client.js";
 import { createTestAgentClients } from "./test-utils/fake-agent-client.js";
+import { readLocalCredential } from "./local-credential.js";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
 import { expect, test } from "vitest";
+
+function createAgentMcpTransport(
+  daemon: { port: number; paseoHome: string },
+  agentId: string,
+): StreamableHTTPClientTransport {
+  const localToken = readLocalCredential(daemon.paseoHome);
+  return new StreamableHTTPClientTransport(
+    new URL(`http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${agentId}`),
+    localToken
+      ? {
+          requestInit: {
+            headers: { Authorization: `Bearer ${localToken}` },
+          },
+        }
+      : undefined,
+  );
+}
 
 interface RecordedControlAttention {
   terminalId: string;
@@ -157,11 +175,7 @@ test("E2E: ! shell command mode lifecycle, isolation, context attachment, and re
     });
     await timelineSub.ready;
 
-    await mcp1.connect(
-      new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${daemon1.port}/mcp/agents?callerAgentId=${agent.id}`),
-      ),
-    );
+    await mcp1.connect(createAgentMcpTransport(daemon1, agent.id));
 
     // 1. Run first shell command (simulate OSC 633;D;0 exit marker in bash)
     const firstRun = await client1.runAgentShellCommand({
@@ -384,11 +398,7 @@ test("E2E: agent request_terminal_control -> attention event + key lock + user P
       title: "Take Control E2E",
     });
 
-    await mcp.connect(
-      new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${agent.id}`),
-      ),
-    );
+    await mcp.connect(createAgentMcpTransport(daemon, agent.id));
 
     // 1. Agent creates a regular interactive terminal
     const createdTerm = await mcp.callTool({
@@ -481,6 +491,95 @@ test("E2E: agent request_terminal_control -> attention event + key lock + user P
     expect(declineRes.success).toBe(true);
     const declineToolRes = await declinePromise;
     expect(declineToolRes.structuredContent).toMatchObject({ status: "declined" });
+  } finally {
+    await mcp.close().catch(() => undefined);
+    await client.close().catch(() => undefined);
+    await daemon.close().catch(() => undefined);
+    await rm(workRoot, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("E2E: agent request_user_command -> live user_command_prompt_updated on modern client -> run -> auto-return", async () => {
+  const workRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-user-cmd-e2e-"));
+  const daemon = await createTestPaseoDaemon({ mcpEnabled: true });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "0.21.2",
+  });
+  const mcp = new Client({ name: "e2e-user-cmd-mcp", version: "1.0.0" });
+
+  try {
+    await client.connect();
+    await client.fetchAgents({ subscribe: {} });
+
+    const receivedSnapshots: Array<{ promptsCount: number; status?: string; resolution?: string }> =
+      [];
+    const feeds = client.observeEvents(["terminal_attention_required"], { notifications: true });
+    feeds.subscribe({
+      snapshot: () => undefined,
+      update: (message) => {
+        if (message.type === "user_command_prompt_updated") {
+          receivedSnapshots.push({
+            promptsCount: message.payload.prompts.length,
+            status: message.payload.changedPrompt?.status,
+            resolution: message.payload.resolution,
+          });
+        }
+      },
+    });
+    await feeds.ready;
+
+    const agent = await client.createAgent({
+      provider: "claude",
+      cwd: workRoot,
+      title: "User Command E2E",
+    });
+
+    await mcp.connect(createAgentMcpTransport(daemon, agent.id));
+
+    // 1. Agent calls request_user_command; modern client must receive live broadcast without polling.
+    const toolPromise = mcp.callTool({
+      name: "request_user_command",
+      arguments: {
+        command: "printf 'USER_CMD_LIVE_OK\\n'; printf '\\033]633;D;0\\007'",
+        reason: "Verify live user command handoff delivery",
+      },
+    });
+
+    await expect
+      .poll(() => receivedSnapshots.find((entry) => entry.status === "pending") ?? null, {
+        timeout: 10_000,
+      })
+      .toMatchObject({ promptsCount: 1, status: "pending" });
+
+    const listed = await client.listUserCommandPrompts();
+    expect(listed.prompts).toHaveLength(1);
+    const promptId = listed.prompts[0].id;
+
+    // 2. Client runs the command in one tap and returns output automatically.
+    const runRes = await client.runUserCommandPrompt({
+      promptId,
+      command: "printf 'USER_CMD_LIVE_OK\\n'; printf '\\033]633;D;0\\007'",
+      shareOutput: true,
+    });
+    expect(runRes.success).toBe(true);
+
+    const toolResult = await toolPromise;
+    expect(toolResult.isError).not.toBe(true);
+    expect(toolResult.structuredContent).toMatchObject({
+      status: "completed",
+      exitCode: 0,
+    });
+    expect((toolResult.structuredContent as { output: string }).output).toContain(
+      "USER_CMD_LIVE_OK",
+    );
+
+    // 3. Final resolution broadcast clears pending prompts on the connected client.
+    await expect
+      .poll(() => receivedSnapshots.find((entry) => entry.resolution === "completed") ?? null, {
+        timeout: 10_000,
+      })
+      .toMatchObject({ promptsCount: 0, resolution: "completed" });
   } finally {
     await mcp.close().catch(() => undefined);
     await client.close().catch(() => undefined);
