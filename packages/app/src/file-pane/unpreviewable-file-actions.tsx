@@ -42,8 +42,8 @@ export function UnpreviewableFileActions({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const { workspaceId: paneWorkspaceId } = usePaneContext();
-  const workspaceId = workspaceIdProp ?? paneWorkspaceId;
+  const { workspace } = usePaneContext();
+  const workspaceId = workspaceIdProp ?? workspace.workspaceId;
   const download = useFileDownload({ serverId, workspaceId, workspaceRoot });
   const isLocalDaemon = useIsLocalDaemon(serverId);
   const { targets } = useDesktopOpenTargets({ isLocalExecution: isLocalDaemon });

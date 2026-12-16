@@ -38,7 +38,7 @@ import {
   streamExplorerFile,
   writeExplorerFile,
 } from "../../file-explorer/service.js";
-import { workspaceFileObserver, type FileObserver } from "../../file-explorer/observer.js";
+import type { FileObserver } from "../../file-explorer/observer.js";
 import { getProjectIcon } from "../../../utils/project-icon.js";
 import { DAEMON_STATE_ACCESS_MESSAGE, type DaemonStateGuard } from "../../daemon-state-guard.js";
 
@@ -61,7 +61,7 @@ export interface WorkspaceFilesSessionOptions {
   paseoHome: string;
   daemonState: DaemonStateGuard;
   logger: pino.Logger;
-  fileObserver?: FileObserver;
+  fileObserver: FileObserver;
 }
 
 /**
@@ -86,7 +86,7 @@ export class WorkspaceFilesSession {
     this.downloadTokenStore = options.downloadTokenStore;
     this.logger = options.logger;
     this.fileUploads = new FileUploadStore({ paseoHome: options.paseoHome });
-    this.fileObserver = options.fileObserver ?? workspaceFileObserver;
+    this.fileObserver = options.fileObserver;
     this.daemonState = options.daemonState;
   }
 

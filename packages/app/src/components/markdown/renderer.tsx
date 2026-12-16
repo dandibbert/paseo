@@ -21,7 +21,13 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { MARKDOWN_BLOCK_GAP } from "@/styles/density";
 import { MarkdownBlockStack } from "./block-stack";
-import { LinkMenu, useLinkMenuLongPress, useOpenLinkMenu, type LinkMenuSubject } from "./link-menu";
+import {
+  LinkMenu,
+  useLinkMenuLongPress,
+  useOpenLinkMenu,
+  type LinkMenuSubject,
+  type LinkMenuWorkspace,
+} from "./link-menu";
 import { useMarkdownScrollGuard } from "./scroll-guard";
 import { WEB_RENDERERS } from "./renderers";
 import { createMarkdownStyles } from "./styles";
@@ -258,6 +264,22 @@ function resolveHostImageContext(
   };
 }
 
+function resolveLinkMenuWorkspace(
+  environment: ReturnType<typeof useAssistantFileLinkEnvironment>,
+  httpsOnly: boolean,
+): LinkMenuWorkspace | null {
+  if (httpsOnly || !environment.workspaceRoot) return null;
+  if (environment.workspace) {
+    return { workspace: environment.workspace, workspaceRoot: environment.workspaceRoot };
+  }
+  if (!environment.serverId) return null;
+  return {
+    workspace: null,
+    serverId: environment.serverId,
+    workspaceRoot: environment.workspaceRoot,
+  };
+}
+
 const MarkdownPart = memo(function MarkdownPart({
   text,
   compact = false,
@@ -331,20 +353,23 @@ const MarkdownPart = memo(function MarkdownPart({
   });
   const describeLink = useStableEvent((pressed: LinkPressEvent): LinkMenuSubject | null => {
     const link = readLink(pressed);
-    const { serverId, workspaceId, workspaceRoot } = environment;
-    const workspace =
-      !httpsOnly && serverId && workspaceRoot ? { serverId, workspaceId, workspaceRoot } : null;
+    const linkWorkspace = resolveLinkMenuWorkspace(environment, httpsOnly);
     const describeUrl = (url: string): LinkMenuSubject | null => {
       const classified = classifyLink(url);
       if (classified.kind === "block") return null;
-      return { kind: "link", linkKind: classified.kind, url: classified.url, workspace };
+      return {
+        kind: "link",
+        linkKind: classified.kind,
+        url: classified.url,
+        workspace: linkWorkspace,
+      };
     };
     if (link.kind === "web") return describeUrl(link.url);
     if (link.kind !== "source") return null;
     const inspection = actions.inspect(link.source);
     if (inspection?.kind === "url") return describeUrl(inspection.url);
-    if (!inspection || !workspace) return null;
-    return { kind: "path", source: link.source, inspection, workspace };
+    if (!inspection || !linkWorkspace) return null;
+    return { kind: "path", source: link.source, inspection, workspace: linkWorkspace };
   });
   // Native taps on web links confirm in the link menu instead of leaving the app at once.
   const confirmsLink = useStableEvent(

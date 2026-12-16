@@ -10,7 +10,7 @@ export function SidebarProjectLocations({
   project,
   summary,
 }: {
-  project: SidebarProjectEntry;
+  project: Pick<SidebarProjectEntry, "viewKey" | "hosts">;
   summary: string;
 }) {
   const { t } = useTranslation();

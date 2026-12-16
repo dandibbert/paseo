@@ -21,6 +21,7 @@ type SupervisorLifecycleMessage =
       type: "paseo:ready";
       listen: string;
       serverId: string;
+      ownerEndpoint?: string;
     }
   | {
       type: "paseo:restart";
@@ -389,10 +390,12 @@ async function main() {
     if (!listen) {
       throw new Error("Daemon did not expose a listen target after startup");
     }
+    const ownerEndpoint = daemon.getOwnerEndpoint();
     sendSupervisorLifecycleMessage({
       type: "paseo:ready",
       listen,
       serverId: daemon.getServerId(),
+      ...(ownerEndpoint ? { ownerEndpoint } : {}),
     });
   } catch (err) {
     logger.fatal({ err }, "Daemon failed to start listening");

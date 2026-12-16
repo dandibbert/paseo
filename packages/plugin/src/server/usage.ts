@@ -114,6 +114,11 @@ export interface UsageSourceRegistration {
   providers?: readonly string[];
   /** Fetch only in response to an explicit usage refresh. Passive reads serve the last result. */
   manual?: boolean;
+  /**
+   * Non-secret config-directory or credential-store locator environment variable names
+   * forwarded to `discover` for configured providers matching `providers`.
+   */
+  locatorEnvKeys?: readonly string[];
   input: ZodType;
   /**
    * When Paseo calls `fetch`. "automatic" (the default) fetches when a client lists usage and

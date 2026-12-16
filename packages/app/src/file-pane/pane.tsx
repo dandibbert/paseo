@@ -36,8 +36,8 @@ export function FilePane({
   location: WorkspaceFileLocation;
   navigationRevision: number;
 }) {
-  const { workspaceId: paneWorkspaceId } = usePaneContext();
-  const workspaceId = workspaceIdProp ?? paneWorkspaceId;
+  const { workspace } = usePaneContext();
+  const workspaceId = workspaceIdProp ?? workspace.workspaceId;
   const connectionStatus = useHostRuntimeConnectionStatus(serverId);
   const isHostUnavailable = connectionStatus === "offline" || connectionStatus === "error";
   const root = workspaceRoot.trim();
