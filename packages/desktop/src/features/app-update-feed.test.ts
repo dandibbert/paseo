@@ -264,4 +264,56 @@ describe("updates across 30 Nightlies followed by a Stable", () => {
     // Opting into Nightly from a newer Stable never downgrades.
     expect(await check(github, currentReader("nightly"), "0.21.4")).toBe("up to date");
   });
+
+  it("preserves a packaged generic app-update.yml feed instead of querying getpaseo/paseo", async () => {
+    const customDir = await mkdtemp(path.join(os.tmpdir(), "paseo-personal-feed-"));
+    try {
+      const { writeFile } = await import("node:fs/promises");
+      const personalFeedUrl =
+        "https://github.com/dandibbert/paseo/releases/download/personal-updates";
+      await writeFile(
+        path.join(customDir, "app-update.yml"),
+        `provider: generic\nurl: ${personalFeedUrl}\n`,
+      );
+
+      const requestedPaths: string[] = [];
+      const personalServer = {
+        respond(url: URL): string {
+          requestedPaths.push(url.pathname);
+          if (
+            url.pathname === "/dandibbert/paseo/releases/download/personal-updates/beta-mac.yml"
+          ) {
+            return manifest("0.21.5-personal.124.59");
+          }
+          if (
+            url.pathname === "/dandibbert/paseo/releases/download/personal-updates/latest-mac.yml"
+          ) {
+            return manifest("0.13.0-personal.66");
+          }
+          throw new HttpError(404, `Unexpected path ${url.pathname}`);
+        },
+      } as unknown as FakeGitHub;
+
+      const stableUpdater = new HarnessUpdater("0.21.4-personal.124.58", customDir, personalServer);
+      configureAppUpdateFeed(stableUpdater, "stable");
+      const stableResult = await stableUpdater.checkForUpdates();
+      expect(stableResult?.isUpdateAvailable).toBe(false);
+
+      const nightlyUpdater = new HarnessUpdater(
+        "0.21.4-personal.124.58",
+        customDir,
+        personalServer,
+      );
+      configureAppUpdateFeed(nightlyUpdater, "nightly");
+      const nightlyResult = await nightlyUpdater.checkForUpdates();
+      expect(nightlyResult?.isUpdateAvailable).toBe(true);
+      expect(nightlyResult?.updateInfo.version).toBe("0.21.5-personal.124.59");
+      expect(requestedPaths).toEqual([
+        "/dandibbert/paseo/releases/download/personal-updates/latest-mac.yml",
+        "/dandibbert/paseo/releases/download/personal-updates/beta-mac.yml",
+      ]);
+    } finally {
+      await rm(customDir, { recursive: true, force: true });
+    }
+  });
 });
