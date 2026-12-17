@@ -1215,6 +1215,19 @@ export function toAgentUsage(tokenUsage: unknown): AgentUsage | undefined {
   };
 }
 
+interface PendingSubmission {
+  clientMessageId: string;
+  /** Null matches any echo: the turn's first prompt is echoed in provider-expanded form. */
+  text: string | null;
+}
+
+function findPendingSubmissionIndexByText(entries: PendingSubmission[], text: string): number {
+  const exact = entries.findIndex((entry) => entry.text === null || entry.text === text);
+  if (exact >= 0) return exact;
+  const trimmed = text.trim();
+  return entries.findIndex((entry) => entry.text?.trim() === trimmed);
+}
+
 function extractUserText(content: unknown): string | null {
   if (!Array.isArray(content)) return null;
   const parts: string[] = [];
@@ -4141,7 +4154,8 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly turnNamespace = randomUUID();
   private nextTurnOrdinal = 0;
   private activeForegroundTurnId: string | null = null;
-  private activeClientMessageId: string | null = null;
+  /** Client-tagged prompts of the active turn, in submission order, waiting for their provider echo. */
+  private pendingSubmissions: PendingSubmission[] = [];
   private cachedRuntimeInfo: AgentRuntimeInfo | null = null;
   /** The tier the options ask for; `serviceTier` is what the current model can honor. */
   private requestedServiceTier: string | null = null;
@@ -4250,6 +4264,12 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly usageSessionKey = randomUUID();
   private readonly harnessEnvironment: Record<string, string>;
   private readImportedSettings: boolean;
+  private importedThreadName: string | null = null;
+
+  /** The explicit thread name from Codex's thread/resume response during import. */
+  get nativeThreadName(): string | null {
+    return this.importedThreadName;
+  }
 
   usageSession() {
     if (this.closed) return null;
@@ -4562,7 +4582,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       });
     }
     this.activeForegroundTurnId = null;
-    this.activeClientMessageId = null;
+    this.pendingSubmissions = [];
     this.acceptedTurnId = null;
     this.currentTurnId = null;
     this.pendingForegroundTurnIdentification?.resolve(null);
@@ -5062,6 +5082,11 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (!this.readImportedSettings) return;
 
     const thread = toObjectRecord(response);
+    const threadRecord = toObjectRecord(thread?.thread);
+    const nativeName = typeof threadRecord?.name === "string" ? threadRecord.name.trim() : "";
+    if (nativeName) {
+      this.importedThreadName = nativeName;
+    }
     if (!this.config.model && typeof thread?.model === "string" && thread.model) {
       this.config.model = thread.model;
     }
@@ -5370,7 +5395,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       const turnStart = await this.buildTurnStartParams(effectivePrompt, options);
       const turnId = this.createTurnId();
       this.activeForegroundTurnId = turnId;
-      this.activeClientMessageId = options?.clientMessageId ?? null;
+      this.pendingSubmissions = options?.clientMessageId
+        ? [{ clientMessageId: options.clientMessageId, text: null }]
+        : [];
       this.acceptedTurnId = null;
       this.currentTurnId = null;
       this.pendingForegroundTurnIdentification?.resolve(null);
@@ -5410,7 +5437,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.pendingForegroundTurnIdentification?.resolve(null);
       this.pendingForegroundTurnIdentification = null;
       this.activeForegroundTurnId = null;
-      this.activeClientMessageId = null;
+      this.pendingSubmissions = [];
       this.acceptedTurnId = null;
       if (pendingStart.cancelRequested && !(error instanceof AgentTurnStartCanceledError)) {
         throw new AgentTurnStartCanceledError();
@@ -5497,6 +5524,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (!this.matchesSteerAdmission(admission)) {
       return { status: "unavailable" };
     }
+    const pendingSteer = options.clientMessageId
+      ? { clientMessageId: options.clientMessageId, text: extractUserText(input) }
+      : null;
+    if (pendingSteer) this.pendingSubmissions.push(pendingSteer);
     try {
       const response = await admission.client.request(
         "turn/steer",
@@ -5519,6 +5550,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       }
       return { status: "accepted" };
     } catch (error) {
+      if (pendingSteer) {
+        this.pendingSubmissions = this.pendingSubmissions.filter((entry) => entry !== pendingSteer);
+      }
       if (isDefinitiveCodexSteerRejection(error)) return { status: "unavailable" };
       throw error;
     }
@@ -6556,7 +6590,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.subscribers.clear();
     this.startupEvents = null;
     this.activeForegroundTurnId = null;
-    this.activeClientMessageId = null;
+    this.pendingSubmissions = [];
     this.acceptedTurnId = null;
     this.pendingForegroundTurnIdentification?.resolve(null);
     this.pendingForegroundTurnIdentification = null;
@@ -8002,7 +8036,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   private clearForegroundTurnFields(): void {
     this.activeForegroundTurnId = null;
-    this.activeClientMessageId = null;
+    this.pendingSubmissions = [];
     this.acceptedTurnId = null;
     this.currentTurnId = null;
     this.pendingForegroundTurnIdentification?.resolve(null);
@@ -8778,10 +8812,22 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (!this.rememberCodexUserMessageTurn(timelineItem.messageId, parsed.turnId)) {
       return;
     }
-    const clientMessageId = timelineItem.clientMessageId ?? this.activeClientMessageId;
+    const clientMessageId = this.consumePendingSubmission(timelineItem);
     const item = clientMessageId ? { ...timelineItem, clientMessageId } : timelineItem;
-    this.activeClientMessageId = null;
     this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item });
+  }
+
+  /** Returns the client message ID for a user echo and removes its pending entry. */
+  private consumePendingSubmission(
+    echo: Extract<AgentTimelineItem, { type: "user_message" }>,
+  ): string | null {
+    const echoedId = echo.clientMessageId;
+    const index = echoedId
+      ? this.pendingSubmissions.findIndex((entry) => entry.clientMessageId === echoedId)
+      : findPendingSubmissionIndexByText(this.pendingSubmissions, echo.text);
+    if (index < 0) return echoedId ?? null;
+    const [entry] = this.pendingSubmissions.splice(index, 1);
+    return echoedId ?? entry?.clientMessageId ?? null;
   }
 
   private logMcpStartupStatus(params: unknown): void {
@@ -9527,7 +9573,7 @@ export class CodexAppServerAgentClient implements AgentClient {
     launchContext?: AgentLaunchContext;
     options?: AgentResumeSessionOptions;
     readImportedSettings?: boolean;
-  }): Promise<AgentSession> {
+  }): Promise<CodexAppServerAgentSession> {
     const storedConfig = (handle.metadata ?? {}) as Partial<AgentSessionConfig>;
     const merged: AgentSessionConfig = {
       ...storedConfig,
@@ -9625,27 +9671,36 @@ export class CodexAppServerAgentClient implements AgentClient {
   }
 
   async importSession(input: ImportProviderSessionInput, context: ImportProviderSessionContext) {
+    let nativeThreadName: string | null = null;
     const imported = await importSessionFromPersistence({
       provider: CODEX_PROVIDER,
       request: input,
       context,
-      resumeSession: (handle, config, launchContext) =>
-        this.openResumedSession({
+      resumeSession: async (handle, config, launchContext) => {
+        const session = await this.openResumedSession({
           handle,
           overrides: config,
           launchContext,
           readImportedSettings: true,
-        }),
+        });
+        nativeThreadName = session.nativeThreadName;
+        return session;
+      },
     });
     try {
       const runtime = await imported.session.getRuntimeInfo();
+      const importedTitle = imported.config.title ?? nativeThreadName;
+      const importedConfig: AgentSessionConfig = {
+        ...imported.config,
+        model: runtime.model ?? imported.config.model,
+        thinkingOptionId: runtime.thinkingOptionId ?? imported.config.thinkingOptionId,
+      };
+      if (importedTitle) {
+        importedConfig.title = importedTitle;
+      }
       return {
         ...imported,
-        config: {
-          ...imported.config,
-          model: runtime.model ?? imported.config.model,
-          thinkingOptionId: runtime.thinkingOptionId ?? imported.config.thinkingOptionId,
-        },
+        config: importedConfig,
       };
     } catch (error) {
       await imported.session.close();

@@ -42,7 +42,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
 import { startProviderSwitchTurn } from "./agent/provider-switch-turn.js";
-import { validateUploadedFileReference, writeUploadedImage } from "./file-upload/index.js";
+import { validateUploadedFileReference } from "./file-upload/index.js";
 import {
   isDaemonBackgroundWorkItem,
   type AgentBackgroundWorkItem,
@@ -123,6 +123,7 @@ import {
 import {
   ensureAgentLoaded,
   ensureUnarchivedAgentLoaded,
+  loadAgentCommands,
   loadAgentHistory,
 } from "./agent/agent-loading.js";
 import {
@@ -6984,18 +6985,22 @@ export class Session {
     );
 
     try {
-      const existing = this.agentManager.getAgent(agentId);
-      // Check the record even when loaded: a timeline read loads an archived agent for history,
-      // and listing its commands would start the provider process.
-      const stored = await this.agentStorage.get(agentId);
-      const agent =
-        !stored?.archivedAt && (existing || stored)
-          ? await ensureAgentLoaded(agentId, {
-              agentManager: this.agentManager,
-              agentStorage: this.agentStorage,
-              logger: this.sessionLogger,
-            })
-          : null;
+      const source = await loadAgentCommands(agentId, {
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        logger: this.sessionLogger,
+      });
+      if (source?.kind === "draft") {
+        const commands = dedupeSlashCommands(
+          await this.agentManager.listDraftCommands(source.config),
+        );
+        this.emit({
+          type: "list_commands_response",
+          payload: { agentId, commands, error: null, requestId },
+        });
+        return;
+      }
+      const agent = source?.agent ?? null;
 
       if (agent?.session?.listCommands) {
         const commands = dedupeSlashCommands(await agent.session.listCommands());
@@ -11414,13 +11419,14 @@ export class Session {
 
     const agentId = resolved.agentId;
     try {
-      const { prompt, uploadedImages } = await resolveAgentPrompt({
-        paseoHome: this.paseoHome,
-        text: msg.text,
-        images: msg.images,
-        attachments: msg.attachments,
-        logger: this.sessionLogger,
-      });
+      const { prompt, uploadedImages, clientUploadedImages, attachments } =
+        await resolveAgentPrompt({
+          paseoHome: this.paseoHome,
+          text: msg.text,
+          images: msg.images,
+          attachments: msg.attachments,
+          logger: this.sessionLogger,
+        });
       const providerSwitch: QueuedProviderSwitch = {
         provider: msg.provider,
         model: msg.model,
@@ -11436,10 +11442,10 @@ export class Session {
         thinkingOptionId: msg.thinkingOptionId ?? null,
         providerOptions: msg.providerOptions ?? null,
         prompt,
-        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
+        ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
       };
       if (msg.activeTurnBehavior === "queue") {
-        await this.queueProviderSwitch(agentId, msg, providerSwitch, request);
+        await this.queueProviderSwitch(agentId, msg, providerSwitch, request, attachments);
         await this.agentQueue.flush({ agentId });
         const queuedAgent = await this.getAgentPayloadById(agentId);
         this.emitForSource(
@@ -11468,10 +11474,7 @@ export class Session {
             recipientId: agentId,
             prompt,
             text: msg.text,
-            attachments: msg.images?.length ? undefined : msg.attachments,
-            ...(msg.images?.length
-              ? { resolveAttachments: () => this.queuedAttachments(msg) }
-              : {}),
+            attachments,
             uploadedImages,
             messageId: msg.messageId,
             sessionMode: providerSwitch.modeId ?? undefined,
@@ -11587,6 +11590,7 @@ export class Session {
     msg: Extract<SessionInboundMessage, { type: "agent.provider.switch.request" }>,
     providerSwitch: QueuedProviderSwitch,
     request: Record<string, unknown>,
+    attachments: AgentAttachment[],
   ): Promise<void> {
     await this.messageReceipts.accept({
       agentId,
@@ -11599,7 +11603,7 @@ export class Session {
           messageId: msg.messageId,
           fingerprint: fingerprintRequest(request),
           text: msg.text,
-          attachments: await this.queuedAttachments(msg),
+          attachments,
           providerSwitch,
           activeTurnBehavior: "queue",
           clearPendingPermissions: false,
@@ -11610,21 +11614,6 @@ export class Session {
         });
       },
     });
-  }
-
-  /** What a queued message saves: images a client sent inline become uploaded files. */
-  private async queuedAttachments(
-    msg: Pick<
-      Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
-      "images" | "attachments"
-    >,
-  ): Promise<AgentAttachment[]> {
-    const images = await Promise.all(
-      (msg.images ?? []).map((image) =>
-        writeUploadedImage({ paseoHome: this.paseoHome, ...image }),
-      ),
-    );
-    return [...images, ...(msg.attachments ?? [])];
   }
 
   private async handleSendAgentMessageRequest(
@@ -11654,13 +11643,14 @@ export class Session {
         msg.attachments,
         pendingShell?.attachment ?? null,
       );
-      const { prompt, uploadedImages } = await resolveAgentPrompt({
-        paseoHome: this.paseoHome,
-        text: msg.text,
-        images: msg.images,
-        attachments: effectiveAttachments,
-        logger: this.sessionLogger,
-      });
+      const { prompt, uploadedImages, clientUploadedImages, attachments } =
+        await resolveAgentPrompt({
+          paseoHome: this.paseoHome,
+          text: msg.text,
+          images: msg.images,
+          attachments: effectiveAttachments,
+          logger: this.sessionLogger,
+        });
       this.sessionLogger.trace(
         {
           agentId,
@@ -11673,7 +11663,7 @@ export class Session {
       const requested = msg.activeTurnBehavior;
       const request = {
         prompt,
-        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
+        ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
         sourceAgentId: msg.sourceAgentId,
         sourceAgentServerId: msg.sourceAgentServerId,
         sessionMode: msg.sessionMode,
@@ -11690,7 +11680,7 @@ export class Session {
           messageId: msg.messageId,
           fingerprint,
           text: msg.text,
-          attachments: await this.queuedAttachments(msg),
+          attachments,
           ...(msg.sourceAgentId
             ? {
                 source: {
@@ -11722,8 +11712,7 @@ export class Session {
           agentId,
           prompt,
           text: msg.text,
-          attachments: msg.images?.length ? undefined : msg.attachments,
-          ...(msg.images?.length ? { resolveAttachments: () => this.queuedAttachments(msg) } : {}),
+          attachments,
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
           messageId: msg.messageId,
           fingerprint,
