@@ -12,11 +12,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { dispatchComposerAgentMessage, enqueueComposerAgentMessage } from "@/composer/actions";
 import type { SendBehavior } from "@/composer/input/state";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
-import {
-  useSessionStore,
-  selectAgentOptimisticSteerContext,
-  selectAgentTurnPresentation,
-} from "@/stores/session-store";
+import { useSessionStore, selectAgentTurnPresentation } from "@/stores/session-store";
 import { FLOATING_ACTION_BUTTON_CLEARANCE } from "@/components/ui/floating-action-button";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { controlHeightForLayout } from "@/components/ui/control-geometry";
@@ -101,7 +97,6 @@ export function useReviewFeedback(input: {
             attachments: [attachment],
             submission: createMessageSubmissionWriter(serverId),
             activeTurnBehavior,
-            ...selectAgentOptimisticSteerContext(session, recipient.agentId, activeTurnBehavior),
           });
           live.current.toast.show(
             createElement(FeedbackSentMessage, {

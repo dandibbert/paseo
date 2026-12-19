@@ -1,3 +1,4 @@
+import { requestTerminalAutofocus } from "./terminal-autofocus";
 import { TerminalFind, type TerminalPaneFindHandle } from "@/terminal/find";
 import type { TerminalFindResult } from "@/terminal/runtime/terminal-emulator-runtime";
 import type { TerminalCharacterWidths } from "@/terminal/character-widths";
@@ -29,6 +30,7 @@ import { useKeyboardShiftStyle } from "@/keyboard/shift";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import {
+  type TerminalDataInput,
   hasPendingTerminalModifiers,
   resolvePendingModifierDataInput,
 } from "@/utils/terminal-keys";
@@ -95,6 +97,7 @@ import {
 } from "./terminal-resize-debouncer";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useKeyboardFocusSurface } from "@/keyboard";
+import { isWeb } from "@/constants/platform";
 import {
   applyTerminalRendererReadyChange,
   resolveTerminalStreamTarget,
@@ -107,11 +110,7 @@ import type {
   TerminalLocalFileLinkSource,
   TerminalLocalFileLinkTarget,
 } from "@/terminal/local-links/terminal-local-link-provider";
-import {
-  normalizeWorkspaceFileLocation,
-  type OpenFileDisposition,
-  type WorkspaceFileOpenRequest,
-} from "@/workspace/file-open";
+import type { OpenFileDisposition } from "@/workspace/file-open";
 import { shouldRouteWorkspaceUrlToProxiedBrowser } from "@/desktop/browser/proxy";
 import { openExternalUrl } from "@/utils/open-external-url";
 
@@ -123,7 +122,7 @@ interface TerminalPaneProps {
   isPaneFocused: boolean;
   presentation?: TerminalPanePresentation;
   onOpenFileExplorer: () => void;
-  onOpenWorkspaceFile: (request: WorkspaceFileOpenRequest) => void;
+  onOpenPath: (target: TerminalLocalFileLinkTarget, disposition: OpenFileDisposition) => void;
   onOpenBrowserUrl?: (url: string) => void;
 }
 
@@ -299,7 +298,7 @@ export function TerminalPane({
   isPaneFocused,
   presentation = "pane",
   onOpenFileExplorer,
-  onOpenWorkspaceFile,
+  onOpenPath,
   onOpenBrowserUrl,
 }: TerminalPaneProps) {
   const { t } = useTranslation();
@@ -514,25 +513,36 @@ export function TerminalPane({
   );
 
   useEffect(() => {
-    if (!presentationPolicy.autoFocusOnMount || !isPaneFocused || !terminalId) {
+    if (
+      !presentationPolicy.autoFocusOnMount ||
+      !isPaneFocused ||
+      !isTerminalPresented ||
+      !terminalId
+    ) {
       lastAutoFocusKeyRef.current = null;
+      if (!isTerminalPresented || !isPaneFocused) setFocusRequestToken(0);
       return;
     }
-    if (!isWorkspaceFocused) {
+    if (rendererReadyStreamKey !== terminalStreamKey) {
       return;
     }
     const focusKey = `${scopeKey}:${terminalId}`;
-    if (lastAutoFocusKeyRef.current !== focusKey) {
-      lastAutoFocusKeyRef.current = focusKey;
+    if (lastAutoFocusKeyRef.current === focusKey) return;
+    function focus() {
       requestTerminalFocus();
+      lastAutoFocusKeyRef.current = focusKey;
     }
+    if (isWeb) return requestTerminalAutofocus(focus);
+    focus();
   }, [
     isPaneFocused,
-    isWorkspaceFocused,
+    isTerminalPresented,
     presentationPolicy.autoFocusOnMount,
+    rendererReadyStreamKey,
     requestTerminalFocus,
     scopeKey,
     terminalId,
+    terminalStreamKey,
   ]);
 
   const activeFlags = resolveTerminalPaneActiveFlags({
@@ -924,7 +934,8 @@ export function TerminalPane({
   );
 
   const handleTerminalData = useCallback(
-    async (data: string) => {
+    async (input: TerminalDataInput) => {
+      const { data } = input;
       if (data.length === 0) {
         return;
       }
@@ -935,7 +946,7 @@ export function TerminalPane({
 
       if (hasPendingTerminalModifiers(modifiers)) {
         const pendingResolution = resolvePendingModifierDataInput({
-          data,
+          ...input,
           pendingModifiers: modifiers,
         });
         if (pendingResolution.mode === "key") {
@@ -1169,17 +1180,6 @@ export function TerminalPane({
     },
     [client, cwd],
   );
-  const handleOpenLocalFileLink = useCallback(
-    (target: TerminalLocalFileLinkTarget, disposition: OpenFileDisposition) => {
-      const location = normalizeWorkspaceFileLocation(target);
-      if (!location) {
-        return;
-      }
-      onOpenWorkspaceFile({ location, disposition });
-    },
-    [onOpenWorkspaceFile],
-  );
-
   const toggleModifier = useCallback(
     (modifier: keyof ModifierState) => {
       setModifiers((current) => ({ ...current, [modifier]: !current[modifier] }));
@@ -1363,7 +1363,7 @@ export function TerminalPane({
             onInputModeChange={handleInputModeChange}
             onSelectionChange={handleSelectionChange}
             onResolveLocalFileLink={handleResolveLocalFileLink}
-            onOpenLocalFileLink={handleOpenLocalFileLink}
+            onOpenLocalFileLink={onOpenPath}
             onOpenExternalUrl={handleOpenExternalUrl}
             onPendingModifiersConsumed={handlePendingModifiersConsumed}
             pendingModifiers={modifiers}

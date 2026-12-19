@@ -248,7 +248,7 @@ export function startRelayTransport({
         if (controlWs !== socket) return;
         if (controlConnected) return;
         relayLogger.warn(
-          { url, connectionId, waitedMs: CONTROL_READY_TIMEOUT_MS },
+          { connectionId, waitedMs: CONTROL_READY_TIMEOUT_MS },
           "relay_control_ready_timeout_terminating",
         );
         try {
@@ -270,7 +270,7 @@ export function startRelayTransport({
         // separately checks the relay handler, even when an edge answers pings.
         if (staleForMs > CONTROL_STALE_TIMEOUT_MS) {
           relayLogger.warn(
-            { url, staleForMs, connectionId, staleTimeoutMs: CONTROL_STALE_TIMEOUT_MS },
+            { staleForMs, connectionId, staleTimeoutMs: CONTROL_STALE_TIMEOUT_MS },
             "relay_control_stale_terminating",
           );
           try {
@@ -324,7 +324,7 @@ export function startRelayTransport({
     socket.on("close", (code, reason) => {
       if (controlWs !== socket) return;
       relayLogger.warn(
-        { code, reason: reason?.toString?.(), url, connectionId },
+        { code, reason: reason?.toString?.(), connectionId },
         "relay_control_disconnected",
       );
       controlWs = null;
@@ -500,7 +500,7 @@ export function startRelayTransport({
     socket.on("close", (code, reason) => {
       cleanup();
       relayLogger.warn(
-        { code, reason: reason?.toString?.(), url, connectionId },
+        { code, reason: reason?.toString?.(), connectionId },
         "relay_data_disconnected",
       );
       if (dataSockets.get(connectionId) === socket) {

@@ -417,6 +417,15 @@ function RunningTerminalArea({
   onOpenWorkspaceFile,
 }: RunningTerminalAreaProps) {
   const { t } = useTranslation();
+  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+    (target, disposition) => {
+      onOpenWorkspaceFile({
+        location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
+        disposition,
+      });
+    },
+    [onOpenWorkspaceFile],
+  );
   if (!serverId || !terminalId || !effectiveCwd) {
     return null;
   }
@@ -440,7 +449,7 @@ function RunningTerminalArea({
         isWorkspaceFocused={isWorkspaceFocused}
         isPaneFocused={isPaneFocused}
         onOpenFileExplorer={noopFileOpen}
-        onOpenWorkspaceFile={onOpenWorkspaceFile}
+        onOpenPath={handleOpenPath}
       />
     </View>
   );

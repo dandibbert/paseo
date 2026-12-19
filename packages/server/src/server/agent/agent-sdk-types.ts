@@ -1,3 +1,5 @@
+import type { TimelineDelivery } from "./timeline-delivery.js";
+export type { TimelineDelivery } from "./timeline-delivery.js";
 import {
   AGENT_MODE_PERMISSION_TIERS,
   type AgentMetric,
@@ -47,6 +49,12 @@ export type {
 };
 
 export type AgentProvider = string;
+
+export interface ProviderInstanceIdentity {
+  id: string;
+  label: string;
+  extends: string | null;
+}
 
 export interface AgentMetadata {
   [key: string]: unknown;
@@ -154,10 +162,12 @@ export function filterSelectableAgentModels(
 }
 
 export interface ProviderSnapshotEntry {
+  authentication?: { sourceId: string; credentialType?: string };
   provider: AgentProvider;
   status: ProviderStatus;
   enabled: boolean;
   source?: "builtin" | "custom";
+  extends?: string;
   error?: string;
   models?: AgentModelDefinition[];
   modes?: AgentMode[];
@@ -217,7 +227,6 @@ export interface AgentCapabilityFlags {
   supportsRewindConversation?: boolean;
   supportsRewindFiles?: boolean;
   supportsRewindBoth?: boolean;
-  supportsActiveTurnSteering?: boolean;
 }
 
 export interface AgentPersistenceHandle {
@@ -898,7 +907,11 @@ export interface AgentSession {
   /** Returns an ID unique across the agent lifetime, including resumed sessions and daemon restarts. */
   startTurn(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<{ turnId: string }>;
   steerActiveTurn?(prompt: AgentPromptInput, options: SteerActiveTurnOptions): Promise<SteerResult>;
-  subscribe(callback: (event: AgentStreamEvent) => void): () => void;
+  subscribe(
+    callback: (event: AgentStreamEvent, delivery?: TimelineDelivery) => void,
+    /** Only the timeline owner can decide and acknowledge delivery. */
+    options?: { timelineOwner: true },
+  ): () => void;
   streamHistory(): AsyncGenerator<AgentStreamEvent>;
   getRuntimeInfo(): Promise<AgentRuntimeInfo>;
   getAvailableModes(): Promise<AgentMode[]>;

@@ -13,7 +13,8 @@ import { listAntigravitySkills } from "./skills.js";
 import { prepareAgyLaunch } from "./launch.js";
 import { encodeAntigravityPrompt } from "./prompt.js";
 import { observeSessionTurn, readChildWork, recoverAntigravitySession } from "./session-records.js";
-import { mapToolCall, mapToolTimeline, mapPermission } from "./tool-calls.js";
+import { createAntigravitySubagentObserver } from "./subagents.js";
+import { mapPermission, mapToolCall, mapToolCallTimeline } from "./tool-calls.js";
 
 const legacySession = z.object({
   version: z.literal(1),
@@ -100,8 +101,8 @@ const antigravity: AcpTransformer = {
   observeTurn: observeSessionTurn,
   childWork: readChildWork,
   recoverSession: recoverAntigravitySession,
-  toolTimeline: mapToolTimeline,
   permission: mapPermission,
+  createSessionObserver: createAntigravitySubagentObserver,
   discover(catalog) {
     return { ...catalog, modes: decorateModes(catalog.modes) };
   },
@@ -112,6 +113,7 @@ const antigravity: AcpTransformer = {
     return { ...command, kind: builtInCommands.has(command.name) ? "command" : "skill" };
   },
   toolCall: mapToolCall,
+  toolCallTimeline: mapToolCallTimeline,
   turnEnd({ stopReason, lastAssistantMessage }) {
     const unfinished = unfinishedTurnMessages.get(stopReason);
     if (unfinished) return { state: "failed", error: { message: unfinished } };

@@ -57,7 +57,7 @@ base provider's options unless it sets its own options record.
 }
 ```
 
-See the [SDK provider options guide](../public-docs/sdk/provider-options.md) for
+See the [SDK provider options guide](../public-docs/reference/sdk.md#provider-options) for
 per-agent examples and provider-specific keys.
 
 ---
@@ -79,10 +79,7 @@ per-agent examples and provider-specific keys.
 
 ## Extending a built-in provider
 
-Use `extends` to create a provider entry that inherits from Claude, Codex, Copilot, OpenCode, Pi,
-OMP, or the bundled Antigravity provider. Each profile has its own label, environment, and model
-definitions. See [Antigravity accounts](../public-docs/supported-providers/antigravity.md#accounts-and-handoff)
-for the profile directory and file-token setup.
+Use `extends` to create a new provider entry that inherits from a registered provider: a built-in (claude, codex, copilot, opencode, pi, omp) or a plugin provider (including the bundled Antigravity provider). The new provider gets its own entry in the provider list, with its own label, environment, and model definitions. See [Antigravity accounts](../public-docs/providers/antigravity.md#accounts-and-handoff) for the profile directory and file-token setup.
 
 ```json
 {
@@ -104,7 +101,7 @@ for the profile directory and file-token setup.
 
 Required fields for custom providers:
 
-- `extends` — which built-in provider to inherit from (or `"acp"`)
+- `extends` — which registered provider to inherit from (or `"acp"`)
 - `label` — display name in the UI
 
 See [Codex with a custom OpenAI-compatible endpoint](#codex-with-a-custom-openai-compatible-endpoint) below for the dedicated Codex example.
@@ -749,20 +746,20 @@ When an `additionalModels` entry has the same `id` as a discovered model, it upd
 
 Every entry under `agents.providers` accepts these fields:
 
-| Field              | Type                      | Required          | Description                                                                                               |
-| ------------------ | ------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------- |
-| `extends`          | `string`                  | Yes (custom only) | Built-in provider ID to inherit from, or `"acp"`                                                          |
-| `label`            | `string`                  | Yes (custom only) | Display name in the UI                                                                                    |
-| `description`      | `string`                  | No                | Short description shown in the UI                                                                         |
-| `command`          | `string[]`                | Yes (ACP only)    | Command to spawn the agent process                                                                        |
-| `updateCommand`    | `string[]`                | No                | Explicit updater argv; see the [CLI update guide](../public-docs/custom-providers.md#cli-update-commands) |
-| `env`              | `Record<string, string>`  | No                | Environment variables to set for the agent process                                                        |
-| `options`          | `Record<string, unknown>` | No                | Provider-specific options such as `supportsMcpServers: false`                                             |
-| `models`           | `ProviderProfileModel[]`  | No                | Static model list (overrides runtime discovery)                                                           |
-| `additionalModels` | `ProviderProfileModel[]`  | No                | Static model additions (merged with runtime discovery or `models`)                                        |
-| `disallowedTools`  | `string[]`                | No                | Tool names to disable for this provider (e.g. `["WebSearch"]`)                                            |
-| `enabled`          | `boolean`                 | No                | Set to `false` to hide the provider (default: `true`)                                                     |
-| `order`            | `number`                  | No                | Sort order in the provider list                                                                           |
+| Field              | Type                      | Required          | Description                                                                                |
+| ------------------ | ------------------------- | ----------------- | ------------------------------------------------------------------------------------------ |
+| `extends`          | `string`                  | Yes (custom only) | Registered provider ID to inherit from, or `"acp"`                                         |
+| `label`            | `string`                  | Yes (custom only) | Display name in the UI                                                                     |
+| `description`      | `string`                  | No                | Short description shown in the UI                                                          |
+| `command`          | `string[]`                | Yes (ACP only)    | Command to spawn the agent process                                                         |
+| `updateCommand`    | `string[]`                | No                | Explicit updater argv; see the [custom provider guide](../public-docs/providers/custom.md) |
+| `env`              | `Record<string, string>`  | No                | Environment variables to set for the agent process                                         |
+| `options`          | `Record<string, unknown>` | No                | Provider-specific options such as `supportsMcpServers: false`                              |
+| `models`           | `ProviderProfileModel[]`  | No                | Static model list (overrides runtime discovery)                                            |
+| `additionalModels` | `ProviderProfileModel[]`  | No                | Static model additions (merged with runtime discovery or `models`)                         |
+| `disallowedTools`  | `string[]`                | No                | Tool names to disable for this provider (e.g. `["WebSearch"]`)                             |
+| `enabled`          | `boolean`                 | No                | Set to `false` to hide the provider (default: `true`)                                      |
+| `order`            | `number`                  | No                | Sort order in the provider list                                                            |
 
 ### Model definition
 
@@ -818,7 +815,7 @@ Use `disallowedTools` to disable unsupported tools:
 
 ### Valid `extends` values
 
-Built-in providers: `claude`, `codex`, `copilot`, `opencode`, `pi`, `omp`
+Any registered provider: the built-ins `claude`, `codex`, `copilot`, `opencode`, `pi`, `omp`, or a plugin provider's ID. A profile inherits its base's runtime settings, host services, `options` and icon. An unknown base puts only that profile in an error state.
 
 Special value: `acp` — creates a generic ACP provider (requires `command`)
 

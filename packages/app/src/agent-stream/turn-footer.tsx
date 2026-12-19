@@ -4,7 +4,7 @@ import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SPACING, type Theme } from "@/styles/theme";
 import type { TurnTiming } from "@/timeline/turn-time";
-import { getAssistantReply, type StreamItem } from "@/types/stream";
+import { getAssistantReply, type StreamItem, type TimelinePosition } from "@/types/stream";
 import {
   collectAssistantResponseContentForStreamRenderStrategy,
   type StreamStrategy,
@@ -99,6 +99,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
   continuationItems,
   continuationStartIndex,
   turnMetrics,
+  nextTurnCursor,
   supportsTimelineCursor,
   onForkAssistantTurn,
 }: {
@@ -110,6 +111,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
   continuationItems: StreamItem[] | null;
   continuationStartIndex: number | null;
   turnMetrics?: AgentMetric[];
+  nextTurnCursor?: TimelinePosition;
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
 }) {
@@ -123,6 +125,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
         continuationItems={continuationItems}
         continuationStartIndex={continuationStartIndex}
         turnMetrics={turnMetrics}
+        nextTurnCursor={nextTurnCursor}
         supportsTimelineCursor={supportsTimelineCursor}
         onForkAssistantTurn={onForkAssistantTurn}
       />
@@ -182,6 +185,7 @@ function CompletedTurnFooter({
   continuationItems,
   continuationStartIndex,
   turnMetrics,
+  nextTurnCursor,
   supportsTimelineCursor,
   onForkAssistantTurn,
 }: {
@@ -192,6 +196,7 @@ function CompletedTurnFooter({
   continuationItems: StreamItem[] | null;
   continuationStartIndex: number | null;
   turnMetrics?: AgentMetric[];
+  nextTurnCursor?: TimelinePosition;
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
 }) {
@@ -211,6 +216,7 @@ function CompletedTurnFooter({
   const boundary = resolveAssistantTurnForkBoundary({
     items,
     startIndex,
+    nextTurnCursor,
     supportsTimelineCursor,
   });
   const handleFork = useCallback(

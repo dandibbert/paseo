@@ -1,3 +1,4 @@
+import { codexUpdateEnv } from "./codex-update-home.js";
 import { readCodexModelPages } from "./codex-model-pages.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../option-controls.js";
@@ -51,6 +52,7 @@ import {
   type ImportProviderSessionInput,
   type ListImportableSessionsOptions,
   type ProviderCatalog,
+  type ProviderInstanceIdentity,
   type ProviderRefreshContext,
   type ResolveAgentDefaultModeInput,
   type ConversationRewindCut,
@@ -227,7 +229,6 @@ const CODEX_NON_ORIGINATING_APP_SERVER_CLIENT_INFO = {
   title: "Codex App Server Daemon",
   version: "0.0.0",
 } as const;
-const ASSISTANT_MESSAGE_BOUNDARY_MARKDOWN = "\n\n---\n\n";
 const MAX_PENDING_SUB_AGENT_THREADS = 32;
 const MAX_PENDING_SUB_AGENT_NOTIFICATIONS_PER_THREAD = 128;
 // COMPAT(codexLegacyCollabAgentToolCall): Codex <0.143 emits this shape. Added in
@@ -240,6 +241,7 @@ const CODEX_TOOL_THREAD_ITEM_TYPES = new Set([
   "collabAgentToolCall",
   "subAgentActivity",
 ]);
+const DEFAULT_HOOK_REJECTION = "Prompt rejected by a UserPromptSubmit hook.";
 const CODEX_CONTEXT_COMPACTION_TYPE = "contextCompaction";
 const CODEX_PLAN_IMPLEMENTATION_PROMPT_PREFIX =
   "The user approved the plan. Implement it now. Do not restate or revise the plan unless blocked.";
@@ -371,11 +373,7 @@ interface CodexAppServerAgentDeps {
   /** Where update checks learn the newest release; defaults to Codex's own release sources. */
   lookupLatestRelease?: LatestReleaseLookup;
   workspaceGitService?: Pick<WorkspaceGitService, "resolveRepoRoot">;
-  customProvider?: {
-    id: string;
-    label: string;
-    extends: string;
-  };
+  providerInstance?: ProviderInstanceIdentity;
   customCodexConfig?: CodexCustomProviderConfig | null;
   configuredModels?: ProviderProfileModel[];
   voiceToolsEnabled?: boolean;
@@ -756,6 +754,63 @@ function decodeEscapedChar(next: string): string {
   if (next === "n") return "\n";
   if (next === "t") return "\t";
   return next;
+}
+
+type CodexMcpElicitationPersistOption = "session" | "always";
+
+const CODEX_MCP_PERSIST_ACTIONS: ReadonlyArray<{
+  option: CodexMcpElicitationPersistOption;
+  id: string;
+  label: string;
+}> = [
+  { option: "session", id: "mcp_persist_session", label: "Allow for this session" },
+  { option: "always", id: "mcp_persist_always", label: "Always allow" },
+];
+
+// Codex offers persistence choices for an MCP approval through `_meta.persist`.
+// Keep only the choices Paseo can label; ignore unknown values.
+function readCodexMcpElicitationPersistOptions(meta: unknown): CodexMcpElicitationPersistOption[] {
+  const persist = toObjectRecord(meta)?.persist;
+  const offered = Array.isArray(persist) ? persist : [persist];
+  return CODEX_MCP_PERSIST_ACTIONS.filter((action) => offered.includes(action.option)).map(
+    (action) => action.option,
+  );
+}
+
+function buildCodexMcpElicitationActions(
+  options: CodexMcpElicitationPersistOption[],
+): AgentPermissionAction[] {
+  return [
+    { id: "deny", label: "Deny", behavior: "deny", variant: "danger", intent: "dismiss" },
+    ...CODEX_MCP_PERSIST_ACTIONS.filter((action) => options.includes(action.option)).map(
+      (action): AgentPermissionAction => ({
+        id: action.id,
+        label: action.label,
+        behavior: "allow",
+        variant: "secondary",
+      }),
+    ),
+    { id: "allow_once", label: "Allow once", behavior: "allow", variant: "primary" },
+  ];
+}
+
+function resolveCodexMcpElicitationMeta({
+  response,
+  options,
+}: {
+  response: AgentPermissionResponse;
+  options: CodexMcpElicitationPersistOption[] | undefined;
+}): { persist: CodexMcpElicitationPersistOption } | null {
+  if (response.behavior !== "allow" || !options) {
+    return null;
+  }
+  const action = CODEX_MCP_PERSIST_ACTIONS.find(
+    (candidate) => candidate.id === response.selectedActionId,
+  );
+  if (!action || !options.includes(action.option)) {
+    return null;
+  }
+  return { persist: action.option };
 }
 
 function resolvePermissionDecision(
@@ -2946,13 +3001,31 @@ const CodexEventThreadRolledBackNotificationSchema = z
   })
   .passthrough();
 
+// Codex serializes unit variants as strings and data-bearing variants as
+// single-key objects. Only the variant name belongs in the public error code.
+function codexTurnErrorCode(info: unknown): string | undefined {
+  if (typeof info === "string") return info || undefined;
+  if (!isRecord(info)) return undefined;
+  const keys = Object.keys(info);
+  return keys.length === 1 ? keys[0] : undefined;
+}
+
 type ParsedCodexNotification =
   | { kind: "thread_started"; threadId: string }
   | { kind: "turn_started"; turnId: string; threadId: string | null }
   | {
+      kind: "hook_completed";
+      threadId: string;
+      turnId: string | null;
+      eventName: string;
+      status: string;
+      entries: Array<{ kind: string; text: string }>;
+    }
+  | {
       kind: "turn_completed";
       status: string;
       errorMessage: string | null;
+      errorCode?: string;
       threadId: string | null;
     }
   | {
@@ -3106,9 +3179,36 @@ function summarizeCodexMcpStartupError(
 const CodexNotificationSchema = z.union([
   z
     .object({
-      method: z.literal("thread/started"),
-      params: ThreadStartedNotificationSchema,
+      method: z.literal("hook/completed"),
+      params: z.object({
+        threadId: z.string(),
+        turnId: z.string().nullish(),
+        run: z.object({
+          eventName: z.string(),
+          status: z.string(),
+          entries: z.array(z.object({ kind: z.string(), text: z.string() })),
+        }),
+      }),
     })
+    .transform(
+      ({ params }): ParsedCodexNotification => ({
+        kind: "hook_completed",
+        threadId: params.threadId,
+        turnId: params.turnId ?? null,
+        eventName: params.run.eventName,
+        status: params.run.status,
+        entries: params.run.entries,
+      }),
+    ),
+  z.object({ method: z.literal("hook/completed"), params: z.unknown() }).transform(
+    ({ method, params }): ParsedCodexNotification => ({
+      kind: "invalid_payload",
+      method,
+      params,
+    }),
+  ),
+  z
+    .object({ method: z.literal("thread/started"), params: ThreadStartedNotificationSchema })
     .transform(
       ({ params }): ParsedCodexNotification => ({
         kind: "thread_started",
@@ -3151,6 +3251,7 @@ const CodexNotificationSchema = z.union([
         kind: "turn_completed",
         status: params.turn.status,
         errorMessage: params.turn.error?.message ?? null,
+        errorCode: codexTurnErrorCode(params.turn.error?.codexErrorInfo),
         threadId: params.threadId ?? null,
       }),
     ),
@@ -4041,9 +4142,9 @@ interface CodexCustomProviderConfig {
 
 function buildCodexCustomProviderConfig(
   runtimeSettings: ProviderRuntimeSettings | undefined,
-  customProvider: CodexAppServerAgentDeps["customProvider"],
+  providerInstance: CodexAppServerAgentDeps["providerInstance"],
 ): CodexCustomProviderConfig | null {
-  if (customProvider?.extends !== CODEX_PROVIDER) {
+  if (providerInstance?.extends !== CODEX_PROVIDER) {
     return null;
   }
   const baseUrl = runtimeSettings?.env?.OPENAI_BASE_URL;
@@ -4055,7 +4156,7 @@ function buildCodexCustomProviderConfig(
     return null;
   }
   const providerConfig: Record<string, unknown> = {
-    name: customProvider.label,
+    name: providerInstance.label,
     base_url: normalizedBaseUrl,
     wire_api: "responses",
   };
@@ -4066,14 +4167,14 @@ function buildCodexCustomProviderConfig(
   // Namespace Paseo ids so they cannot override Codex's built-ins. A colon is
   // forbidden in Paseo ids, keeping these keys distinct from every legacy id
   // when both generations are listed together.
-  const providerKey = `paseo:${customProvider.id}`;
+  const providerKey = `paseo:${providerInstance.id}`;
   return {
     model_provider: providerKey,
     model_providers: {
       [providerKey]: providerConfig,
       // Codex resolves existing threads using the provider key saved on the thread.
-      ...(!CODEX_BUILTIN_MODEL_PROVIDER_IDS.has(customProvider.id)
-        ? { [customProvider.id]: providerConfig }
+      ...(!CODEX_BUILTIN_MODEL_PROVIDER_IDS.has(providerInstance.id)
+        ? { [providerInstance.id]: providerConfig }
         : {}),
     },
   };
@@ -4103,6 +4204,7 @@ interface CodexPendingPermissionHandler {
   kind: "command" | "file" | "question" | "mcp_elicitation" | "plan";
   questions?: CodexQuestionPrompt[];
   plan?: { text: string; turnId: string | undefined };
+  mcpPersistOptions?: CodexMcpElicitationPersistOption[];
 }
 
 interface ConsumedRootCompaction {
@@ -4134,6 +4236,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private savedThreadId: string | null = null;
   private acceptedTurnId: string | null = null;
   private currentTurnId: string | null = null;
+  private turnPromptOutcome: "unobserved" | "accepted" | { rejection: string } = "unobserved";
   private pendingForegroundTurnIdentification: {
     foregroundTurnId: string;
     promise: Promise<string | null>;
@@ -4179,7 +4282,6 @@ export class CodexAppServerAgentSession implements AgentSession {
   private pendingCommandOutputDeltas = new Map<string, string[]>();
   private pendingFileChangeOutputDeltas = new Map<string, string[]>();
   private pendingToolCallDetails = new Map<string, ToolCallTimelineItem["detail"]>();
-  private pendingAssistantMessageBoundary = false;
   // The root turn's model-stream reconnect run that has not yet resumed or ended.
   private activeStreamRetry: CodexStreamRetry | null = null;
   private readonly shownWarningMessages = new Set<string>();
@@ -5299,8 +5401,6 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   async run(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<AgentRunResult> {
     let currentAssistantMessageId: string | null = null;
-    let currentAssistantMessageHasBoundary = false;
-    let hasAssistantMessage = false;
     return runProviderTurn({
       prompt,
       runOptions: options,
@@ -5309,34 +5409,17 @@ export class CodexAppServerAgentSession implements AgentSession {
       getSessionId: async () => (await this.getRuntimeInfo()).sessionId ?? "",
       reduceFinalText: ({ current, item }) => {
         if (item.type === "assistant_message") {
-          const hasPreviousAssistantMessage = hasAssistantMessage;
-          hasAssistantMessage = true;
           const isNewMessage =
             item.messageId === undefined || item.messageId !== currentAssistantMessageId;
           if (isNewMessage) {
             currentAssistantMessageId = item.messageId ?? null;
-            currentAssistantMessageHasBoundary =
-              hasPreviousAssistantMessage &&
-              item.text.startsWith(ASSISTANT_MESSAGE_BOUNDARY_MARKDOWN);
           }
-          const finalTextItem = currentAssistantMessageHasBoundary
-            ? {
-                ...item,
-                text: item.text.startsWith(ASSISTANT_MESSAGE_BOUNDARY_MARKDOWN)
-                  ? item.text.slice(ASSISTANT_MESSAGE_BOUNDARY_MARKDOWN.length)
-                  : item.text,
-              }
-            : item;
           return isNewMessage
-            ? finalTextItem.text
-            : appendOrReplaceGrowingAssistantMessage({
-                current,
-                item: finalTextItem,
-              });
+            ? item.text
+            : appendOrReplaceGrowingAssistantMessage({ current, item });
         }
         if (item.type === "tool_call" && item.detail.type === "plan") {
           currentAssistantMessageId = null;
-          currentAssistantMessageHasBoundary = false;
           return item.detail.text;
         }
         return current;
@@ -5860,7 +5943,10 @@ export class CodexAppServerAgentSession implements AgentSession {
       pending.resolve({
         action: resolvePermissionDecision(response),
         content: response.behavior === "allow" ? {} : null,
-        _meta: null,
+        _meta: resolveCodexMcpElicitationMeta({
+          response,
+          options: pending.mcpPersistOptions,
+        }),
       });
       return;
     }
@@ -7154,6 +7240,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     const parsed = CodexNotificationSchema.parse({ method, params });
     this.traceParsedNotification(method, params, parsed);
+    if (parsed.kind === "hook_completed") {
+      this.handleHookCompletedNotification(parsed);
+      return;
+    }
     const route = this.resolveCodexThreadRoute(getCodexNotificationThreadId(parsed));
     if (route.kind === "pending_sub_agent") {
       this.bufferPendingSubAgentNotification(route.threadId, parsed);
@@ -7303,9 +7393,11 @@ export class CodexAppServerAgentSession implements AgentSession {
         this.handlePatchApplyCompletedNotification(parsed);
         return;
       case "item_completed":
+        this.recordAcceptedTurnWork(parsed);
         await this.handleItemCompletedNotification(parsed);
         return;
       case "item_started":
+        this.recordAcceptedTurnWork(parsed);
         await this.handleItemStartedNotification(parsed);
         return;
       case "invalid_payload":
@@ -7743,7 +7835,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (timelineItem.type === "assistant_message" && itemId) {
       const streamedText = this.pendingAgentMessages.get(itemId);
       if (streamedText !== undefined) {
-        const suffix = this.buildMissingFinalTextSuffix(timelineItem, streamedText);
+        const suffix = this.buildMissingFinalTextSuffix(
+          timelineItem,
+          streamedText.trim() ? streamedText : "",
+        );
         if (suffix) this.emitProviderSubagentTimeline(parsed.threadId, suffix);
         return;
       }
@@ -7841,13 +7936,18 @@ export class CodexAppServerAgentSession implements AgentSession {
       const prev = this.pendingAgentMessages.get(parsed.itemId) ?? "";
       const text = prev + parsed.delta;
       this.pendingAgentMessages.set(parsed.itemId, text);
+      // A whitespace-only first chunk cannot start a timeline row. Send it
+      // with the first content so Markdown sees the original indentation.
+      const hasEmittedContent = Boolean(prev.trim());
+      const delta = hasEmittedContent ? parsed.delta : text;
+      if (!hasEmittedContent && !delta.trim()) return;
       const subAgentCallId = this.getSubAgentCallIdForThread(parsed.threadId);
       if (subAgentCallId) {
         if (parsed.threadId) {
           this.emitProviderSubagentTimeline(parsed.threadId, {
             type: "assistant_message",
             messageId: parsed.itemId,
-            text: parsed.delta,
+            text: delta,
           });
         }
         this.emitSubAgentActivityUpdate(subAgentCallId, "running", {
@@ -7855,22 +7955,15 @@ export class CodexAppServerAgentSession implements AgentSession {
         });
         return;
       }
-      const isFirstDeltaForItem = prev.length === 0;
       this.emitEvent({
         type: "timeline",
         provider: CODEX_PROVIDER,
         item: {
           type: "assistant_message",
           messageId: parsed.itemId,
-          text:
-            isFirstDeltaForItem && this.pendingAssistantMessageBoundary
-              ? `${ASSISTANT_MESSAGE_BOUNDARY_MARKDOWN}${parsed.delta}`
-              : parsed.delta,
+          text: delta,
         },
       });
-      if (isFirstDeltaForItem) {
-        this.pendingAssistantMessageBoundary = false;
-      }
       return;
     }
     if (parsed.kind === "reasoning_delta") {
@@ -7969,6 +8062,37 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.emitEvent({ type: "thread_started", provider: CODEX_PROVIDER, sessionId: current });
   }
 
+  private handleHookCompletedNotification(
+    parsed: Extract<ParsedCodexNotification, { kind: "hook_completed" }>,
+  ): void {
+    const rejected = parsed.status === "blocked" || parsed.status === "stopped";
+    if (parsed.eventName !== "userPromptSubmit" || !rejected) return;
+
+    const targetsCurrentThread = parsed.threadId === this.currentThreadId;
+    const targetsCurrentTurn = this.currentTurnId !== null && parsed.turnId === this.currentTurnId;
+    if (!targetsCurrentThread || !targetsCurrentTurn) return;
+
+    const feedback = parsed.entries
+      .filter(
+        (entry) => entry.kind === "feedback" || entry.kind === "stop" || entry.kind === "error",
+      )
+      .map((entry) => entry.text.trim())
+      .filter((text) => text.length > 0)
+      .join("\n\n");
+    const message = feedback || DEFAULT_HOOK_REJECTION;
+    if (
+      this.turnPromptOutcome === "unobserved" ||
+      (typeof this.turnPromptOutcome === "object" && !this.turnPromptOutcome.rejection)
+    ) {
+      this.turnPromptOutcome = { rejection: feedback };
+    }
+    this.emitEvent({
+      type: "timeline",
+      provider: CODEX_PROVIDER,
+      item: { type: "notification", level: "error", message },
+    });
+  }
+
   private handleTurnCompletedNotification(
     parsed: Extract<ParsedCodexNotification, { kind: "turn_completed" }>,
   ): void {
@@ -7995,10 +8119,23 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (parsed.status === "failed") {
       const error = parsed.errorMessage ?? "Codex turn failed";
       this.settleStreamRetry({ status: "failed", error });
-      this.emitEvent({ type: "turn_failed", provider: CODEX_PROVIDER, error });
+      this.emitEvent({
+        type: "turn_failed",
+        provider: CODEX_PROVIDER,
+        error,
+        ...(parsed.errorCode ? { code: parsed.errorCode } : {}),
+      });
     } else if (parsed.status === "interrupted") {
       this.finishInterruptedTurn();
       return;
+    } else if (typeof this.turnPromptOutcome === "object") {
+      const error = this.turnPromptOutcome.rejection || DEFAULT_HOOK_REJECTION;
+      this.settleStreamRetry({ status: "failed", error });
+      this.emitEvent({
+        type: "turn_failed",
+        provider: CODEX_PROVIDER,
+        error,
+      });
     } else {
       this.settleStreamRetry({ status: "completed" });
       if (this.planModeEnabled && this.latestPlanResult?.text) {
@@ -8092,7 +8229,24 @@ export class CodexAppServerAgentSession implements AgentSession {
     });
   }
 
+  private recordAcceptedTurnWork(
+    parsed: Extract<ParsedCodexNotification, { kind: "item_started" | "item_completed" }>,
+  ): void {
+    // Pre-prompt housekeeping can precede a rejected input. Only admitted input or
+    // task work keeps a rejected follow-up from failing the native turn.
+    const itemType = normalizeCodexThreadItemType(parsed.item.type);
+    if (itemType === CODEX_CONTEXT_COMPACTION_TYPE || itemType === "hookPrompt") return;
+    if (
+      this.currentTurnId !== null &&
+      parsed.threadId === this.currentThreadId &&
+      (parsed.turnId === null || parsed.turnId === this.currentTurnId)
+    ) {
+      this.turnPromptOutcome = "accepted";
+    }
+  }
+
   private resetTurnTrackingState(): void {
+    this.turnPromptOutcome = "unobserved";
     this.latestPlanResult = null;
     this.emittedItemStartedIds.clear();
     this.emittedItemCompletedIds.clear();
@@ -8105,7 +8259,6 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.pendingFileChangeOutputDeltas.clear();
     this.deniedItemErrors.clear();
     this.pendingToolCallDetails.clear();
-    this.pendingAssistantMessageBoundary = false;
     this.warnedIncompleteEditToolCallIds.clear();
     this.pendingRootCompactionItemIds.clear();
     this.pendingAnonymousRootCompactions = 0;
@@ -8568,9 +8721,6 @@ export class CodexAppServerAgentSession implements AgentSession {
       return;
     }
     if (this.consumeStreamedTextCompletion(timelineItem, itemId)) {
-      if (timelineItem.type === "assistant_message") {
-        this.pendingAssistantMessageBoundary = true;
-      }
       this.emittedItemCompletedIds.add(itemId);
       this.emittedItemStartedIds.delete(itemId);
       await this.replayPendingSubAgentNotifications(registeredChildThreadIds);
@@ -8589,21 +8739,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.warnOnIncompleteEditToolCall(timelineItem, "item_completed", parsed.item);
       this.keepDenialReason(timelineItem, itemId);
     }
-    this.emitEvent({
-      type: "timeline",
-      provider: CODEX_PROVIDER,
-      item: timelineItem,
-    });
-    if (timelineItem.type === "assistant_message") {
-      this.pendingAssistantMessageBoundary = true;
-    }
+    this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item: timelineItem });
     for (const imageItem of imageItems) {
-      this.emitEvent({
-        type: "timeline",
-        provider: CODEX_PROVIDER,
-        item: imageItem,
-      });
-      this.pendingAssistantMessageBoundary = true;
+      this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item: imageItem });
     }
     if (itemId) {
       this.emittedItemCompletedIds.add(itemId);
@@ -8636,7 +8774,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (timelineItem.type === "assistant_message" && this.pendingAgentMessages.has(itemId)) {
       const streamedText = this.pendingAgentMessages.get(itemId) ?? "";
       this.pendingAgentMessages.delete(itemId);
-      this.emitMissingFinalTextSuffix(timelineItem, streamedText);
+      this.emitMissingFinalTextSuffix(timelineItem, streamedText.trim() ? streamedText : "");
       return true;
     }
     if (timelineItem.type === "reasoning" && this.pendingReasoning.has(itemId)) {
@@ -9180,6 +9318,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (Array.isArray(requiredFields) && requiredFields.length > 0) {
       return Promise.resolve({ action: "decline", content: null, _meta: null });
     }
+    const persistOptions = readCodexMcpElicitationPersistOptions(parsed._meta);
     const requestId = `permission-${randomUUID()}`;
     const mcp = readCodexMcpToolApproval(parsed.serverName, parsed._meta);
     const request: AgentPermissionRequest = {
@@ -9201,6 +9340,9 @@ export class CodexAppServerAgentSession implements AgentSession {
         serverName: parsed.serverName,
         elicitationId: parsed.elicitationId ?? null,
       },
+      ...(persistOptions.length > 0
+        ? { actions: buildCodexMcpElicitationActions(persistOptions) }
+        : {}),
     };
     this.pendingPermissions.set(requestId, request);
     this.mcpElicitationPermissionIds.set(serverRequestId, requestId);
@@ -9213,6 +9355,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.pendingPermissionHandlers.set(requestId, {
         resolve,
         kind: "mcp_elicitation",
+        ...(persistOptions.length > 0 ? { mcpPersistOptions: persistOptions } : {}),
       });
     });
   }
@@ -9250,6 +9393,7 @@ const lookupLatestCodexRelease: LatestReleaseLookup = async ({ executablePath, s
   if (cask) return fetchHomebrewCaskVersion(cask, signal);
   const tag = await fetchReleaseField({
     url: "https://api.github.com/repos/openai/codex/releases/latest",
+    githubReleasePage: "https://github.com/openai/codex/releases/latest",
     field: "tag_name",
     signal,
   });
@@ -9296,7 +9440,10 @@ export class CodexAppServerAgentClient implements AgentClient {
         {
           command: command.command,
           args: [...command.args, "update"],
-          env: createProviderEnvSpec({ runtimeSettings: this.runtimeSettings }),
+          env: codexUpdateEnv(
+            createProviderEnvSpec({ runtimeSettings: this.runtimeSettings }),
+            await resolveExecutablePath(command.executable),
+          ),
           successMessage: updatedForNewAgents("Codex"),
         },
         context,
@@ -9370,7 +9517,7 @@ export class CodexAppServerAgentClient implements AgentClient {
   }
 
   private customProviderConfig(): CodexCustomProviderConfig | null {
-    return buildCodexCustomProviderConfig(this.runtimeSettings, this.deps.customProvider);
+    return buildCodexCustomProviderConfig(this.runtimeSettings, this.deps.providerInstance);
   }
 
   private resolveGoalsEnabled(): Promise<boolean> {
@@ -9452,11 +9599,17 @@ export class CodexAppServerAgentClient implements AgentClient {
             launchEnv: options.launchEnv,
             configuredModels: this.deps.configuredModels,
           });
-    const args = buildCodexAppServerArgs(
-      launchPrefix.args,
-      modelCatalogConfigOverride,
-      options.goalsEnabled === true,
-    );
+    const args = buildCodexAppServerArgs(launchPrefix.args, modelCatalogConfigOverride, false);
+    if (options.agentId) {
+      // Codex shell inheritance can filter the caller ID out of tool subprocesses.
+      args.push(
+        "-c",
+        `shell_environment_policy.set.PASEO_AGENT_ID=${JSON.stringify(options.agentId)}`,
+      );
+    }
+    if (options.goalsEnabled) {
+      args.push("--enable", "goals");
+    }
     return () => {
       this.logger.trace(
         {
@@ -9512,18 +9665,10 @@ export class CodexAppServerAgentClient implements AgentClient {
     launchContext?: AgentLaunchContext,
     options?: AgentCreateSessionOptions,
   ): Promise<AgentSession> {
-    if (options?.persistSession === false) {
-      this.logger.debug(
-        "Codex app-server does not expose an ephemeral-session option; persistSession=false is currently a no-op",
-      );
-      // TODO: Honor persistSession=false if app-server adds support, or route
-      // utility generations through `codex exec --ephemeral` in a larger change.
-    }
-    const sessionConfig: AgentSessionConfig = {
-      ...config,
-      provider: CODEX_PROVIDER,
-    };
-    const goalsEnabled = await this.resolveGoalsEnabled();
+    const ephemeral = options?.persistSession === false;
+    const sessionConfig: AgentSessionConfig = { ...config, provider: CODEX_PROVIDER };
+    // Codex stores goals against saved threads.
+    const goalsEnabled = !ephemeral && (await this.resolveGoalsEnabled());
     const autoReviewEnabled = await this.resolveAutoReviewEnabled();
     const environment = buildCodexAppServerEnv(this.runtimeSettings, launchContext?.env);
     const spawn = await this.prepareAppServerSpawn({
@@ -9542,7 +9687,7 @@ export class CodexAppServerAgentClient implements AgentClient {
         ...this.sessionDeps(launchContext?.env),
         environment,
       },
-      options?.persistSession === false,
+      ephemeral,
       goalsEnabled,
       autoReviewEnabled,
       launchContext?.agentId,

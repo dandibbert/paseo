@@ -1,5 +1,5 @@
 import type { AgentTurnTelemetry } from "@getpaseo/protocol/agent-types";
-import { getAssistantReply, type StreamItem } from "@/types/stream";
+import type { StreamItem } from "@/types/stream";
 import { startsNewTurn, isTurnTrigger } from "@/agent-stream/turn-membership";
 
 export interface TurnTiming {
@@ -16,7 +16,7 @@ export interface StreamTurnTiming {
 interface OpenTurn {
   userAt: Date | null;
   lastItemAt: Date | null;
-  assistantIds: readonly string[];
+  itemIds: readonly string[];
   previousItem: StreamItem | null;
   telemetry?: AgentTurnTelemetry;
 }
@@ -35,7 +35,7 @@ interface TailTurnTiming {
 const EMPTY_OPEN_TURN: OpenTurn = {
   userAt: null,
   lastItemAt: null,
-  assistantIds: [],
+  itemIds: [],
   previousItem: null,
 };
 
@@ -48,11 +48,7 @@ function closeTurn(turn: OpenTurn, into: Map<string, TurnTiming>): void {
     durationMs: turn.userAt ? Math.max(0, turn.lastItemAt.getTime() - turn.userAt.getTime()) : null,
     ...(turn.telemetry ? { telemetry: turn.telemetry } : {}),
   };
-  let footerIds = turn.assistantIds;
-  if (footerIds.length === 0 && turn.previousItem?.kind === "tool_call") {
-    footerIds = [turn.previousItem.id];
-  }
-  for (const id of footerIds) {
+  for (const id of turn.itemIds) {
     into.set(id, timing);
   }
 }
@@ -64,27 +60,26 @@ function walkTurns(
 ): OpenTurn {
   let userAt = from.userAt;
   let lastItemAt = from.lastItemAt;
-  let assistantIds = [...from.assistantIds];
+  let itemIds = [...from.itemIds];
   let previousItem = from.previousItem;
   let telemetry = from.telemetry;
   for (const item of items) {
+    const trigger = isTurnTrigger(item);
     if (startsNewTurn(item, previousItem)) {
-      closeTurn({ userAt, lastItemAt, assistantIds, previousItem, telemetry }, into);
-      userAt = isTurnTrigger(item) ? item.timestamp : null;
+      closeTurn({ userAt, lastItemAt, itemIds, previousItem, telemetry }, into);
+      userAt = trigger ? item.timestamp : null;
       lastItemAt = null;
-      assistantIds = [];
+      itemIds = [];
       telemetry = undefined;
     }
     lastItemAt = item.timestamp;
-    if (getAssistantReply(item)) {
-      assistantIds.push(item.id);
-    }
+    if (!trigger) itemIds.push(item.id);
     if ("telemetry" in item && item.telemetry) {
       telemetry = item.telemetry;
     }
     previousItem = item;
   }
-  return { userAt, lastItemAt, assistantIds, previousItem, telemetry };
+  return { userAt, lastItemAt, itemIds, previousItem, telemetry };
 }
 
 function areTimingsEqual(a: Map<string, TurnTiming>, b: Map<string, TurnTiming>): boolean {

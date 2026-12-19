@@ -134,6 +134,15 @@ function TerminalControlPendingBody({
   const { t } = useTranslation();
   const shareAccessibilityState = useMemo(() => ({ checked: shareScreen }), [shareScreen]);
   const hasLiveTerminal = Boolean(serverId && effectiveTerminalId && effectiveCwd);
+  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+    (target, disposition) => {
+      onOpenWorkspaceFile({
+        location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
+        disposition,
+      });
+    },
+    [onOpenWorkspaceFile],
+  );
 
   return (
     <>
@@ -146,7 +155,7 @@ function TerminalControlPendingBody({
             isWorkspaceFocused={isWorkspaceFocused}
             isPaneFocused={isPaneFocused}
             onOpenFileExplorer={noopFileOpen}
-            onOpenWorkspaceFile={onOpenWorkspaceFile}
+            onOpenPath={handleOpenPath}
           />
         </View>
       ) : null}
@@ -259,6 +268,15 @@ function TerminalControlMobileModal({
   onOpenWorkspaceFile,
 }: TerminalControlMobileModalProps) {
   const { t } = useTranslation();
+  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+    (target, disposition) => {
+      onOpenWorkspaceFile({
+        location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
+        disposition,
+      });
+    },
+    [onOpenWorkspaceFile],
+  );
 
   return (
     <Modal
@@ -305,7 +323,7 @@ function TerminalControlMobileModal({
             isWorkspaceFocused
             isPaneFocused
             onOpenFileExplorer={noopFileOpen}
-            onOpenWorkspaceFile={onOpenWorkspaceFile}
+            onOpenPath={handleOpenPath}
           />
         </View>
       </SafeAreaView>

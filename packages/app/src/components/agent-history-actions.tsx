@@ -15,7 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { agentHistoryQueryKey, allAgentHistoryQueryRootKey } from "@/hooks/agent-history-query-key";
-import { applyArchivedAgentCloseResults, isAgentArchiving } from "@/hooks/use-archive-agent";
+import { isAgentArchiving } from "@/hooks/use-archive-agent";
 import { useSessionStore } from "@/stores/session-store";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -122,10 +122,7 @@ export function AgentHistoryActions({
 
   const mutate = useCallback(
     async (action: AgentHistoryMutation, name?: string): Promise<void> => {
-      if (
-        operationRef.current ||
-        isAgentArchiving({ queryClient, serverId: agent.serverId, agentId: agent.id })
-      )
+      if (operationRef.current || isAgentArchiving({ serverId: agent.serverId, agentId: agent.id }))
         return;
       operationRef.current = true;
       dispatch({ type: "start", operation: action });
@@ -162,11 +159,7 @@ export function AgentHistoryActions({
           name,
         });
         if (result.archivedAt)
-          applyArchivedAgentCloseResults({
-            queryClient,
-            serverId: agent.serverId,
-            results: [{ agentId: agent.id, archivedAt: result.archivedAt }],
-          });
+          getHostRuntimeStore().archiveAgentSnapshot(agent.serverId, agent.id, result.archivedAt);
         invalidateHistory();
         dispatch({ type: "finish" });
       } catch (error) {
@@ -177,7 +170,7 @@ export function AgentHistoryActions({
         operationRef.current = false;
       }
     },
-    [agent.id, agent.serverId, agent.title, invalidateHistory, queryClient, t],
+    [agent.id, agent.serverId, agent.title, invalidateHistory, t],
   );
 
   const copyId = useCallback(async () => {

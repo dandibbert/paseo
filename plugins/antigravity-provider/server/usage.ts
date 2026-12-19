@@ -31,7 +31,7 @@ const response = z.object({
               z.object({
                 id: z.string().min(1),
                 name: z.string(),
-                window: z.string(),
+                window: z.string().optional(),
                 remaining_fraction: z.number().min(0).max(1).nullish(),
                 reset_time: z.string().nullish(),
                 disabled: z.boolean().optional(),
@@ -43,6 +43,24 @@ const response = z.object({
     })
     .optional(),
 });
+
+const USAGE_FETCH_FAILED_MESSAGE =
+  "Antigravity usage command failed or timed out. Check that agy is signed in.";
+
+function readFailedResponse(error: unknown): z.infer<typeof response> {
+  const failure = z
+    .object({ code: z.number(), killed: z.literal(false), stdout: z.string() })
+    .safeParse(error);
+  if (!failure.success) throw new Error(USAGE_FETCH_FAILED_MESSAGE);
+  let data;
+  try {
+    data = response.parse(JSON.parse(failure.data.stdout));
+  } catch {
+    throw new Error(USAGE_FETCH_FAILED_MESSAGE);
+  }
+  if (data.status === "SUCCESS") throw new Error(USAGE_FETCH_FAILED_MESSAGE);
+  return data;
+}
 
 function accountKey(launch: ProviderLaunch): string {
   const { env } = launch;
@@ -56,7 +74,7 @@ function accountKey(launch: ProviderLaunch): string {
   // must keep one report and one cached result across the host and session views.
   return hashAccountKey(
     JSON.stringify([
-      profile ?? home,
+      profile ?? env.ANTIGRAVITY_HOME ?? home,
       fileStorage,
       env.GEMINI_API_KEY || null,
       env.GOOGLE_API_KEY || null,
@@ -66,8 +84,8 @@ function accountKey(launch: ProviderLaunch): string {
   );
 }
 
-function formatWindowLabel(name: string, window: string): string {
-  if (window.trim().toLowerCase() === "5h") return "5h";
+function formatWindowLabel(name: string, window: string | undefined): string {
+  if (window?.trim().toLowerCase() === "5h") return "5h";
   return name.trim().replace(/(?:\s+Limit)?\s+Remaining$/i, "");
 }
 
@@ -79,8 +97,8 @@ function shortWindow(window: string): string {
   return trimmed;
 }
 
-function windowDurationSeconds(window: string): number | undefined {
-  switch (window.trim().toLowerCase()) {
+function windowDurationSeconds(window: string | undefined): number | undefined {
+  switch (window?.trim().toLowerCase()) {
     case "5h":
       return 5 * 3600;
     case "weekly":
@@ -113,7 +131,7 @@ function formatShortLabel(groupLabel: string, window: string): string {
   return groupLabel ? `${groupLabel} ${period}` : period;
 }
 
-async function runUsage(launch: ProviderLaunch) {
+async function runUsage(launch: ProviderLaunch, commandTimeoutMs?: number) {
   const prepared = await prepareAgyLaunch(launch);
   const acpIndex = prepared.args.indexOf("acp");
   if (acpIndex < 0) throw new Error("Antigravity launch does not contain the acp subcommand");
@@ -126,24 +144,28 @@ async function runUsage(launch: ProviderLaunch) {
       await mkdir(gemini, { mode: 0o700 });
       await symlink(data, path.join(gemini, "antigravity-cli"), "junction");
     }
-    return await execCommand(
+    const result = await execCommand(
       prepared.command,
-      [...prepared.args.slice(0, acpIndex), "--prompt", "/usage", "--output-format", "json"],
+      [...prepared.args.slice(0, acpIndex), "-p", "/usage", "--output-format", "json"],
       {
         env: { ...prepared.env, ...(home ? { HOME: home, USERPROFILE: home } : {}) },
         cwd: tmpdir(),
-        timeout: 18_000,
+        timeout: commandTimeoutMs ?? 18_000,
         maxBuffer: 1024 * 1024,
       },
     );
-  } catch {
-    throw new Error("Antigravity usage command failed or timed out. Check that agy is signed in.");
+    return { ok: true as const, stdout: result.stdout };
+  } catch (error) {
+    // agy can print a structured error before exiting non-zero.
+    return { ok: false as const, data: readFailedResponse(error) };
   } finally {
     if (home) await rm(home, { recursive: true, force: true });
   }
 }
 
 export class Usage {
+  constructor(private readonly options: { commandTimeoutMs?: number } = {}) {}
+
   private readonly launches = new Map<string, ProviderLaunch>();
 
   registration(): UsageSourceRegistration {
@@ -176,7 +198,7 @@ export class Usage {
         if (!launch) throw new Error("Antigravity launch no longer exists");
         const details = await readProfileUsage(launch).catch(() => []);
         try {
-          const outcome = await fetchQuotaWindows(launch);
+          const outcome = await fetchQuotaWindows(launch, this.options.commandTimeoutMs);
           if (outcome.kind === "api_key") {
             if (details.length > 0) return { status: "available", windows: [], details };
             return unavailable({
@@ -205,21 +227,28 @@ export class Usage {
   }
 }
 
-async function fetchQuotaWindows(launch: ProviderLaunch) {
-  const result = await runUsage(launch);
-  let output: unknown;
-  try {
-    output = JSON.parse(result.stdout);
-  } catch {
-    throw new Error("Antigravity did not return JSON usage data. Check the installed CLI version.");
+async function fetchQuotaWindows(launch: ProviderLaunch, commandTimeoutMs?: number) {
+  const result = await runUsage(launch, commandTimeoutMs);
+  let data: z.infer<typeof response>;
+  if (!result.ok) {
+    data = result.data;
+  } else {
+    let output: unknown;
+    try {
+      output = JSON.parse(result.stdout);
+    } catch {
+      throw new Error(
+        "Antigravity did not return JSON usage data. Check the installed CLI version.",
+      );
+    }
+    const parsed = response.safeParse(output);
+    if (!parsed.success) {
+      throw new Error(
+        "Antigravity could not report usage. Check the CLI version and sign-in for this profile.",
+      );
+    }
+    data = parsed.data;
   }
-  const parsed = response.safeParse(output);
-  if (!parsed.success) {
-    throw new Error(
-      "Antigravity could not report usage. Check the CLI version and sign-in for this profile.",
-    );
-  }
-  const data = parsed.data;
   if (data.status !== "SUCCESS") {
     const message = data.error || data.response || `agy usage returned ${data.status}`;
     if (isApiKeySignIn(message)) return { kind: "api_key" as const };
@@ -246,7 +275,10 @@ async function fetchQuotaWindows(launch: ProviderLaunch) {
           ]
             .filter(Boolean)
             .join(" · "),
-          shortLabel: formatShortLabel(includeGroup ? groupLabel : "", bucket.window),
+          shortLabel:
+            bucket.window === undefined
+              ? undefined
+              : formatShortLabel(includeGroup ? groupLabel : "", bucket.window),
           summary: !bucket.disabled && bucket.window === "weekly",
           utilizationPct: used,
           durationSeconds: windowDurationSeconds(bucket.window),

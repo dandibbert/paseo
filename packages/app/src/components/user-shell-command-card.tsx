@@ -273,6 +273,15 @@ export function UserShellFullscreenModal({
 }: UserShellFullscreenModalProps) {
   const { t } = useTranslation();
   const canRenderLiveTerminal = Boolean(isRunning && terminalId && serverId && effectiveCwd);
+  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+    (target, disposition) => {
+      onOpenWorkspaceFile({
+        location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
+        disposition,
+      });
+    },
+    [onOpenWorkspaceFile],
+  );
 
   return (
     <Modal
@@ -325,7 +334,7 @@ export function UserShellFullscreenModal({
               isWorkspaceFocused
               isPaneFocused
               onOpenFileExplorer={noopFileOpen}
-              onOpenWorkspaceFile={onOpenWorkspaceFile}
+              onOpenPath={handleOpenPath}
             />
           </View>
         ) : (
@@ -399,6 +408,15 @@ function UserShellCardOutput({
 >) {
   const { t } = useTranslation();
   const canRenderLiveTerminal = Boolean(isRunning && terminalId && serverId && effectiveCwd);
+  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+    (target, disposition) => {
+      onOpenWorkspaceFile({
+        location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
+        disposition,
+      });
+    },
+    [onOpenWorkspaceFile],
+  );
 
   if (canRenderLiveTerminal && serverId && terminalId) {
     if (fullscreenOpen) {
@@ -424,7 +442,7 @@ function UserShellCardOutput({
           isWorkspaceFocused={isWorkspaceFocused}
           isPaneFocused={isPaneFocused}
           onOpenFileExplorer={noopFileOpen}
-          onOpenWorkspaceFile={onOpenWorkspaceFile}
+          onOpenPath={handleOpenPath}
         />
       </View>
     );

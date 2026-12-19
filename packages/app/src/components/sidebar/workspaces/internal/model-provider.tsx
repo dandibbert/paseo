@@ -14,7 +14,10 @@ import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { usePathname } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
-import { filterWorkspacesByLabels } from "@/components/sidebar/sidebar-labels";
+import {
+  filterWorkspacesByLabels,
+  resolveActiveLabelFilter,
+} from "@/components/sidebar/sidebar-labels";
 import { matchesSidebarActivity, orderSidebarProjects } from "@/components/sidebar/sidebar-order";
 import {
   filterWorkspacesByProjects,
@@ -48,15 +51,13 @@ import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sec
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import {
   hasActiveSidebarLabelFilter,
+  type SidebarLabelFilter,
   useSidebarViewStore,
   type SidebarGroupMode,
 } from "@/stores/sidebar-view-store";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
-import {
-  hasAuthoritativeWorkspaceLabelCatalog,
-  useWorkspaceLabelProjection,
-} from "@/workspace-labels";
+import { useWorkspaceLabelProjection } from "@/workspace-labels";
 import {
   buildSidebarProjection,
   buildSidebarShortcutsProjection,
@@ -308,6 +309,7 @@ export interface SidebarDisplayModel {
   allProjects: SidebarProjectEntry[];
   /** The project filter as it is actually being applied — see `resolveActiveProjectFilters`. */
   resolvedProjectFilters: readonly string[];
+  resolvedLabelFilter: SidebarLabelFilter;
   workspaceSortSupported: boolean;
   workspaceActivitySupported: boolean;
 }
@@ -380,6 +382,7 @@ function createSidebarModelStores(): SidebarModelStores {
     displayStore: new ExternalValueStore<SidebarDisplayModel>({
       allProjects: EMPTY_PROJECTS,
       resolvedProjectFilters: EMPTY_STRINGS,
+      resolvedLabelFilter: { labels: [] },
       workspaceSortSupported: true,
       workspaceActivitySupported: true,
     }),
@@ -407,6 +410,7 @@ function areDisplayModelsEqual(a: SidebarDisplayModel, b: SidebarDisplayModel): 
     a.allProjects !== b.allProjects ||
     a.workspaceSortSupported !== b.workspaceSortSupported ||
     a.workspaceActivitySupported !== b.workspaceActivitySupported ||
+    a.resolvedLabelFilter !== b.resolvedLabelFilter ||
     a.resolvedProjectFilters.length !== b.resolvedProjectFilters.length
   ) {
     return false;
@@ -464,8 +468,7 @@ function useSidebarFilteredData(options: {
   const labelFilter = useSidebarViewStore((state) => state.labelFilter);
   const projectFilters = useSidebarViewStore((state) => state.projectFilters);
   const hostFilters = useSidebarViewStore((state) => state.hostFilters);
-  const reconcileLabelFilter = useSidebarViewStore((state) => state.reconcileLabelFilter);
-  const { hosts: labelHosts } = useWorkspaceLabelProjection();
+  const labelProjection = useWorkspaceLabelProjection();
 
   const collapsedProjectKeys = useSidebarCollapsedSectionsStore(
     (state) => state.collapsedProjectKeys,
@@ -479,19 +482,8 @@ function useSidebarFilteredData(options: {
   );
   const pinnedWorkspaceOrder = useSidebarOrderStore((state) => state.pinnedWorkspaceOrder);
 
-  const availableLabelNames = useMemo(
-    () => labelHosts.flatMap((host) => host.labels.map((label) => label.name)),
-    [labelHosts],
-  );
-  const hasAuthoritativeLabelCatalog = hasAuthoritativeWorkspaceLabelCatalog(labelHosts);
-  useEffect(() => {
-    if (!hasAuthoritativeLabelCatalog) return;
-    reconcileLabelFilter(availableLabelNames);
-  }, [availableLabelNames, hasAuthoritativeLabelCatalog, reconcileLabelFilter]);
-
   const offlineServerIds = useOfflineServerIds();
   const hasActiveActivityFilter = activityFilter !== "all";
-  const hasActiveLabelFilter = hasActiveSidebarLabelFilter(labelFilter);
   const hasActiveHostFilter = hostFilters.length > 0;
   const resolvedProjectFilters = useMemo(
     () =>
@@ -506,7 +498,7 @@ function useSidebarFilteredData(options: {
   const needsEntries =
     options.entriesEnabled ||
     groupMode !== "project" ||
-    hasActiveLabelFilter ||
+    hasActiveSidebarLabelFilter(labelFilter) ||
     hasActiveActivityFilter ||
     !showBackground ||
     list.effectiveWorkspaceSort !== "manual";
@@ -516,6 +508,16 @@ function useSidebarFilteredData(options: {
     options.initialPreviousEntries,
   );
 
+  const resolvedLabelFilter = useMemo(
+    () =>
+      resolveActiveLabelFilter({
+        filter: labelFilter,
+        projection: labelProjection,
+        workspaces: workspaceEntriesByKey.values(),
+      }),
+    [labelFilter, labelProjection, workspaceEntriesByKey],
+  );
+  const hasActiveLabelFilter = hasActiveSidebarLabelFilter(resolvedLabelFilter);
   const filteredWorkspaceEntriesByKey = useMemo(() => {
     if (!needsEntries) return EMPTY_WORKSPACE_ENTRIES;
     if (
@@ -536,7 +538,7 @@ function useSidebarFilteredData(options: {
           (showBackground || !workspace.background) &&
           matchesSidebarActivity(workspace, activityFilter),
       ),
-      ...labelFilter,
+      ...resolvedLabelFilter,
     });
     return new Map(filtered.map((workspace) => [workspace.workspaceKey, workspace]));
   }, [
@@ -544,7 +546,7 @@ function useSidebarFilteredData(options: {
     hasActiveActivityFilter,
     hasActiveLabelFilter,
     hasActiveProjectFilter,
-    labelFilter,
+    resolvedLabelFilter,
     needsEntries,
     resolvedProjectFilters,
     showBackground,
@@ -638,6 +640,7 @@ function useSidebarFilteredData(options: {
     hasActiveHostFilter,
     hasActiveProjectFilter,
     hasActiveLabelFilter,
+    resolvedLabelFilter,
     resolvedProjectFilters,
     collapsedProjectKeys,
     collapsedWorkspaceGroupKeys,
@@ -914,6 +917,7 @@ function SidebarVisualProducerCore({
     stores.displayStore.publish(
       {
         allProjects: data.list.projects,
+        resolvedLabelFilter: data.resolvedLabelFilter,
         resolvedProjectFilters: data.resolvedProjectFilters,
         workspaceSortSupported: data.list.workspaceSortSupported,
         workspaceActivitySupported: data.list.workspaceActivitySupported,
@@ -951,6 +955,7 @@ function SidebarVisualProducerCore({
     data.list.registeredHostIdsKey,
     data.list.workspaceActivitySupported,
     data.list.workspaceSortSupported,
+    data.resolvedLabelFilter,
     data.resolvedProjectFilters,
     effectiveScrollResetVersion,
     projection,

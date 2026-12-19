@@ -1,4 +1,4 @@
-import type { AppReleaseChannel } from "./app-update-rollout.js";
+import type { AppReleaseChannel } from "./app-update-types.js";
 
 /**
  * Answers `paseo host update` for this Mac from the main process. The renderer used to do this,

@@ -497,6 +497,7 @@ interface ACPAgentClientOptions {
   providerModeWriter?: (
     context: ACPProviderModeWriterContext,
   ) => Promise<ACPProviderModeWriteResult>;
+  selectInitialModelExplicitly?: boolean;
   beforeModeWriter?: (context: ACPProviderModeWriterContext) => Promise<ACPBeforeModeWriteResult>;
   thinkingOptionWriter?: (
     connection: ClientSideConnection,
@@ -531,6 +532,7 @@ interface ACPAgentSessionOptions {
   providerModeWriter?: (
     context: ACPProviderModeWriterContext,
   ) => Promise<ACPProviderModeWriteResult>;
+  selectInitialModelExplicitly?: boolean;
   beforeModeWriter?: (context: ACPProviderModeWriterContext) => Promise<ACPBeforeModeWriteResult>;
   thinkingOptionWriter?: (
     connection: ClientSideConnection,
@@ -1111,6 +1113,7 @@ export class ACPAgentClient implements AgentClient {
   private readonly providerModeWriter?: (
     context: ACPProviderModeWriterContext,
   ) => Promise<ACPProviderModeWriteResult>;
+  private readonly selectInitialModelExplicitly: boolean;
   private readonly beforeModeWriter?: (
     context: ACPProviderModeWriterContext,
   ) => Promise<ACPBeforeModeWriteResult>;
@@ -1153,6 +1156,7 @@ export class ACPAgentClient implements AgentClient {
     this.modeIdTransformer = options.modeIdTransformer;
     this.toolSnapshotTransformer = options.toolSnapshotTransformer;
     this.providerModeWriter = options.providerModeWriter;
+    this.selectInitialModelExplicitly = options.selectInitialModelExplicitly ?? false;
     this.beforeModeWriter = options.beforeModeWriter;
     this.thinkingOptionWriter = options.thinkingOptionWriter;
     this.waitForInitialCommands = options.waitForInitialCommands ?? false;
@@ -1199,6 +1203,7 @@ export class ACPAgentClient implements AgentClient {
         modeIdTransformer: this.modeIdTransformer,
         toolSnapshotTransformer: this.toolSnapshotTransformer,
         providerModeWriter: this.providerModeWriter,
+        selectInitialModelExplicitly: this.selectInitialModelExplicitly,
         beforeModeWriter: this.beforeModeWriter,
         thinkingOptionWriter: this.thinkingOptionWriter,
         capabilities: this.resolveCapabilities(providerOptions),
@@ -1223,7 +1228,7 @@ export class ACPAgentClient implements AgentClient {
     overrides?: Partial<AgentSessionConfig>,
     launchContext?: AgentLaunchContext,
     options?: AgentResumeSessionOptions,
-  ): Promise<AgentSession> {
+  ): Promise<ACPAgentSession> {
     if (handle.provider !== this.provider) {
       throw new Error(`Cannot resume ${handle.provider} handle with ${this.provider} provider`);
     }
@@ -1587,12 +1592,21 @@ export class ACPAgentClient implements AgentClient {
   }
 
   async importSession(input: ImportProviderSessionInput, context: ImportProviderSessionContext) {
-    return importSessionFromPersistence({
+    let readNativeTitle = (): string | null => null;
+    const imported = await importSessionFromPersistence({
       provider: this.provider,
       request: input,
       context,
-      resumeSession: this.resumeSession.bind(this),
+      resumeSession: async (handle, overrides, launchContext, options) => {
+        const session = await this.resumeSession(handle, overrides, launchContext, options);
+        readNativeTitle = () => session.nativeTitle;
+        return session;
+      },
     });
+    const importedTitle = imported.config.title ?? readNativeTitle();
+    return importedTitle
+      ? { ...imported, config: { ...imported.config, title: importedTitle } }
+      : imported;
   }
 
   async getCatalogCacheKey(_options: FetchCatalogOptions): Promise<string> {
@@ -2102,6 +2116,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private readonly providerModeWriter?: (
     context: ACPProviderModeWriterContext,
   ) => Promise<ACPProviderModeWriteResult>;
+  private readonly selectInitialModelExplicitly: boolean;
   private readonly beforeModeWriter?: (
     context: ACPProviderModeWriterContext,
   ) => Promise<ACPBeforeModeWriteResult>;
@@ -2194,6 +2209,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.modeIdTransformer = options.modeIdTransformer;
     this.toolSnapshotTransformer = options.toolSnapshotTransformer;
     this.providerModeWriter = options.providerModeWriter;
+    this.selectInitialModelExplicitly = options.selectInitialModelExplicitly ?? false;
     this.beforeModeWriter = options.beforeModeWriter;
     this.thinkingOptionWriter = options.thinkingOptionWriter;
     this.availableModes = options.defaultModes;
@@ -2211,10 +2227,14 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.currentMode = config.modeId ?? null;
     this.currentModel = config.model ?? null;
     this.thinkingOptionId = config.thinkingOptionId ?? null;
-    this.currentTitle = config.title ?? null;
+    this.currentTitle = config.title?.trim() || null;
     this.waitForInitialCommands = options.waitForInitialCommands ?? false;
     this.initialCommandsWaitTimeoutMs = options.initialCommandsWaitTimeoutMs ?? 1500;
     this.extensionCommandsParser = options.extensionCommandsParser;
+  }
+
+  get nativeTitle(): string | null {
+    return this.currentTitle;
   }
 
   get capabilities(): AgentCapabilityFlags {
@@ -3753,13 +3773,15 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
     const configuredModelId = this.config.model;
     let switchedModel = false;
-    if (configuredModelId && configuredModelId !== this.currentModel) {
+    const previousModel = this.currentModel;
+    const differentModel = configuredModelId !== previousModel;
+    if (configuredModelId && (differentModel || this.selectInitialModelExplicitly)) {
       try {
         await this.setModelWithSelection({
           modelId: configuredModelId,
           selection: this.resolveModelSelection(configuredModelId),
         });
-        switchedModel = true;
+        switchedModel = differentModel;
       } catch (error) {
         if (!this.isModelSelectionUnavailableError(error)) {
           throw error;
@@ -3770,7 +3792,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         );
       }
     }
-    await this.applyConfiguredThinkingOption();
+    await this.applyConfiguredThinkingOption(this.currentModel !== previousModel);
     const configuredFeatureValues = this.config.providerOptions ?? {};
     for (const featureOption of this.configFeatureOptions) {
       if (!Object.prototype.hasOwnProperty.call(configuredFeatureValues, featureOption.id)) {
@@ -3793,7 +3815,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.openOptionsPatch = this.featureDifferences(configuredFeatureValues);
   }
 
-  private async applyConfiguredThinkingOption(): Promise<void> {
+  private async applyConfiguredThinkingOption(modelChanged: boolean): Promise<void> {
     if (this.initialHandle) {
       // Restoring the saved model or mode can also change the current thinking level.
       this.thinkingOptionId =
@@ -3801,6 +3823,21 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
 
     const requested = this.config.thinkingOptionId;
+    const switchedAtStartup = modelChanged && !this.initialHandle;
+    const usesConfigOptions = !this.thinkingOptionWriter;
+    if (switchedAtStartup && usesConfigOptions) {
+      this.thinkingOptionId = deriveCurrentConfigValue(this.configOptions, "thought_level");
+      if (requested) {
+        const option = findSelectConfigOption({
+          configOptions: this.configOptions,
+          category: "thought_level",
+          value: requested,
+        });
+        if (!findSelectConfigChoice({ option, value: requested })) {
+          return;
+        }
+      }
+    }
     if (!requested || requested === this.thinkingOptionId) {
       return;
     }
@@ -4118,7 +4155,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
   private handleSessionInfoUpdate(update: SessionInfoUpdate): void {
     if ("title" in update) {
-      this.currentTitle = update.title ?? null;
+      this.currentTitle =
+        typeof update.title === "string" && update.title.trim() ? update.title.trim() : null;
     }
     if ("updatedAt" in update) {
       this.lastActivityAt = update.updatedAt ?? null;
