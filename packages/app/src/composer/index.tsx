@@ -100,6 +100,8 @@ import {
 import { useFilePicker } from "@/hooks/use-file-picker";
 import { useFileDrop } from "@/components/file-drop/use-file-drop";
 import type { DroppedItem } from "@/components/file-drop/types";
+import { getDesktopHost } from "@/desktop/host";
+import { extractDroppedLocalPaths, insertDroppedPathsAtSelection } from "./dropped-file-paths";
 import {
   MessageInput,
   type AttachmentMenuItem,
@@ -1398,6 +1400,61 @@ function ComposerContentImpl({
     [focusInput, serverId, setSelectedAttachments, workspaceId],
   );
 
+  const insertDroppedPaths = useCallback(
+    (paths: readonly string[]) => {
+      const input = messageInputRef.current;
+      if (!input) {
+        const currentText = textSource.getSnapshot();
+        const inserted = insertDroppedPathsAtSelection(
+          { text: currentText, selection: { start: currentText.length, end: currentText.length } },
+          paths,
+        );
+        if (!inserted) return;
+        onChangeText(inserted.text);
+        return;
+      }
+      const inserted = insertDroppedPathsAtSelection(input.getInputSnapshot(), paths);
+      if (!inserted) return;
+      input.replaceText(inserted.text, inserted.selection);
+      if (!isNative) {
+        focusWithRetries({
+          focus: () => {
+            messageInputRef.current?.focus();
+            messageInputRef.current?.setSelection(inserted.selection);
+          },
+          isFocused: () => messageInputRef.current?.isFocused() ?? false,
+        });
+      }
+    },
+    [onChangeText, textSource],
+  );
+
+  const handleFilePathsDropped = useCallback(
+    (items: DroppedItem[]) => {
+      const paths = extractDroppedLocalPaths(items, getDesktopHost());
+      if (paths.length === 0) {
+        toastErrorRef.current(t("composer.attachments.dropFilePathsDesktopOnly"));
+        return;
+      }
+      insertDroppedPaths(paths);
+    },
+    [insertDroppedPaths, t],
+  );
+
+  const handleWorkspaceFilePathDropped = useCallback(
+    (payload: WorkspaceFileDragPayload) => {
+      if (!workspaceId) {
+        return;
+      }
+      const attachment = resolveWorkspaceFileDrop({ payload, serverId, workspaceId });
+      if (!attachment) {
+        return;
+      }
+      insertDroppedPaths([attachment.path]);
+    },
+    [insertDroppedPaths, serverId, workspaceId],
+  );
+
   useEffect(() => {
     onFocusInput?.(focusInput);
   }, [focusInput, onFocusInput]);
@@ -2429,14 +2486,21 @@ function ComposerContentImpl({
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the
   // backdrop and rejects the drop atomically, instead of accepting a drop with no feedback.
+  // Attachment handlers stay gated on `mode.showAttachments`, while Shift+drop path insertion
+  // works in every composer mode (including terminal and plain-message prompts).
   useFileDrop(
     {
-      onFiles: handleImagesDropped,
-      onGenericFiles: handleGenericFilesDropped,
-      onWorkspaceFile: handleWorkspaceFileDropped,
+      ...(mode.showAttachments
+        ? {
+            onFiles: handleImagesDropped,
+            onGenericFiles: handleGenericFilesDropped,
+            onWorkspaceFile: handleWorkspaceFileDropped,
+          }
+        : {}),
+      onFilePaths: handleFilePathsDropped,
+      onWorkspaceFilePath: handleWorkspaceFilePathDropped,
     },
-    // A mode without attachments refuses files by any route, not only the button.
-    { disabled: isSubmitLoadingVisible || !mode.showAttachments },
+    { disabled: isSubmitLoadingVisible },
   );
 
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.

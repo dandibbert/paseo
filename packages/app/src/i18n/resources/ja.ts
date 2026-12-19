@@ -289,6 +289,9 @@ export const ja: TranslationResources = {
       attachPluginSource: "{{source}}を添付",
       dropImagesHere: "ここに画像をドロップ",
       dropFilesHere: "ここにファイルをドロップ",
+      dropFilePathsHere: "ドロップしてファイルパスを挿入",
+      dropFilePathsDesktopOnly:
+        "Shift+ドロップでローカルパスを挿入するにはデスクトップアプリが必要です",
       openImage: "画像添付ファイルを開く",
       removeAttachment: "添付を削除",
       removeImage: "画像添付ファイルを削除",

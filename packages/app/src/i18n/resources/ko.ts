@@ -288,6 +288,9 @@ export const ko: TranslationResources = {
       attachPluginSource: "{{source}} 첨부",
       dropImagesHere: "여기에 이미지를 끌어다 놓으세요",
       dropFilesHere: "여기에 파일을 끌어다 놓으세요",
+      dropFilePathsHere: "놓아서 파일 경로 삽입",
+      dropFilePathsDesktopOnly:
+        "Shift+드롭으로 로컬 파일 경로를 삽입하려면 데스크톱 앱이 필요합니다",
       openImage: "이미지 첨부 열기",
       removeAttachment: "첨부 파일 삭제",
       removeImage: "이미지 첨부 제거",

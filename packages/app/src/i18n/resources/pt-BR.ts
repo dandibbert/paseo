@@ -289,6 +289,9 @@ export const ptBR: TranslationResources = {
       attachPluginSource: "Anexar {{source}}",
       dropImagesHere: "Solte imagens aqui",
       dropFilesHere: "Solte arquivos aqui",
+      dropFilePathsHere: "Solte para inserir os caminhos",
+      dropFilePathsDesktopOnly:
+        "Inserir caminhos locais com Shift+arrastar requer o app para desktop",
       openImage: "Abrir anexo de imagem",
       removeAttachment: "Remover anexo",
       removeImage: "Remover anexo de imagem",

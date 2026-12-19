@@ -20,4 +20,14 @@ export interface FileDropSink {
   onFiles?: (images: ImageAttachment[]) => void;
   onGenericFiles?: (items: DroppedItem[]) => void;
   onWorkspaceFile?: (payload: WorkspaceFileDragPayload) => void;
+  /**
+   * Called instead of `onFiles` / `onGenericFiles` when the user holds Shift while dropping
+   * OS files or folders (insert filesystem paths into the input instead of attaching).
+   */
+  onFilePaths?: (items: DroppedItem[]) => void;
+  /**
+   * Called instead of `onWorkspaceFile` when the user holds Shift while dropping a workspace
+   * file from Paseo's file explorer.
+   */
+  onWorkspaceFilePath?: (payload: WorkspaceFileDragPayload) => void;
 }

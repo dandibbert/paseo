@@ -292,6 +292,9 @@ export const ar: TranslationResources = {
       attachPluginSource: "إرفاق {{source}}",
       dropImagesHere: "إسقاط الصور هنا",
       dropFilesHere: "Drop files here",
+      dropFilePathsHere: "أفلت لإدراج مسارات الملفات",
+      dropFilePathsDesktopOnly:
+        "يتطلب إدراج مسارات الملفات المحلية باستخدام Shift+إفلات تطبيق سطح المكتب",
       openImage: "فتح مرفق الصورة",
       removeAttachment: "إزالة المرفق",
       removeImage: "إزالة مرفق الصورة",

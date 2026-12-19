@@ -286,6 +286,8 @@ export const en = {
       attachPluginSource: "Attach {{source}}",
       dropImagesHere: "Drop images here",
       dropFilesHere: "Drop files here",
+      dropFilePathsHere: "Drop to insert file paths",
+      dropFilePathsDesktopOnly: "Inserting local file paths on Shift+drop requires the desktop app",
       openImage: "Open image attachment",
       removeAttachment: "Remove attachment",
       removeImage: "Remove image attachment",

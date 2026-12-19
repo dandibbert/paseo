@@ -288,6 +288,8 @@ export const zhCN: TranslationResources = {
       attachPluginSource: "附加 {{source}}",
       dropImagesHere: "将图片拖放到这里",
       dropFilesHere: "将文件拖到此处",
+      dropFilePathsHere: "松开以插入文件路径",
+      dropFilePathsDesktopOnly: "按住 Shift 拖入插入本地路径仅支持桌面端应用",
       openImage: "打开图片附件",
       removeAttachment: "移除附件",
       removeImage: "移除图片附件",

@@ -289,6 +289,9 @@ export const es: TranslationResources = {
       attachPluginSource: "Adjuntar {{source}}",
       dropImagesHere: "Suelta imágenes aquí",
       dropFilesHere: "Drop files here",
+      dropFilePathsHere: "Suelta para insertar rutas de archivo",
+      dropFilePathsDesktopOnly:
+        "Insertar rutas locales con Shift+arrastrar requiere la app de escritorio",
       openImage: "Abrir imagen adjunta",
       removeAttachment: "Quitar adjunto",
       removeImage: "Quitar imagen adjunta",

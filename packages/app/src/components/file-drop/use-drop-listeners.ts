@@ -46,11 +46,70 @@ async function fileToImageAttachment(file: File): Promise<ImageAttachment> {
   });
 }
 
+export interface DropIntentEvaluation {
+  accepts: boolean;
+  pathMode: boolean;
+}
+
+/**
+ * Determines whether a drag event is accepted by the active sink and whether it should display
+ * and execute in Shift+drop file-path insertion mode.
+ */
+export function evaluateDropIntent(input: {
+  types: ReadonlySet<string>;
+  sink: FileDropSink | null;
+  shiftKey: boolean;
+}): DropIntentEvaluation {
+  const { types, sink, shiftKey } = input;
+  if (!sink) {
+    return { accepts: false, pathMode: false };
+  }
+  const hasFiles = types.has("Files");
+  const hasWorkspaceFile = types.has(WORKSPACE_FILE_DRAG_MIME);
+  const acceptsWorkspacePath = hasWorkspaceFile && shiftKey && Boolean(sink.onWorkspaceFilePath);
+  const acceptsWorkspaceAttach = hasWorkspaceFile && Boolean(sink.onWorkspaceFile);
+  const acceptsFilesPath = hasFiles && shiftKey && Boolean(sink.onFilePaths);
+  const acceptsFilesAttach = hasFiles && Boolean(sink.onFiles || sink.onGenericFiles);
+
+  if (acceptsFilesPath || acceptsWorkspacePath) {
+    return { accepts: true, pathMode: true };
+  }
+  if (acceptsFilesAttach || acceptsWorkspaceAttach) {
+    return { accepts: true, pathMode: false };
+  }
+  return { accepts: false, pathMode: false };
+}
+
+function dispatchWorkspaceFileDrop(
+  dataTransfer: DataTransfer | null,
+  sink: FileDropSink,
+  insertPaths: boolean,
+): boolean {
+  const serialized = dataTransfer?.getData(WORKSPACE_FILE_DRAG_MIME);
+  if (!serialized) {
+    return false;
+  }
+  const payload = parseWorkspaceFileDragPayload(serialized);
+  if (!payload) {
+    return false;
+  }
+  if (insertPaths && sink.onWorkspaceFilePath) {
+    sink.onWorkspaceFilePath(payload);
+    return true;
+  }
+  if (sink.onWorkspaceFile) {
+    sink.onWorkspaceFile(payload);
+  }
+  return false;
+}
+
 interface UseDropListenersOptions {
   isDragging: SharedValue<boolean>;
+  /** Whether Shift is held over a sink that supports inserting dropped file paths. */
+  isPathDropMode: SharedValue<boolean>;
   /** Active sink can't accept right now: reject drops without showing acceptance. */
   suppressed: SharedValue<boolean>;
-  /** Whether a consumer is mounted: with none, don't advertise or accept drops. */
+  /** Whether a consumer is currently mounted: with none, don't advertise or accept drops. */
   hasSink: SharedValue<boolean>;
   /** Stable getter for the currently registered sink. */
   getSink: () => FileDropSink | null;
@@ -63,6 +122,7 @@ interface UseDropListenersOptions {
  */
 export function useDropListeners({
   isDragging,
+  isPathDropMode,
   suppressed,
   hasSink,
   getSink,
@@ -77,9 +137,10 @@ export function useDropListeners({
   useEffect(() => {
     if (disabled) {
       isDragging.value = false;
+      isPathDropMode.value = false;
       dragCounter.current = 0;
     }
-  }, [disabled, isDragging]);
+  }, [disabled, isDragging, isPathDropMode]);
 
   useEffect(() => {
     if (!isWeb) return;
@@ -199,11 +260,9 @@ export function useDropListeners({
         dragCounter.current++;
         if (suppressed.value || !hasSink.value) return;
         const types = new Set(e.dataTransfer?.types ?? []);
-        const acceptsWorkspaceFile =
-          types.has(WORKSPACE_FILE_DRAG_MIME) && Boolean(getSink()?.onWorkspaceFile);
-        if (types.has("Files") || acceptsWorkspaceFile) {
-          isDragging.value = true;
-        }
+        const intent = evaluateDropIntent({ types, sink: getSink(), shiftKey: e.shiftKey });
+        isDragging.value = intent.accepts;
+        isPathDropMode.value = intent.pathMode;
       }
 
       function handleDragOver(e: DragEvent) {
@@ -214,11 +273,12 @@ export function useDropListeners({
         // Only advertise "copy" when the drop would actually be accepted, so the cursor doesn't
         // promise a drop that the handler then discards (suppressed/archived/no consumer mounted).
         const types = new Set(e.dataTransfer.types);
-        const acceptsWorkspaceFile =
-          types.has(WORKSPACE_FILE_DRAG_MIME) && Boolean(getSink()?.onWorkspaceFile);
-        const acceptsDrop = types.has("Files") || acceptsWorkspaceFile;
-        const canAccept = acceptsDrop && !disabledRef.current && !suppressed.value && hasSink.value;
+        const intent = evaluateDropIntent({ types, sink: getSink(), shiftKey: e.shiftKey });
+        const canAccept =
+          intent.accepts && !disabledRef.current && !suppressed.value && hasSink.value;
         e.dataTransfer.dropEffect = canAccept ? "copy" : "none";
+        isDragging.value = canAccept;
+        isPathDropMode.value = canAccept && intent.pathMode;
       }
 
       function handleDragLeave(e: DragEvent) {
@@ -227,9 +287,10 @@ export function useDropListeners({
 
         if (disabledRef.current) return;
 
-        dragCounter.current--;
+        dragCounter.current = Math.max(0, dragCounter.current - 1);
         if (dragCounter.current === 0) {
           isDragging.value = false;
+          isPathDropMode.value = false;
         }
       }
 
@@ -237,7 +298,9 @@ export function useDropListeners({
         e.preventDefault();
         e.stopPropagation();
 
+        const insertPaths = e.shiftKey;
         isDragging.value = false;
+        isPathDropMode.value = false;
         dragCounter.current = 0;
 
         if (disabledRef.current || suppressed.value) return;
@@ -245,12 +308,8 @@ export function useDropListeners({
         const sink = getSink();
         if (!sink) return;
 
-        const serializedWorkspaceFile = e.dataTransfer?.getData(WORKSPACE_FILE_DRAG_MIME);
-        if (serializedWorkspaceFile && sink.onWorkspaceFile) {
-          const payload = parseWorkspaceFileDragPayload(serializedWorkspaceFile);
-          if (payload) {
-            sink.onWorkspaceFile(payload);
-          }
+        if (dispatchWorkspaceFileDrop(e.dataTransfer, sink, insertPaths)) {
+          return;
         }
 
         const files = Array.from(e.dataTransfer?.files ?? []);
@@ -258,6 +317,11 @@ export function useDropListeners({
           kind: "web-file",
           file,
         }));
+
+        if (insertPaths && sink.onFilePaths && genericItems.length > 0) {
+          sink.onFilePaths(genericItems);
+          return;
+        }
 
         if (sink.onGenericFiles && genericItems.length > 0) {
           sink.onGenericFiles(genericItems);
@@ -304,7 +368,7 @@ export function useDropListeners({
       disposed = true;
       runCleanup();
     };
-  }, [isDragging, suppressed, hasSink, getSink]);
+  }, [isDragging, isPathDropMode, suppressed, hasSink, getSink]);
 
   return containerRef;
 }

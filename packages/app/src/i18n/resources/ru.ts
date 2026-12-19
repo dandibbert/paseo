@@ -291,6 +291,8 @@ export const ru: TranslationResources = {
       attachPluginSource: "Прикрепить {{source}}",
       dropImagesHere: "Скиньте изображения сюда",
       dropFilesHere: "Переместите файлы сюда",
+      dropFilePathsHere: "Отпустите, чтобы вставить пути",
+      dropFilePathsDesktopOnly: "Вставка локальных путей с Shift требует настольного приложения",
       openImage: "Открыть прикрепленное изображение",
       removeAttachment: "Удалить вложение",
       removeImage: "Удалить прикрепленное изображение",

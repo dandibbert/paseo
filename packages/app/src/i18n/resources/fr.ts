@@ -290,6 +290,9 @@ export const fr: TranslationResources = {
       attachPluginSource: "Joindre {{source}}",
       dropImagesHere: "Déposez des images ici",
       dropFilesHere: "Déposez des fichiers ici",
+      dropFilePathsHere: "Déposez pour insérer les chemins",
+      dropFilePathsDesktopOnly:
+        "L’insertion de chemins locaux avec Maj+glisser nécessite l’application de bureau",
       openImage: "Ouvrir l’image jointe",
       removeAttachment: "Supprimer la pièce jointe",
       removeImage: "Retirer l’image jointe",
