@@ -11,7 +11,7 @@ import type { ListTerminalsResponse, TerminalControlPrompt } from "@getpaseo/pro
 import { deriveTerminalActivityStatusBucket } from "@getpaseo/protocol/terminal-activity";
 import { Button } from "@/components/ui/button";
 import { openUrlInWorkspaceBrowser } from "@/desktop/browser/open-url-in-workspace";
-import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
+import { usePaneContext, usePaneFocus, usePaneTarget } from "@/panels/pane-context";
 import { createLazyPanel } from "@/panels/lazy-panel";
 import { PanelLoading } from "@/panels/panel-loading";
 import { definePanel, type PanelDescriptor } from "@/panels/panel-registry";
@@ -102,7 +102,9 @@ function useTerminalPanelDescriptor(
 
 function TerminalPanel() {
   const { t } = useTranslation();
-  const { workspace, target, openFileInWorkspace } = usePaneContext();
+  const { workspace, commands } = usePaneContext();
+  const { openFileInWorkspace } = commands;
+  const target = usePaneTarget();
   const { serverId, workspaceId } = workspace;
   const { isWorkspaceFocused, isPaneFocused } = usePaneFocus();
   const pendingControlPrompt = useSessionStore(

@@ -94,7 +94,7 @@ function CliUpdateBody({ provider, serverId }: Props) {
           command: plan.command.map((argument) => JSON.stringify(argument)).join(" "),
         }),
         confirmLabel: t("settings.providers.cliUpdate.update"),
-        cancelLabel: t("common.cancel"),
+        cancelLabel: t("common.actions.cancel"),
       });
       if (confirmed) update.mutate(plan);
     },

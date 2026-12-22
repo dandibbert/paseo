@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, writeFile, symlink, rm, chmod, readFile } from "node:fs/promises";
+import { mkdir, writeFile, symlink, rm, chmod, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+
 import { ProviderCliUpdater } from "./provider-cli-update.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 const directories: string[] = [];
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
+  await Promise.all(directories.splice(0).map((directory) => removeTempDir(directory)));
 });
 
 interface InstallationOptions {
@@ -15,7 +16,7 @@ interface InstallationOptions {
 }
 
 async function installation(options: InstallationOptions = {}) {
-  const prefix = await mkdtemp(join(tmpdir(), "paseo-cli-update-"));
+  const prefix = await createTempDir("paseo-cli-update-", { cleanup: "manual" });
   directories.push(prefix);
   const bin = join(prefix, "bin");
   const root = join(prefix, "lib/node_modules/@openai/codex");
@@ -248,7 +249,7 @@ async function nativeInstallation(
   provider: "claude" | "opencode" | "cursor" | "antigravity",
   options: NativeFixtureOptions = {},
 ) {
-  const home = await mkdtemp(join(tmpdir(), "paseo-native-update-"));
+  const home = await createTempDir("paseo-native-update-", { cleanup: "manual" });
   directories.push(home);
   const names = {
     antigravity: "agy",
@@ -475,7 +476,7 @@ describe.skipIf(process.platform === "win32")("installation-aware update methods
   it.each(["omp", "goose"])(
     "uses the official %s self-update for standalone installs",
     async (provider) => {
-      const home = await mkdtemp(join(tmpdir(), "paseo-official-update-"));
+      const home = await createTempDir("paseo-official-update-", { cleanup: "manual" });
       directories.push(home);
       const bin = join(home, ".local/bin");
       await mkdir(bin, { recursive: true });
@@ -500,7 +501,7 @@ describe.skipIf(process.platform === "win32")("installation-aware update methods
   );
 
   it("uses Muse's official synchronous installer entry without downloading or executing an installer script", async () => {
-    const home = await mkdtemp(join(tmpdir(), "paseo-muse-update-"));
+    const home = await createTempDir("paseo-muse-update-", { cleanup: "manual" });
     directories.push(home);
     const bin = join(home, ".local/bin");
     await mkdir(bin, { recursive: true });
@@ -625,7 +626,7 @@ describe.skipIf(process.platform === "win32")("installation-aware update methods
   );
 
   it("updates Bun global packages only when the selected binary belongs to its global root", async () => {
-    const home = await mkdtemp(join(tmpdir(), "paseo-bun-update-"));
+    const home = await createTempDir("paseo-bun-update-", { cleanup: "manual" });
     directories.push(home);
     const root = join(home, ".bun/install/global/node_modules/@oh-my-pi/pi-coding-agent");
     const bin = join(home, ".bun/bin");

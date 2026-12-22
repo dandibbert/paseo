@@ -22,6 +22,7 @@ import {
   type AgentCreateSessionOptions,
   type AgentOptionControl,
   type AgentLaunchContext,
+  resolveResumeSessionConfig,
   type AgentResumeSessionOptions,
   type AgentMode,
   type AgentModelDefinition,
@@ -201,6 +202,7 @@ function isCodexAlreadyUnarchivedError(error: unknown, threadId: string): boolea
 }
 
 const TURN_START_TIMEOUT_MS = 90 * 1000;
+const TURN_IDENTIFICATION_WAIT_MS = 2_000;
 // `turn/interrupt` ends a turn but leaves the shell commands it started running.
 // Each terminate is bounded by the first constant. A turn start waits for the
 // interrupted turn's commands to end before starting the next turn.
@@ -434,8 +436,31 @@ function shouldPromoteThreadResponseToAutoReview(params: {
   );
 }
 
+function isValidCodexMode(modeId: string): boolean {
+  return modeId in MODE_PRESETS;
+}
+
+function resolveInitialCodexMode(modeId: string | undefined): {
+  invalidModeId: string | null;
+  hasWorkflowModeOverride: boolean;
+  currentMode: string;
+} {
+  if (modeId !== undefined && !isValidCodexMode(modeId)) {
+    return {
+      invalidModeId: modeId,
+      hasWorkflowModeOverride: false,
+      currentMode: DEFAULT_CODEX_MODE_ID,
+    };
+  }
+  return {
+    invalidModeId: null,
+    hasWorkflowModeOverride: modeId !== undefined,
+    currentMode: modeId ?? DEFAULT_CODEX_MODE_ID,
+  };
+}
+
 function validateCodexMode(modeId: string): void {
-  if (!(modeId in MODE_PRESETS)) {
+  if (!isValidCodexMode(modeId)) {
     const validModes = Object.keys(MODE_PRESETS).join(", ");
     throw new Error(`Invalid Codex mode "${modeId}". Valid modes are: ${validModes}`);
   }
@@ -4223,6 +4248,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly asyncQuestions: CodexAsyncQuestions;
   private readonly codexHome: string;
   private currentMode: string;
+  private invalidModeId: string | null = null;
   private hasWorkflowModeOverride: boolean;
   private providerOptions: CodexProviderOptions;
   private resolvedWorkspaceWrite: NonNullable<
@@ -4406,11 +4432,10 @@ export class CodexAppServerAgentSession implements AgentSession {
       provider: CODEX_PROVIDER,
       agentId: this.agentId,
     });
-    if (config.modeId !== undefined) {
-      validateCodexMode(config.modeId);
-    }
-    this.hasWorkflowModeOverride = config.modeId !== undefined;
-    this.currentMode = config.modeId ?? DEFAULT_CODEX_MODE_ID;
+    const initialMode = resolveInitialCodexMode(config.modeId);
+    this.invalidModeId = initialMode.invalidModeId;
+    this.hasWorkflowModeOverride = initialMode.hasWorkflowModeOverride;
+    this.currentMode = initialMode.currentMode;
     this.providerOptions =
       validateProviderOptions("codex", CodexProviderOptionsSchema, config.providerOptions) ?? {};
     this.config = config;
@@ -4798,8 +4823,6 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (!match) return null;
 
     const settings: Record<string, unknown> = {};
-    if (match.model) settings.model = match.model;
-    if (match.reasoning_effort) settings.reasoning_effort = match.reasoning_effort;
     // Codex applies thread instructions separately. Null asks it to supply the
     // built-in collaboration mode instructions instead of replacing them.
     settings.developer_instructions = match.developer_instructions ?? null;
@@ -5290,6 +5313,9 @@ export class CodexAppServerAgentSession implements AgentSession {
     hasCodexConfig: boolean;
   }> {
     const input = await this.buildUserInput(prompt);
+    if (this.invalidModeId) {
+      validateCodexMode(this.invalidModeId);
+    }
     const preset = MODE_PRESETS[this.currentMode] ?? MODE_PRESETS[DEFAULT_CODEX_MODE_ID];
     const params: Record<string, unknown> = {
       threadId: this.currentThreadId,
@@ -5477,6 +5503,8 @@ export class CodexAppServerAgentSession implements AgentSession {
 
       const turnStart = await this.buildTurnStartParams(effectivePrompt, options);
       const turnId = this.createTurnId();
+      const previousAutonomousTurnId =
+        this.activeForegroundTurnId === null ? this.currentTurnId : null;
       this.activeForegroundTurnId = turnId;
       this.pendingSubmissions = options?.clientMessageId
         ? [{ clientMessageId: options.clientMessageId, text: null }]
@@ -5514,7 +5542,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         turnStart.params,
         TURN_START_TIMEOUT_MS,
       );
-      this.recordAcceptedTurnResponse(turnId, turnStartResponse);
+      this.recordAcceptedTurnResponse(turnId, turnStartResponse, previousAutonomousTurnId);
       return { turnId };
     } catch (error) {
       this.pendingForegroundTurnIdentification?.resolve(null);
@@ -5534,14 +5562,24 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  private recordAcceptedTurnResponse(foregroundTurnId: string, response: unknown): void {
+  private recordAcceptedTurnResponse(
+    foregroundTurnId: string,
+    response: unknown,
+    previousAutonomousTurnId: string | null,
+  ): void {
     const responseTurnId = nonEmptyString(toObjectRecord(toObjectRecord(response)?.turn)?.id);
     if (
       responseTurnId &&
       this.activeForegroundTurnId === foregroundTurnId &&
       this.currentTurnId === null
     ) {
-      this.acceptedTurnId = responseTurnId;
+      // A turn/start that appends to a running autonomous turn does not emit
+      // another turn/started. The reply confirms the native turn we already observed.
+      if (responseTurnId === previousAutonomousTurnId) {
+        this.confirmNativeTurn(responseTurnId);
+      } else {
+        this.acceptedTurnId = responseTurnId;
+      }
     }
   }
 
@@ -5585,12 +5623,27 @@ export class CodexAppServerAgentSession implements AgentSession {
       return null;
     }
     const pendingIdentification = this.pendingForegroundTurnIdentification;
-    // The start acknowledgement precedes the notification that identifies the native
-    // turn. Keep this steer attached to the accepted foreground turn while it arrives.
+    // Prefer the native notification when present, but do not hold the foreground
+    // mutation lane indefinitely if Codex omits it.
     if (!nativeTurnId && pendingIdentification?.foregroundTurnId === foregroundTurnId) {
-      nativeTurnId = await pendingIdentification.promise;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        nativeTurnId = await Promise.race([
+          pendingIdentification.promise,
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), TURN_IDENTIFICATION_WAIT_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    return nativeTurnId ? { client, threadId, nativeTurnId, foregroundTurnId } : null;
+    // turn/steer independently requires this exact provider turn ID. If the
+    // notification never arrived, the scoped turn/start response can identify it.
+    nativeTurnId ??= this.acceptedTurnId;
+    if (!nativeTurnId) return null;
+    const admission = { client, threadId, nativeTurnId, foregroundTurnId };
+    return this.matchesSteerAdmission(admission) ? admission : null;
   }
 
   private async submitTurnSteer(
@@ -5661,7 +5714,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     return (
       this.client === admission.client &&
       this.currentThreadId === admission.threadId &&
-      this.currentTurnId === admission.nativeTurnId &&
+      (this.currentTurnId ?? this.acceptedTurnId) === admission.nativeTurnId &&
       this.activeForegroundTurnId === admission.foregroundTurnId
     );
   }
@@ -5791,6 +5844,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   async setMode(modeId: string): Promise<void | AgentProviderNotice> {
     validateCodexMode(modeId);
+    this.invalidModeId = null;
     this.currentMode = modeId;
     this.hasWorkflowModeOverride = true;
     this.config.modeId = modeId;
@@ -8022,6 +8076,19 @@ export class CodexAppServerAgentSession implements AgentSession {
     });
   }
 
+  private confirmNativeTurn(turnId: string): void {
+    this.acceptedTurnId = null;
+    this.currentTurnId = turnId;
+    const pendingIdentification = this.pendingForegroundTurnIdentification;
+    if (
+      pendingIdentification &&
+      pendingIdentification.foregroundTurnId === this.activeForegroundTurnId
+    ) {
+      pendingIdentification.resolve(turnId);
+      this.pendingForegroundTurnIdentification = null;
+    }
+  }
+
   private handleTurnStartedNotification(
     parsed: Extract<ParsedCodexNotification, { kind: "turn_started" }>,
   ): void {
@@ -8034,18 +8101,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       return;
     }
     this.markCurrentThreadSaved(parsed.threadId);
-    this.acceptedTurnId = null;
-    this.currentTurnId = parsed.turnId;
+    this.confirmNativeTurn(parsed.turnId);
     if (this.resolveForegroundSettlement !== null) {
       this.getTurnTerminalRecord(parsed.turnId).interruptAccepted = true;
-    }
-    const pendingIdentification = this.pendingForegroundTurnIdentification;
-    if (
-      pendingIdentification &&
-      pendingIdentification.foregroundTurnId === this.activeForegroundTurnId
-    ) {
-      pendingIdentification.resolve(parsed.turnId);
-      this.pendingForegroundTurnIdentification = null;
     }
     this.resetTurnTrackingState();
     this.emitEvent({ type: "turn_started", provider: CODEX_PROVIDER });
@@ -9477,6 +9535,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       command: launch.command,
       args: [...launch.args, "--version"],
       env: this.runtimeSettings?.env,
+      unsetEnv: this.runtimeSettings?.unsetEnv,
       signal,
     });
   }
@@ -9720,12 +9779,13 @@ export class CodexAppServerAgentClient implements AgentClient {
     readImportedSettings?: boolean;
   }): Promise<CodexAppServerAgentSession> {
     const storedConfig = (handle.metadata ?? {}) as Partial<AgentSessionConfig>;
-    const merged: AgentSessionConfig = {
-      ...storedConfig,
-      ...overrides,
+    const merged = resolveResumeSessionConfig({
       provider: CODEX_PROVIDER,
-      cwd: overrides?.cwd ?? storedConfig.cwd ?? process.cwd(),
-    };
+      metadata: storedConfig,
+      overrides,
+      authoritativeConfig: options?.authoritativeConfig,
+      fallbackCwd: process.cwd(),
+    });
     const goalsEnabled = await this.resolveGoalsEnabled();
     const autoReviewEnabled = await this.resolveAutoReviewEnabled();
     const environment = buildCodexAppServerEnv(this.runtimeSettings, launchContext?.env);

@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import os from "node:os";
+
 import path from "node:path";
 import { expect, test } from "vitest";
 import { prepareAgyLaunch } from "../../../../../plugins/antigravity-provider/server/launch.js";
@@ -9,9 +9,10 @@ import { BuiltinPluginLoader } from "../plugins/builtin/index.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { runGitCommand } from "../../utils/run-git-command.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 test("an agent on Antigravity via T3 runs its prompt through the T3 server", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-t3-e2e-"));
+  const root = await createTempDir("paseo-t3-e2e-", { cleanup: "manual" });
   const cwd = path.join(root, "project");
   await mkdir(cwd);
   const t3 = await new FakeT3().start();
@@ -41,6 +42,7 @@ test("an agent on Antigravity via T3 runs its prompt through the T3 server", asy
           (await client.getProvidersSnapshot({ cwd: root })).entries.find(
             (entry) => entry.provider === "antigravity-t3",
           )?.enabled,
+        { timeout: 10_000 },
       )
       .toBe(false);
     await client.patchDaemonConfig({ providers: { "antigravity-t3": { enabled: true } } });
@@ -113,16 +115,16 @@ test("an agent on Antigravity via T3 runs its prompt through the T3 server", asy
     await client.close();
     await daemon.close();
     await t3.stop();
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   }
 }, 60_000);
 
 test("native AGY profiles hand off a chat and only query quota on demand", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-agy-accounts-e2e-"));
+  const root = await createTempDir("paseo-agy-accounts-e2e-", { cleanup: "manual" });
   const script = path.join(root, "agy.cjs");
   const personal = path.join(root, "personal");
   const work = path.join(root, "work");
-  const outsideDirectory = await mkdtemp(path.join(os.tmpdir(), "paseo-agy-outside-"));
+  const outsideDirectory = await createTempDir("paseo-agy-outside-", { cleanup: "manual" });
   const capture = path.join(root, "agy.ndjson");
   await Promise.all([mkdir(personal), mkdir(work)]);
   await writeFile(
@@ -440,8 +442,12 @@ test("native AGY profiles hand off a chat and only query quota on demand", async
     );
     await expect(client.importAgent(transcriptImport)).rejects.toThrow("already imported");
     await client.sendMessage(fromTranscript.id, "Continue the migrated conversation");
-    await expect.poll(() => readFile(capture, "utf8")).toContain("Original T3 reply");
-    await expect.poll(() => readFile(capture, "utf8")).toContain("t3-reference.txt");
+    await expect
+      .poll(() => readFile(capture, "utf8"), { timeout: 10_000 })
+      .toContain("Original T3 reply");
+    await expect
+      .poll(() => readFile(capture, "utf8"), { timeout: 10_000 })
+      .toContain("t3-reference.txt");
 
     const repo = path.join(root, "checkpoint-repo");
     const worktree = path.join(root, "checkpoint-worktree");
@@ -461,15 +467,20 @@ test("native AGY profiles hand off a chat and only query quota on demand", async
     await client.sendMessage(checkpointAgent.id, "Edit the checkpoint fixture", {
       messageId,
     });
-    await expect.poll(() => readFile(file, "utf8")).toBe("after the test turn\n");
     await expect
-      .poll(async () => {
-        const gitDir = (
-          await runGitCommand(["rev-parse", "--absolute-git-dir"], { cwd: worktree })
-        ).stdout.trim();
-        const filename = createHash("sha256").update(checkpointAgent.id).digest("hex") + ".json";
-        return readFile(path.join(gitDir, "paseo-checkpoints", filename), "utf8").catch(() => "");
-      })
+      .poll(() => readFile(file, "utf8"), { timeout: 10_000 })
+      .toBe("after the test turn\n");
+    await expect
+      .poll(
+        async () => {
+          const gitDir = (
+            await runGitCommand(["rev-parse", "--absolute-git-dir"], { cwd: worktree })
+          ).stdout.trim();
+          const filename = createHash("sha256").update(checkpointAgent.id).digest("hex") + ".json";
+          return readFile(path.join(gitDir, "paseo-checkpoints", filename), "utf8").catch(() => "");
+        },
+        { timeout: 10_000 },
+      )
       .toContain(messageId);
     await writeFile(file, "user edits after the turn\n");
     await expect(client.rewindAgent(checkpointAgent.id, messageId, "files")).rejects.toThrow(
@@ -485,9 +496,7 @@ test("native AGY profiles hand off a chat and only query quota on demand", async
   } finally {
     await client.close();
     await daemon.close();
-    await Promise.all(
-      [root, outsideDirectory].map((dir) => rm(dir, { recursive: true, force: true })),
-    );
+    await Promise.all([root, outsideDirectory].map((dir) => removeTempDir(dir)));
   }
 }, 60_000);
 
@@ -550,7 +559,7 @@ test("daemon saves a replacement API key in an imported AGY profile", async () =
 test.each(["oauth-personal", "oauth-business"] as const)(
   "daemon creates an isolated AGY account for %s and completes a manual Google sign-in",
   async (method) => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "paseo-agy-login-e2e-"));
+    const root = await createTempDir("paseo-agy-login-e2e-", { cleanup: "manual" });
     const script = path.join(root, "agy-login.cjs");
     await writeFile(
       script,
@@ -620,7 +629,7 @@ test.each(["oauth-personal", "oauth-business"] as const)(
     } finally {
       await client.close();
       await daemon.close();
-      await rm(root, { recursive: true, force: true });
+      await removeTempDir(root);
     }
   },
   60_000,

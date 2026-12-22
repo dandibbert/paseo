@@ -1,5 +1,13 @@
 import { Command } from "commander";
+import {
+  type AgentLookupClient,
+  compareAgentsByUpdate,
+  fetchAllAgents,
+  parseAgentSelection,
+} from "../../utils/agent-directory.js";
 import { connectToDaemon } from "../../utils/client.js";
+import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
+import type { PaseoAgentBackgroundWorkItem as AgentBackgroundWorkItem } from "@getpaseo/client";
 import { isSameOrDescendantPath } from "../../utils/paths.js";
 import type {
   CommandOptions,
@@ -38,62 +46,42 @@ export interface AgentStopOptions extends CommandOptions {
 
 export type AgentStopResult = SingleResult<StopResult>;
 
+type StopClient = AgentLookupClient & {
+  cancelAgent(id: string): Promise<void>;
+  listAgentBackgroundWork(agentId: string): Promise<AgentBackgroundWorkItem[]>;
+  stopAgentBackgroundWork(agentId: string, item: AgentBackgroundWorkItem): Promise<unknown>;
+  close(): Promise<void>;
+};
+
 export async function runStopCommand(
   id: string | undefined,
   options: AgentStopOptions,
   _command: Command,
 ): Promise<AgentStopResult> {
-  // Validate arguments - need either an id, --all, or --cwd
-  if (!id && !options.all && !options.cwd) {
-    const error: CommandError = {
-      code: "MISSING_ARGUMENT",
-      message: "Agent ID required unless --all or --cwd is specified",
-      details: "Usage: paseo agent stop <id> | --all | --cwd <path>",
-    };
-    throw error;
-  }
+  return stopAgents(id, options, connectToDaemon);
+}
 
-  const client = await connectToDaemon({ target: options.daemonTarget });
+export async function stopAgents(
+  id: string | undefined,
+  options: AgentStopOptions,
+  connect: (options: Parameters<typeof connectToDaemon>[0]) => Promise<StopClient>,
+): Promise<AgentStopResult> {
+  const selection = parseAgentSelection("stop", id, options);
+
+  const client = await connect({ target: options.daemonTarget });
 
   try {
-    const fetchPayload = await client.fetchAgents({ filter: { includeArchived: true } });
-    let agents = fetchPayload.entries.map((entry) => entry.agent);
+    const targets = await stopTargets(client, selection);
     const stoppedIds: string[] = [];
-
-    if (options.all) {
-      // Stop all agents (not archived)
-      agents = agents.filter((a) => !a.archivedAt);
-    } else if (options.cwd) {
-      // Stop agents in directory
-      agents = agents.filter((a) => {
-        if (a.archivedAt) return false;
-        return isSameOrDescendantPath(options.cwd!, a.cwd);
-      });
-    } else if (id) {
-      // Stop specific agent
-      const fetchResult = await client.fetchAgent({ agentId: id });
-      if (!fetchResult) {
-        const error: CommandError = {
-          code: "AGENT_NOT_FOUND",
-          message: `No agent found matching: ${id}`,
-          details: "Use `paseo ls` to list available agents",
-        };
-        throw error;
-      }
-      agents = [fetchResult.agent];
-    }
 
     // Interrupt each agent's turn. One whose turn ended but left background work running has
     // that work stopped instead. Idle agents are a no-op.
     const stopResults = await Promise.all(
-      agents.map(async (agent) => {
+      targets.map(async (agent) => {
         try {
           if (agent.status === "running") {
             await client.cancelAgent(agent.id);
             return { ok: true as const, id: agent.id, stopped: true };
-          }
-          if ((agent.backgroundWork?.count ?? 0) === 0) {
-            return { ok: true as const, id: agent.id, stopped: false };
           }
           const items = await client.listAgentBackgroundWork(agent.id);
           const stoppable = items.filter((item) => item.canStop);
@@ -117,9 +105,7 @@ export async function runStopCommand(
         console.error(`Warning: Failed to stop agent ${result.id.slice(0, 7)}: ${result.message}`);
         continue;
       }
-      if (result.stopped) {
-        stoppedIds.push(result.id);
-      }
+      if (result.stopped) stoppedIds.push(result.id);
     }
 
     await client.close();
@@ -145,4 +131,36 @@ export async function runStopCommand(
     };
     throw error;
   }
+}
+
+type StopTarget = Pick<AgentSnapshotPayload, "id" | "status">;
+
+function needsStop(agent: AgentSnapshotPayload): boolean {
+  return agent.status === "running" || (agent.backgroundWork?.count ?? 0) > 0;
+}
+
+async function stopTargets(
+  client: AgentLookupClient,
+  selection: ReturnType<typeof parseAgentSelection>,
+): Promise<StopTarget[]> {
+  if (selection.kind !== "id") {
+    const agents = await fetchAllAgents(client);
+    agents.sort(compareAgentsByUpdate);
+    return agents.filter(
+      (agent) =>
+        !agent.archivedAt &&
+        needsStop(agent) &&
+        (selection.kind === "all" || isSameOrDescendantPath(selection.cwd, agent.cwd)),
+    );
+  }
+  const fetchResult = await client.fetchAgent({ agentId: selection.id });
+  if (!fetchResult) {
+    const error: CommandError = {
+      code: "AGENT_NOT_FOUND",
+      message: `No agent found matching: ${selection.id}`,
+      details: "Use `paseo ls` to list available agents",
+    };
+    throw error;
+  }
+  return needsStop(fetchResult.agent) ? [fetchResult.agent] : [];
 }

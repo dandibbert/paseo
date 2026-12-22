@@ -34,10 +34,9 @@ const ThemedXCircle = withUnistyles(XCircle);
 const ThemedSpinner = withUnistyles(LoadingSpinner);
 
 const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const amberColor = (theme: Theme) => ({ color: theme.colors.palette.amber[500] });
-const successColor = (theme: Theme) => ({ color: theme.colors.palette.green[500] });
-const errorColor = (theme: Theme) => ({ color: theme.colors.palette.red[500] });
-const placeholderTextColor = "#888888";
+const amberColor = (theme: Theme) => ({ color: theme.colors.statusWarning });
+const successColor = (theme: Theme) => ({ color: theme.colors.statusSuccess });
+const errorColor = (theme: Theme) => ({ color: theme.colors.statusDanger });
 
 const EMPTY_PROMPTS: TerminalControlPrompt[] = [];
 const noopFileOpen = () => undefined;
@@ -179,7 +178,6 @@ function TerminalControlPendingBody({
         initialValue={note}
         onChangeText={onChangeNote}
         placeholder={t("terminalControl.notePlaceholder")}
-        placeholderTextColor={placeholderTextColor}
         style={styles.noteInput}
         editable={submittingAction === null}
         testID="terminal-control-note-input"
@@ -299,7 +297,7 @@ function TerminalControlMobileModal({
           </View>
           <View style={styles.modalHeaderActions}>
             <Button size="sm" variant="secondary" onPress={onClose}>
-              {t("common.close")}
+              {t("common.actions.close")}
             </Button>
             <Button
               size="sm"
@@ -448,11 +446,11 @@ function useTerminalControlCardState({
 
   const handleOpenInTerminalTab = useCallback(() => {
     if (!effectiveTerminalId || !paneContext) return;
-    paneContext.openTab({ kind: "terminal", terminalId: effectiveTerminalId });
+    paneContext.commands.openTab({ kind: "terminal", terminalId: effectiveTerminalId });
   }, [effectiveTerminalId, paneContext]);
 
   const handleOpenWorkspaceFile = useMemo(
-    () => paneContext?.openFileInWorkspace ?? noopFileOpen,
+    () => paneContext?.commands.openFileInWorkspace ?? noopFileOpen,
     [paneContext],
   );
 
@@ -664,7 +662,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
   containerPending: {
-    borderColor: theme.colors.palette.amber[500],
+    borderColor: theme.colors.statusWarning,
   },
   containerCompact: {
     marginVertical: 0,
@@ -738,7 +736,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   errorText: {
     fontSize: theme.fontSize.sm,
-    color: theme.colors.palette.red[500],
+    color: theme.colors.statusDanger,
   },
   notePreview: {
     fontSize: theme.fontSize.sm,

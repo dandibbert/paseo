@@ -27,7 +27,7 @@ Supported installation methods and the user workflow live in the
 ## Plugin providers
 
 Keep a bundled provider in `plugins/<id>/` and register it through
-`@getpaseo/plugin/server/provider`. Antigravity and Muse Code follow this pattern. Built-in loading and SDK
+`@getpaseo/plugin/server/provider`. Antigravity, Mistral Vibe and Muse Code follow this pattern. Built-in loading and SDK
 import rules belong to [plugins.md](plugins.md#built-in-plugins); the
 [public provider guide](../public-docs/plugins/providers.md) covers the provider contract.
 
@@ -41,6 +41,7 @@ provider icon map. You do not need a core manifest entry or provider factory.
 | Provider                  | Transport                                      | Setup and limitations                                            |
 | ------------------------- | ---------------------------------------------- | ---------------------------------------------------------------- |
 | Antigravity               | ACP over the installed `agy acp` CLI           | [Antigravity](../public-docs/providers/antigravity.md)           |
+| Mistral Vibe              | ACP over the installed `vibe-acp` command      | [Mistral Vibe](../public-docs/providers/mistral-vibe.md)         |
 | Muse Code                 | MSP over one `muse serve` host per session     | [Muse Code](../public-docs/providers/muse-code.md)               |
 | Antigravity via T3 (fork) | T3 Code's WebSocket RPC, as one more T3 client | [Antigravity via T3](../public-docs/providers/antigravity-t3.md) |
 

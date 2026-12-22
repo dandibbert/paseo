@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+
 import { afterEach, describe, expect, it } from "vitest";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { parseAgentMessage } from "../agent/agent-messages/envelope.js";
@@ -17,6 +15,7 @@ import {
   ManagedContinuationsRuntime,
   resolveBootstrapManagedContinuationPolicy,
 } from "./index.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 const AUTO_WAKE_CAPS = {
   supportsStreaming: false,
@@ -104,11 +103,7 @@ describe("Managed Continuations PR E — Bootstrap Wiring & Default-Deny Policy 
   const tempDirs: string[] = [];
 
   afterEach(async () => {
-    await Promise.all(
-      tempDirs
-        .splice(0)
-        .map((dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })),
-    );
+    await Promise.all(tempDirs.splice(0).map((dir) => removeTempDir(dir)));
   });
 
   it("defaults to fail-closed Host Shell deny and coldSessionResume=false when no env opt-in is set", () => {
@@ -160,8 +155,8 @@ describe("Managed Continuations PR E — Bootstrap Wiring & Default-Deny Policy 
   it.skipIf(process.platform === "win32")(
     "automatically settles OriginTurnFence on turn_completed and wakes idle Agent without manual dispatch calls",
     async () => {
-      const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-mc-e-home-"));
-      const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-mc-e-ws-"));
+      const tmpHome = await createTempDir("paseo-mc-e-home-", { cleanup: "manual" });
+      const wsDir = await createTempDir("paseo-mc-e-ws-", { cleanup: "manual" });
       tempDirs.push(tmpHome, wsDir);
 
       const client = new AutoWakeClient();

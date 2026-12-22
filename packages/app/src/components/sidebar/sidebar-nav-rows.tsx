@@ -4,6 +4,7 @@ import UserRound from "lucide-react-native/icons/user-round";
 import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type StyleProp, type ViewStyle } from "react-native";
+import { useGetCurrentRouteLocation } from "@/navigation/route-location";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
 import { StatusRing } from "@/components/status-ring";
@@ -132,20 +133,19 @@ export function resolveOpenNewWorkspaceRoute(
  * with no project when the active workspace has none.
  */
 export function useOpenNewWorkspace(onBeforeNavigate?: () => void): () => void {
-  const activeWorkspaceSelection = useActiveWorkspaceSelection();
-  const activeWorkspaceServerId = activeWorkspaceSelection?.serverId ?? null;
-  const activeWorkspaceId = activeWorkspaceSelection?.workspaceId ?? null;
+  const getRouteLocation = useGetCurrentRouteLocation();
 
   return useCallback(() => {
     onBeforeNavigate?.();
+    const activeWorkspaceSelection = getRouteLocation().activeWorkspace;
     router.navigate(
       resolveOpenNewWorkspaceRoute(
         useSessionStore.getState(),
-        activeWorkspaceServerId,
-        activeWorkspaceId,
+        activeWorkspaceSelection?.serverId ?? null,
+        activeWorkspaceSelection?.workspaceId ?? null,
       ),
     );
-  }, [activeWorkspaceId, activeWorkspaceServerId, onBeforeNavigate]);
+  }, [getRouteLocation, onBeforeNavigate]);
 }
 
 /**

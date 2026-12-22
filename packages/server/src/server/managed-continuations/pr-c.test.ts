@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { formatAgentMessage, parseAgentMessage } from "../agent/agent-messages/envelope.js";
@@ -28,6 +26,7 @@ import {
   type ManagedToolCallerContext,
   type RunIdentity,
 } from "./index.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 const TEST_CAPS = {
   supportsStreaming: false,
@@ -118,14 +117,14 @@ describe("Managed Continuations PR C — Tools, OneShotWakeService, Policy Gates
   const clock = () => nowMs;
 
   beforeEach(async () => {
-    tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-mc-c-home-"));
-    workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-mc-c-ws-"));
+    tmpHome = await createTempDir("paseo-mc-c-home-", { cleanup: "manual" });
+    workspaceDir = await createTempDir("paseo-mc-c-ws-", { cleanup: "manual" });
     nowMs = Date.parse("2026-11-19T12:00:01.000Z");
   });
 
   afterEach(async () => {
-    await fs.rm(tmpHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-    await fs.rm(workspaceDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await removeTempDir(tmpHome);
+    await removeTempDir(workspaceDir);
   });
 
   it.skipIf(process.platform === "win32")(

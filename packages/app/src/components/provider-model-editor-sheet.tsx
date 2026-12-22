@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { i18n } from "@/i18n/i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
@@ -74,13 +75,13 @@ function parseOptionalJson(value: string, expected: "object" | "array"): unknown
   if (!trimmed) return undefined;
   const parsed: unknown = JSON.parse(trimmed);
   if (expected === "array" && !Array.isArray(parsed)) {
-    throw new Error("Thinking options must be a JSON array.");
+    throw new Error(i18n.t("settings.providers.models.editor.errorThinkingArray"));
   }
   if (
     expected === "object" &&
     (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
   ) {
-    throw new Error("Metadata must be a JSON object.");
+    throw new Error(i18n.t("settings.providers.models.editor.errorMetadataObject"));
   }
   return parsed;
 }
@@ -94,7 +95,7 @@ function parseContextWindow(value: string): number | undefined {
   if (!trimmed) return undefined;
   const parsed = Number(trimmed);
   if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    throw new Error("Context window must be a positive whole number of tokens.");
+    throw new Error(i18n.t("settings.providers.models.editor.errorContextWindow"));
   }
   return parsed;
 }
@@ -129,16 +130,14 @@ function validateDefaultThinkingOption(model: ProviderProfileModel): void {
     (option) => option.id === model.defaultThinkingOptionId,
   );
   if (!optionExists) {
-    throw new Error(
-      "Default thinking option must match one of the configured thinking option IDs.",
-    );
+    throw new Error(i18n.t("settings.providers.models.editor.errorDefaultThinking"));
   }
 }
 
 function buildProfileModel(draft: ModelDraft): ProviderProfileModel {
   const id = draft.id.trim();
   if (!id) {
-    throw new Error("Model ID is required.");
+    throw new Error(i18n.t("settings.providers.models.editor.errorIdRequired"));
   }
 
   const parsed = ProviderProfileModelSchema.safeParse({
@@ -149,7 +148,9 @@ function buildProfileModel(draft: ModelDraft): ProviderProfileModel {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const path = issue?.path.length ? `${issue.path.join(".")}: ` : "";
-    throw new Error(`${path}${issue?.message ?? "Invalid model configuration."}`);
+    throw new Error(
+      `${path}${issue?.message ?? i18n.t("settings.providers.models.editor.errorInvalid")}`,
+    );
   }
 
   validateDefaultThinkingOption(parsed.data);
@@ -163,6 +164,7 @@ function OptionalBooleanControl({
   value: OptionalBoolean;
   onChange: (value: OptionalBoolean) => void;
 }) {
+  const { t } = useTranslation();
   const handleInherit = useCallback(() => onChange(undefined), [onChange]);
   const handleYes = useCallback(() => onChange(true), [onChange]);
   const handleNo = useCallback(() => onChange(false), [onChange]);
@@ -174,13 +176,13 @@ function OptionalBooleanControl({
         size="sm"
         onPress={handleInherit}
       >
-        Inherit
+        {t("settings.providers.models.editor.inherit")}
       </Button>
       <Button variant={value === true ? "default" : "secondary"} size="sm" onPress={handleYes}>
-        Yes
+        {t("settings.providers.models.editor.yes")}
       </Button>
       <Button variant={value === false ? "default" : "secondary"} size="sm" onPress={handleNo}>
-        No
+        {t("settings.providers.models.editor.no")}
       </Button>
     </View>
   );
@@ -203,10 +205,13 @@ function JsonFields({
   setThinkingOptionsJson: (value: string) => void;
   setMetadataJson: (value: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       <View style={editorStyles.field}>
-        <Text style={editorStyles.label}>Default thinking option ID</Text>
+        <Text style={editorStyles.label}>
+          {t("settings.providers.models.editor.defaultThinking")}
+        </Text>
         <FormTextInput
           initialValue={defaultThinkingOptionId}
           resetKey={`${resetKey}:default-thinking`}
@@ -219,7 +224,9 @@ function JsonFields({
       </View>
 
       <View style={editorStyles.field}>
-        <Text style={editorStyles.label}>Thinking options (JSON)</Text>
+        <Text style={editorStyles.label}>
+          {t("settings.providers.models.editor.thinkingOptions")}
+        </Text>
         <FormTextInput
           initialValue={thinkingOptionsJson}
           resetKey={`${resetKey}:thinking-options`}
@@ -232,12 +239,12 @@ function JsonFields({
           style={[editorStyles.input, editorStyles.codeInput]}
         />
         <Text style={editorStyles.hint}>
-          Supports id, label, description, isDefault, and per-option metadata.
+          {t("settings.providers.models.editor.thinkingOptionsHint")}
         </Text>
       </View>
 
       <View style={editorStyles.field}>
-        <Text style={editorStyles.label}>Model metadata (JSON)</Text>
+        <Text style={editorStyles.label}>{t("settings.providers.models.editor.metadata")}</Text>
         <FormTextInput
           initialValue={metadataJson}
           resetKey={`${resetKey}:metadata`}
@@ -329,7 +336,11 @@ function OpenProviderModelEditorSheet({
         metadataJson,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid model configuration.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : i18n.t("settings.providers.models.editor.errorInvalid"),
+      );
       return;
     }
 
@@ -337,7 +348,7 @@ function OpenProviderModelEditorSheet({
       (entry) => entry.id === nextModel.id && entry.id !== originalModelId,
     );
     if (duplicate) {
-      setError(`A custom model or override with ID “${nextModel.id}” already exists.`);
+      setError(t("settings.providers.models.editor.errorDuplicate", { id: nextModel.id }));
       return;
     }
 
@@ -410,35 +421,39 @@ function OpenProviderModelEditorSheet({
             autoCorrect={false}
             style={[editorStyles.input, editingDiscovered && editorStyles.readOnly]}
           />
-          <Text style={editorStyles.hint}>
-            Use an existing discovered ID to override its metadata, or enter a new model ID.
-          </Text>
+          <Text style={editorStyles.hint}>{t("settings.providers.models.editor.idHint")}</Text>
         </View>
 
         <View style={editorStyles.field}>
-          <Text style={editorStyles.label}>Display label</Text>
+          <Text style={editorStyles.label}>
+            {t("settings.providers.models.editor.displayLabel")}
+          </Text>
           <FormTextInput
             initialValue={label}
             resetKey={`${resetKey}:label`}
             onChangeText={setLabel}
-            placeholder="Defaults to model ID"
+            placeholder={t("settings.providers.models.editor.displayLabelPlaceholder")}
             style={editorStyles.input}
           />
         </View>
 
         <View style={editorStyles.field}>
-          <Text style={editorStyles.label}>Description</Text>
+          <Text style={editorStyles.label}>
+            {t("settings.providers.models.editor.description")}
+          </Text>
           <FormTextInput
             initialValue={description}
             resetKey={`${resetKey}:description`}
             onChangeText={setDescription}
-            placeholder="Optional"
+            placeholder={t("settings.providers.models.editor.optional")}
             style={editorStyles.input}
           />
         </View>
 
         <View style={editorStyles.field}>
-          <Text style={editorStyles.label}>Context window (tokens)</Text>
+          <Text style={editorStyles.label}>
+            {t("settings.providers.models.editor.contextWindow")}
+          </Text>
           <FormTextInput
             initialValue={contextWindow}
             resetKey={`${resetKey}:context`}
@@ -450,18 +465,17 @@ function OpenProviderModelEditorSheet({
             style={editorStyles.input}
           />
           <Text style={editorStyles.hint}>
-            For Codex-derived providers this explicit value is also forwarded as
-            model_context_window.
+            {t("settings.providers.models.editor.contextWindowHint")}
           </Text>
         </View>
 
         <View style={editorStyles.field}>
-          <Text style={editorStyles.label}>Aliases</Text>
+          <Text style={editorStyles.label}>{t("settings.providers.models.editor.aliases")}</Text>
           <FormTextInput
             initialValue={aliases}
             resetKey={`${resetKey}:aliases`}
             onChangeText={setAliases}
-            placeholder="Comma or newline separated"
+            placeholder={t("settings.providers.models.editor.aliasesPlaceholder")}
             autoCapitalize="none"
             autoCorrect={false}
             style={editorStyles.input}
@@ -469,12 +483,14 @@ function OpenProviderModelEditorSheet({
         </View>
 
         <View style={editorStyles.field}>
-          <Text style={editorStyles.label}>Default model</Text>
+          <Text style={editorStyles.label}>
+            {t("settings.providers.models.editor.defaultModel")}
+          </Text>
           <OptionalBooleanControl value={isDefault} onChange={setIsDefault} />
         </View>
 
         <View style={editorStyles.field}>
-          <Text style={editorStyles.label}>Selectable</Text>
+          <Text style={editorStyles.label}>{t("settings.providers.models.editor.selectable")}</Text>
           <OptionalBooleanControl value={isSelectable} onChange={setIsSelectable} />
         </View>
 
@@ -505,7 +521,9 @@ function OpenProviderModelEditorSheet({
             disabled={!config}
             loading={saving}
           >
-            {saving ? "Saving..." : "Save"}
+            {saving
+              ? t("settings.providers.models.editor.saving")
+              : t("settings.providers.models.editor.save")}
           </Button>
         </View>
       </View>

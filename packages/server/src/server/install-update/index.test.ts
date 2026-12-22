@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,12 +10,13 @@ import {
   type CommandRunner,
   type Installation,
 } from "./index.js";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 
 const SHA = "1234567890ab".padEnd(40, "c");
 const dirs: string[] = [];
 
 function headlessLayout(): { root: string; release: string; serverRoot: string } {
-  const root = mkdtempSync(path.join(tmpdir(), "paseo-install-"));
+  const root = createTempDirSync("paseo-install-", { cleanup: "manual" });
   dirs.push(root);
   const release = path.join(root, "releases", `headless-${SHA.slice(0, 12)}`);
   const serverRoot = path.join(release, "lib", "node_modules", "@getpaseo", "server");
@@ -56,7 +57,7 @@ function recorder(latest: string): {
 }
 
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) removeTempDirSync(dir);
 });
 
 describe("install detection", () => {

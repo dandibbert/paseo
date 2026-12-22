@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
 import path from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { listPiProviderSkills, setPiProviderSkillEnabled } from "./provider-skills.js";
+import { createTempDirSync, removeTempDirSync } from "../../../../test-utils/temp-dir.js";
 
 interface PiSkillFixture {
   root: string;
@@ -12,8 +13,8 @@ interface PiSkillFixture {
 }
 
 function createFixture(): PiSkillFixture {
-  const root = mkdtempSync(path.join(tmpdir(), "paseo-pi-skills-"));
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const root = createTempDirSync("paseo-pi-skills-", { cleanup: "manual" });
+  onTestFinished(() => removeTempDirSync(root));
   const home = path.join(root, "home");
   const agentDir = path.join(home, ".pi", "agent");
   const cwd = path.join(root, "repo", "packages", "app");

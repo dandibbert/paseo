@@ -1,16 +1,17 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+
 import path from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AntigravityAccountTools } from "./antigravity-account-tools.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 let root: string;
 let providers: Record<string, unknown>;
 let tools: AntigravityAccountTools;
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(tmpdir(), "agy-accounts-"));
+  root = await createTempDir("agy-accounts-", { cleanup: "manual" });
   const home = path.join(root, "home");
   await mkdir(path.join(home, ".gemini", "antigravity-cli", "mcp", "docs"), { recursive: true });
   await writeFile(
@@ -42,7 +43,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
+  await removeTempDir(root);
 });
 
 describe("AntigravityAccountTools", () => {

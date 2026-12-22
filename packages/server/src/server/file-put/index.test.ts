@@ -1,13 +1,5 @@
-import {
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -19,13 +11,14 @@ import {
 } from "@getpaseo/protocol/binary-frames/index";
 import type { FilePutRequest, FilePutResponse } from "../messages.js";
 import { FilePutStore } from "./index.js";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 
 const tempDirs: string[] = [];
 const source = {};
 
 function makeRoot(): string {
   // The daemon reports real paths; Windows temp paths can contain 8.3 short names.
-  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "paseo-file-put-")));
+  const dir = realpathSync.native(createTempDirSync("paseo-file-put-", { cleanup: "manual" }));
   tempDirs.push(dir);
   return dir;
 }
@@ -73,7 +66,7 @@ async function stream(store: FilePutStore, requestId: string, chunks: string[]):
 
 describe("file puts", () => {
   afterEach(() => {
-    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs.splice(0)) removeTempDirSync(dir);
   });
 
   it("writes a new file, creating parents, and leaves no temporary file", async () => {

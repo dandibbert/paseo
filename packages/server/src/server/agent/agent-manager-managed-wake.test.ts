@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import {
@@ -17,6 +15,7 @@ import type {
   AgentSession,
   AgentStreamEvent,
 } from "./agent-sdk-types.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 const NON_STEERING_CAPABILITIES = {
   supportsStreaming: false,
@@ -138,11 +137,11 @@ describe("AgentManager PR A2 — Atomic Idle-Only Managed Wake Admission", () =>
   const tempDirs: string[] = [];
 
   afterEach(async () => {
-    await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+    await Promise.all(tempDirs.splice(0).map((dir) => removeTempDir(dir)));
   });
 
   it("atomically reserves an idle slot, blocks concurrent Human/replace calls without mutual cancellation, and commits a plain new turn on non-steering ACP", async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "paseo-a2-am-"));
+    const cwd = await createTempDir("paseo-a2-am-", { cleanup: "manual" });
     tempDirs.push(cwd);
     const client = new NonSteeringTestClient();
     const manager = new AgentManager({
@@ -206,7 +205,7 @@ describe("AgentManager PR A2 — Atomic Idle-Only Managed Wake Admission", () =>
   });
 
   it("enforces OriginTurnFence, restart_recovery_pending, and emits continuation_checkpoint events to agent subscribers", async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "paseo-a2-fence-"));
+    const cwd = await createTempDir("paseo-a2-fence-", { cleanup: "manual" });
     tempDirs.push(cwd);
     const store = new ManagedContinuationStore(cwd);
     const ledger = new ManagedContinuationLedger({
@@ -281,7 +280,7 @@ describe("AgentManager PR A2 — Atomic Idle-Only Managed Wake Admission", () =>
     expect(received).toEqual([{ type: "continuation_checkpoint", agentId: agent.id, checkpoint }]);
   });
   it("tells the user once when a continuation is blocked, but not about blocks it already knew at startup", async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "paseo-a2-blocked-"));
+    const cwd = await createTempDir("paseo-a2-blocked-", { cleanup: "manual" });
     tempDirs.push(cwd);
     const attention: string[] = [];
     const manager = new AgentManager({

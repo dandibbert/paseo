@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import {
@@ -11,6 +8,7 @@ import {
 import { buildStoredAgentPayload } from "../agent-projections.js";
 import { createObservationBuffer } from "./internal/observation-buffer.js";
 import { observeSubscriptionFrame } from "./internal/observation-stream.js";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 
 function makeChildSnapshot(overrides: Partial<AgentSnapshotPayload> = {}): AgentSnapshotPayload {
   return {
@@ -38,11 +36,11 @@ describe("Agent Subscriptions PR A2 — ContinuationLease Guard & Checkpoint Edg
   const tempDirs: string[] = [];
 
   afterEach(async () => {
-    await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+    await Promise.all(tempDirs.splice(0).map((dir) => removeTempDir(dir)));
   });
 
   it("suppresses premature finished while ContinuationLease is active, allows permission prompts immediately, and fires finished on idle continuation_checkpoint zero-count edge", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "paseo-a2-finish-"));
+    const dir = await createTempDir("paseo-a2-finish-", { cleanup: "manual" });
     tempDirs.push(dir);
     const store = new ManagedContinuationStore(dir);
     const controller = new AbortController();

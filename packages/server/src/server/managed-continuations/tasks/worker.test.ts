@@ -1,6 +1,3 @@
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   InvocationConflictError,
@@ -20,6 +17,7 @@ import {
   submitTaskIntent,
   type RunIdentity,
 } from "../index.js";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 
 // Managed background commands run on macOS and Linux only; Windows refuses them by design.
 describe.skipIf(process.platform === "win32")(
@@ -29,13 +27,13 @@ describe.skipIf(process.platform === "win32")(
     let workspaceDir: string;
 
     beforeEach(async () => {
-      tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-mc-b-home-"));
-      workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-mc-b-ws-"));
+      tmpHome = await createTempDir("paseo-mc-b-home-", { cleanup: "manual" });
+      workspaceDir = await createTempDir("paseo-mc-b-ws-", { cleanup: "manual" });
     });
 
     afterEach(async () => {
-      await fs.rm(tmpHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-      await fs.rm(workspaceDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      await removeTempDir(tmpHome);
+      await removeTempDir(workspaceDir);
     });
 
     it("runs a non-PTY command, separates stdout/stderr, strips Paseo secrets, and reconciles result.json into Ledger WakeEvent", async () => {

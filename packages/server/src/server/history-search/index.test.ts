@@ -1,14 +1,13 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import pino from "pino";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTimelineRow } from "../agent/agent-timeline-store-types.js";
 import { HistoryTextIndex } from "./index.js";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) removeTempDirSync(dir);
 });
 
 function row(seq: number, type: "user_message" | "assistant_message", text: string) {
@@ -30,7 +29,7 @@ function agent(id: string, updatedAt: string, title = id) {
 }
 
 function createIndex(rowsByAgent: Record<string, AgentTimelineRow[]>) {
-  const dir = mkdtempSync(path.join(tmpdir(), "history-search-"));
+  const dir = createTempDirSync("history-search-", { cleanup: "manual" });
   dirs.push(dir);
   return new HistoryTextIndex({
     dir: path.join(dir, "index"),

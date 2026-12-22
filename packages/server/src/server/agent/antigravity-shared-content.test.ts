@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -8,6 +8,7 @@ import {
   syncSharedContent,
   type AntigravityAccountLayout,
 } from "./antigravity-shared-content.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 let root: string;
 let source: string;
@@ -23,7 +24,7 @@ function states(items: { key: string; state: string }[]) {
 }
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(tmpdir(), "agy-shared-"));
+  root = await createTempDir("agy-shared-", { cleanup: "manual" });
   source = path.join(root, "gemini");
   const profile = path.join(root, "profiles", "work");
   account = { profile, appData: path.join(profile, "antigravity-acp") };
@@ -39,7 +40,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
+  await removeTempDir(root);
 });
 
 describe("Antigravity shared content", () => {
@@ -78,7 +79,7 @@ describe("Antigravity shared content", () => {
     await syncSharedContent({ sourceRoot: source, account });
     expect(await readFile(path.join(account.profile, "GEMINI.md"), "utf8")).toBe("Be thorough.");
 
-    await rm(path.join(source, "config", "skills", "review"), { recursive: true });
+    await removeTempDir(path.join(source, "config", "skills", "review"));
     expect(
       states(await readSharedContentStatus({ sourceRoot: source, account }))["skill:review"],
     ).toBe("removed");

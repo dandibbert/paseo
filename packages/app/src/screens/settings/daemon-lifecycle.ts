@@ -50,11 +50,11 @@ export async function restartDaemonFromSettings(
   if (options.killTerminals && unconfirmed.length > 0) {
     throw new Error(
       [
-        i18n.t("settings.host.daemon.lifecycle.terminalCleanupHeader"),
+        i18n.t("desktop.daemon.lifecycle.terminalCleanupHeader"),
         ...unconfirmed.map(
           (entry) => `pid ${entry.pid} (${entry.role}): ${entry.reason} (${entry.detail})`,
         ),
-        i18n.t("settings.host.daemon.lifecycle.terminalCleanupHint"),
+        i18n.t("desktop.daemon.lifecycle.terminalCleanupHint"),
       ].join("\n"),
     );
   }

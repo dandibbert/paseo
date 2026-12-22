@@ -1,6 +1,5 @@
 import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AutonomousBudgetExceededError,
@@ -20,6 +19,7 @@ import {
   type ContinuationCheckpointEvent,
   type RunIdentity,
 } from "./index.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 describe("Managed Continuations PR A1 — Pure Ledger, Immutable Batch & Epoch Primitives", () => {
   let tmpDir: string;
@@ -27,12 +27,12 @@ describe("Managed Continuations PR A1 — Pure Ledger, Immutable Batch & Epoch P
   const clock = () => nowMs;
 
   beforeEach(async () => {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-mc-a1-"));
+    tmpDir = await createTempDir("paseo-mc-a1-", { cleanup: "manual" });
     nowMs = Date.parse("2026-11-19T12:00:01.000Z");
   });
 
   afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await removeTempDir(tmpDir);
   });
 
   it("shares a single authoritative OriginTurnFence across 2 Tasks + 1 fallback in the same turn and blocks fast-exit preemption", async () => {

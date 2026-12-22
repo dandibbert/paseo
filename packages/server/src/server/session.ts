@@ -19,7 +19,12 @@ import {
   type TunnelManager,
 } from "./tunnels/index.js";
 import type { AccessCallerContext, AccessService } from "./access/index.js";
-import { type AccessPolicyAppliedEvent, AccessSession } from "./access/session.js";
+import {
+  type AccessPolicyAppliedEvent,
+  AccessSession,
+  type AccessSessionOptions,
+} from "./access/session.js";
+import { AccessPolicyError } from "./plugins/access-policy.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import type { PaseoMcpServer } from "./mcp-server/index.js";
 import { McpServerSession } from "./mcp-server/session.js";
@@ -137,6 +142,7 @@ import {
   type AgentHistorySource,
 } from "./agent/agent-loading.js";
 import {
+  resolveLocalSenderTitle,
   sendPromptToAgent,
   waitForAgentRunStartWithTimeout,
   unarchiveAgentState,
@@ -224,7 +230,12 @@ import {
   setAgentModeCommand,
   updateAgentCommand,
 } from "./agent/lifecycle-command.js";
-import { buildStoredAgentPayload, toAgentPayload } from "./agent/agent-projections.js";
+import {
+  AgentProjector,
+  dedupeSlashCommands,
+  projectStoredAttention,
+  toAgentPayload,
+} from "./agent/agent-projections.js";
 import {
   assertPluginTimelineDataSize,
   assertPluginTimelineKind,
@@ -388,7 +399,29 @@ import {
   type WorkspaceArchiveUndoInput,
 } from "./workspace-archive-operations.js";
 import { WorkspaceSetupRuntime } from "./workspace-setup-runtime.js";
-import { SessionAuthorization, type DaemonPermission } from "./authorization/index.js";
+import {
+  SessionAuthorization,
+  type DaemonPermission,
+  type SessionScope,
+} from "./authorization/index.js";
+import {
+  allowsCreationSnapshot,
+  checkInboundScope,
+  createSessionScopeResolver,
+  filterOutboundScope,
+  type SessionScopeResolver,
+} from "./session/session-scope-guard.js";
+import type { PermissionRequirement } from "./authorization/operation-permissions.js";
+import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { PluginAccessRequirement, PluginCallOrigin } from "@getpaseo/plugin/server";
+import { PluginAccessDeniedError } from "./plugins/runtime.js";
+import type { PluginRpcCaller } from "./plugins/index.js";
+import { resolvePluginActorAccount } from "./plugins/access-audit.js";
+import { EMPTY_PLUGIN_ORIGIN, type DaemonCaller } from "./authorization/index.js";
+import {
+  toQueuedSenderFromIdentity,
+  type PromptCallerIdentity,
+} from "./agent/agent-messages/index.js";
 
 function resolveWorkspaceSetupRuntime(
   runtime: WorkspaceSetupRuntime | undefined,
@@ -602,7 +635,16 @@ type AgentMcpTransportFactory = () => Promise<unknown>;
 export interface SessionOptions {
   accessService?: AccessService;
   getAccessCallerContext?: () => Omit<AccessCallerContext, "permissions">;
+  getAuditOrigin?: () => PluginCallOrigin;
+  getPluginRpcCaller?: () => PluginRpcCaller;
+  onAccessSessionEvict?: (
+    caller: AccessCallerContext,
+    target: import("./access/index.js").AccessSessionEvictTarget,
+  ) => Promise<number> | number;
+  onAccessSessionSetScope?: AccessSessionOptions["onSessionSetScope"];
   onAccessPolicyApplied?: (event: AccessPolicyAppliedEvent) => Promise<number> | number;
+  beforeAccessPolicyChange?: AccessSessionOptions["beforePolicyChange"];
+  beforeAccessInvitationCreate?: AccessSessionOptions["beforeInvitationCreate"];
   connectedHosts?: ConnectedHosts;
   tunnelManager?: TunnelManager;
   mcpServer?: PaseoMcpServer;
@@ -611,7 +653,9 @@ export interface SessionOptions {
   principalId?: string;
   browserToolsBroker?: BrowserToolsBroker | null;
   clientId: string;
+  pluginId?: string;
   permissions: readonly DaemonPermission[];
+  scope?: SessionScope;
   appVersion?: string | null;
   clientCapabilities?: Record<string, unknown> | null;
   onMessage: (msg: SessionOutboundMessage) => void;
@@ -716,17 +760,15 @@ export interface SessionOptions {
       listener: (report: import("@getpaseo/protocol/messages").UsageReportEntry) => void,
     ): () => void;
     catalog(): Array<{ id: string; clientBundle: string; clientBundleHash?: string }>;
-    invokePluginRpc(pluginId: string, method: string, input: unknown): Promise<unknown>;
-    subscribePluginRpc(
-      pluginId: string,
-      method: string,
-      input: unknown,
-    ): import("./plugins/runtime-subscription.js").PluginRuntimeSubscription;
+    invokePluginRpc: import("./plugins/index.js").PluginService["invokePluginRpc"];
+    subscribePluginRpc: import("./plugins/index.js").PluginService["subscribePluginRpc"];
     listUsageReports(options?: {
       forceRefresh?: boolean;
       reportIds?: string[];
     }): Promise<UsageReportEntry[]>;
     listLegacyUsage(): Promise<{ fetchedAt: string; providers: ProviderUsage[] }>;
+    hasHook?: (name: string) => boolean;
+    checkAgentMessageBefore?: import("./plugins/lifecycle/index.js").PluginLifecycle["checkAgentMessageBefore"];
   };
   orchestrationSkills?: import("./orchestration-skills/index.js").OrchestrationSkills;
   mcpBaseUrl?: string | null;
@@ -962,7 +1004,7 @@ export class Session {
         return this.onBinaryMessageToSource(source, frame);
       } else this.emitBinary(frame);
     },
-    (source, message) => this.messageForClient(message, source),
+    (source, message) => this.projectOutboundForSource(message, source),
     (request, message) =>
       this.sessionLogger.warn(
         {
@@ -976,7 +1018,13 @@ export class Session {
   private readonly browserToolsBroker: SessionOptions["browserToolsBroker"];
   private readonly createNetworkTunnelTicket: SessionOptions["createNetworkTunnelTicket"];
   private readonly clientId: string;
+  private readonly pluginId: string | undefined;
   private readonly authorization: SessionAuthorization;
+  private readonly scopeResolver: SessionScopeResolver;
+  private readonly accessService: SessionOptions["accessService"];
+  private readonly getAccessCallerContext: SessionOptions["getAccessCallerContext"];
+  private readonly getAuditOrigin: SessionOptions["getAuditOrigin"];
+  private readonly getPluginRpcCaller: SessionOptions["getPluginRpcCaller"];
   private appVersion: string | null;
   private clientCapabilities: ReadonlySet<ClientCapability>;
   private readonly sessionId: string;
@@ -1078,6 +1126,7 @@ export class Session {
     }
   >();
   private readonly providerSnapshotManager: ProviderSnapshotManager;
+  private readonly agentProjector: AgentProjector;
   private readonly tunnelManager: TunnelManager | null;
   private readonly scriptRuntimeStore: WorkspaceScriptRuntimeStore | null;
   private readonly getDaemonTcpPort: (() => number | null) | null;
@@ -1185,7 +1234,13 @@ export class Session {
     this.browserToolsBroker = options.browserToolsBroker;
     this.createNetworkTunnelTicket = createNetworkTunnelTicket;
     this.clientId = clientId;
-    this.authorization = new SessionAuthorization(permissions);
+    this.pluginId = options.pluginId;
+    this.authorization = new SessionAuthorization(permissions, options.scope);
+    this.scopeResolver = this.createScopeResolver();
+    this.accessService = options.accessService;
+    this.getAccessCallerContext = options.getAccessCallerContext;
+    this.getAuditOrigin = options.getAuditOrigin;
+    this.getPluginRpcCaller = options.getPluginRpcCaller;
 
     this.appVersion = appVersion ?? null;
     this.clientCapabilities = parseClientCapabilities(clientCapabilities);
@@ -1266,6 +1321,9 @@ export class Session {
           );
         },
         retainWorkspaceDemand: (key, cwd) => this.workspaceObservation.retainCwdDemand(key, cwd),
+        isFilePathAllowed: (cwd, relPath) =>
+          !this.authorization.hasScope() ||
+          this.scopeResolver.allowsCwdAndOptionalRelative(cwd, relPath),
       },
       downloadTokenStore,
       paseoHome,
@@ -1360,6 +1418,8 @@ export class Session {
     });
     this.diffSession = new DiffSession(checkoutDiffManager.streams, this.sessionLogger, {
       retainWorkspaceDemand: (key, cwd) => this.workspaceObservation.retainCwdDemand(key, cwd),
+      isPathAllowed: (cwd) =>
+        !this.authorization.hasScope() || this.scopeResolver.allowsRawPath(cwd),
     });
     this.checkoutSession = new CheckoutSession({
       host: {
@@ -1371,6 +1431,8 @@ export class Session {
         noteWorkspaceDemand: (cwd, demandOptions) =>
           this.workspaceObservation.noteCwdDemand(cwd, demandOptions),
         retainWorkspaceDemand: (key, cwd) => this.workspaceObservation.retainCwdDemand(key, cwd),
+        isPathAllowed: (cwd) =>
+          !this.authorization.hasScope() || this.scopeResolver.allowsRawPath(cwd),
         renameCurrentBranch: async (cwd, branch) =>
           (await resolveManagedWorkspaceScopeAsync(cwd, this.paseoHome))
             ? this.renameCurrentBranch(cwd, branch, {
@@ -1681,11 +1743,14 @@ export class Session {
         );
       },
       terminalManager,
+      getCaller: () => this.currentCaller(),
       emit: (msg) => this.emit(msg),
       hasBinaryChannel: () => this.onBinaryMessage !== null,
       supportsChunkedReplay: (source) =>
         this.supportsForSource(CLIENT_CAPS.terminalChunkedReplay, source),
       isPathWithinRoot: (rootPath, candidatePath) => this.isPathWithinRoot(rootPath, candidatePath),
+      isTerminalAllowed: (terminal) => this.isTerminalInScope(terminal),
+      isDirectoryAllowed: (input) => this.isTerminalDirectoryInScope(input),
       sessionLogger: this.sessionLogger,
       listTerminalWorkspaceRefs: () => this.listActiveWorkspaceRefs(),
       isScriptTerminal: (terminal) =>
@@ -1760,6 +1825,10 @@ export class Session {
       logger: this.sessionLogger,
     });
     this.providerSnapshotManager = providerSnapshotManager;
+    this.agentProjector = new AgentProjector({
+      agentManager: this.agentManager,
+      providerSnapshotManager: this.providerSnapshotManager,
+    });
     this.tunnelManager = tunnelManager ?? null;
     this.scriptRuntimeStore = scriptRuntimeStore ?? null;
     this.workspaceSetupObservation = workspaceSetupObservation ?? new WorkspaceSetupObservation();
@@ -1988,11 +2057,21 @@ export class Session {
   }
 
   private subscribeAgentTimelines(agentIds: string[]): OwnedSubscription {
-    const owner = this.delivery.begin("timelines", undefined, (id) => {
-      this.timelineSubscriptions.delete(id);
-      this.refreshObservationProducers();
-      this.workspaceObservation.scheduleReconcile();
-    });
+    const owner = this.delivery.begin(
+      "timelines",
+      undefined,
+      (id) => {
+        this.timelineSubscriptions.delete(id);
+        this.refreshObservationProducers();
+        this.workspaceObservation.scheduleReconcile();
+      },
+      "timelines",
+      {
+        allow: () =>
+          !this.authorization.hasScope() ||
+          agentIds.every((id) => this.scopeResolver.allowsAgentIdSync(id)),
+      },
+    );
     this.timelineSubscriptions.set(owner.id, { owner, agentIds: new Set(agentIds) });
     this.refreshObservationProducers();
     this.workspaceObservation.scheduleReconcile({ immediate: true });
@@ -2803,6 +2882,33 @@ export class Session {
     }
   }
 
+  private handleLiveAgentState(
+    agent: Extract<AgentManagerEvent, { type: "agent_state" }>["agent"],
+  ): void {
+    this.sessionLogger.trace(
+      {
+        agentId: agent.id,
+        provider: agent.provider,
+        providerSessionId: agent.persistence?.sessionId ?? undefined,
+        turnId: agent.activeForegroundTurnId ?? undefined,
+        lifecycle: agent.lifecycle,
+      },
+      "agent.session.forward_update",
+    );
+    this.workspaceObservation.onAgentState({
+      id: agent.id,
+      workspaceId: agent.workspaceId,
+      cwd: agent.cwd,
+      internal: agent.internal,
+      background: agent.background,
+      lifecycle: agent.lifecycle,
+      pendingPermissionCount: agent.pendingPermissions?.size ?? 0,
+      requiresAttention: agent.attention?.requiresAttention === true,
+      attentionReason: agent.attention?.requiresAttention ? agent.attention.attentionReason : null,
+    });
+    void this.agentUpdates.forwardLiveAgent(agent);
+  }
+
   private subscribeToAgentEvents(): void {
     if (this.unsubscribeAgentEvents) {
       this.unsubscribeAgentEvents();
@@ -2841,31 +2947,13 @@ export class Session {
           return;
         }
 
+        if (event.type === "stored_agent_updated") {
+          this.handleStoredAgentUpdated(event.record);
+          return;
+        }
+
         if (event.type === "agent_state") {
-          this.sessionLogger.trace(
-            {
-              agentId: event.agent.id,
-              provider: event.agent.provider,
-              providerSessionId: event.agent.persistence?.sessionId ?? undefined,
-              turnId: event.agent.activeForegroundTurnId ?? undefined,
-              lifecycle: event.agent.lifecycle,
-            },
-            "agent.session.forward_update",
-          );
-          this.workspaceObservation.onAgentState({
-            id: event.agent.id,
-            workspaceId: event.agent.workspaceId,
-            cwd: event.agent.cwd,
-            internal: event.agent.internal,
-            background: event.agent.background,
-            lifecycle: event.agent.lifecycle,
-            pendingPermissionCount: event.agent.pendingPermissions?.size ?? 0,
-            requiresAttention: event.agent.attention?.requiresAttention === true,
-            attentionReason: event.agent.attention?.requiresAttention
-              ? event.agent.attention.attentionReason
-              : null,
-          });
-          void this.agentUpdates.forwardLiveAgent(event.agent);
+          this.handleLiveAgentState(event.agent);
           return;
         }
 
@@ -2952,6 +3040,22 @@ export class Session {
       // listings see them; everything else above filters them out.
       { replayState: false, includeInternal: true },
     );
+  }
+
+  private handleStoredAgentUpdated(record: StoredAgentRecord): void {
+    const attention = projectStoredAttention(record);
+    this.workspaceObservation.onAgentState({
+      id: record.id,
+      workspaceId: record.workspaceId,
+      cwd: record.cwd,
+      internal: record.internal,
+      background: record.background,
+      lifecycle: record.archivedAt ? "closed" : record.lastStatus,
+      pendingPermissionCount: 0,
+      requiresAttention: attention.requiresAttention,
+      attentionReason: attention.attentionReason,
+    });
+    void this.agentUpdates.forwardStoredAgent(record);
   }
 
   private forwardProviderSubagent(event: ProviderSubagentManagerEvent): void {
@@ -3048,10 +3152,7 @@ export class Session {
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
       payload.waitingOn = this.agentManager.getAgentWaitingOn(payload.id);
-      payload.localWaitingOn =
-        typeof this.agentManager.getAgentLocalWaitingOn === "function"
-          ? this.agentManager.getAgentLocalWaitingOn(payload.id)
-          : payload.waitingOn;
+      payload.localWaitingOn = this.agentManager.getAgentLocalWaitingOn(payload.id);
     }
     return payload;
   }
@@ -3092,20 +3193,8 @@ export class Session {
     return this.withAgentRecord({ payload: toAgentPayload(source.agent), storedRecord: null });
   }
 
-  private buildStoredAgentPayload(
-    record: StoredAgentRecord,
-    registeredProviderIds = new Set(this.providerSnapshotManager.listRegisteredProviderIds()),
-  ): AgentSnapshotPayload {
-    return buildStoredAgentPayload(
-      record,
-      registeredProviderIds,
-      (provider, own) => this.agentManager.effectiveOptionsFor(provider, own),
-      this.agentManager.getAgentBackgroundWorkSummary(record.id),
-      this.agentManager.getAgentWaitingOn(record.id),
-      typeof this.agentManager.getAgentLocalWaitingOn === "function"
-        ? this.agentManager.getAgentLocalWaitingOn(record.id)
-        : this.agentManager.getAgentWaitingOn(record.id),
-    );
+  private buildStoredAgentPayload(record: StoredAgentRecord): AgentSnapshotPayload {
+    return this.agentProjector.projectStored(record);
   }
 
   private isProviderVisibleToClient(provider: string): boolean {
@@ -3228,8 +3317,14 @@ export class Session {
           },
           "agent.session.inbound",
         );
-      if (!this.authorization.allowsInbound(msg)) {
+      const accessCheck = this.authorization.checkInbound(msg);
+      if (!accessCheck.allowed) {
         const requestId = sessionRequestId(msg);
+        this.emitAccessDenied({
+          operation: msg.type,
+          requirement: requirementFromPermissionRequirement(accessCheck.requirement),
+          reason: `Session is not authorized for ${msg.type}`,
+        });
         if (requestId) {
           this.emit({
             type: "rpc_error",
@@ -3243,10 +3338,54 @@ export class Session {
         }
         return;
       }
+      if (this.authorization.hasScope()) {
+        await this.scopeResolver.refresh();
+        const scopeCheck = await checkInboundScope(msg, this.scopeResolver);
+        if (!scopeCheck.allowed) {
+          this.emitAccessDenied({
+            operation: msg.type,
+            requirement: SCOPE_DENIAL_REQUIREMENT,
+            reason: scopeCheck.reason,
+          });
+          const requestId = sessionRequestId(msg);
+          if (requestId) {
+            this.emit({
+              type: "rpc_error",
+              payload: {
+                requestId,
+                requestType: msg.type,
+                error: scopeCheck.reason,
+                code: "access_denied",
+              },
+            });
+          }
+          return;
+        }
+      }
       try {
         if (isAuthenticationRequest(msg)) await this.authenticationSession.handle(msg, source);
         else await this.dispatchInboundMessage(msg, source);
       } catch (error) {
+        if (error instanceof PluginAccessDeniedError) {
+          this.emitAccessDenied({
+            operation: `plugin.rpc:${error.pluginId}.${error.method}`,
+            requirement: { kind: "any_permission", permissions: error.requiredPermissions },
+            reason: error.message,
+          });
+          const requestId = sessionRequestId(msg);
+          if (requestId) {
+            this.emit({
+              type: "rpc_error",
+              payload: {
+                requestId,
+                requestType: msg.type,
+                error: error.message,
+                code: error.code,
+              },
+            });
+          }
+          return;
+        }
         const err = error instanceof Error ? error : new Error(String(error));
         this.sessionLogger.error({ err }, "Error handling message");
 
@@ -3294,17 +3433,190 @@ export class Session {
           this.sessionLogger.error({ err: error }, "Failed to release revoked browser hosting"),
         );
     }
-    // Binary plugin events skip the outbound permission check, so revocation ends the streams.
-    if (!this.authorization.allowsPermission("daemon.manage")) {
-      void this.delivery
-        .releaseFamily("plugin-rpc")
-        .catch((error) =>
-          this.sessionLogger.error(
-            { err: error },
-            "Failed to release revoked plugin subscriptions",
-          ),
-        );
+    // Binary plugin events skip outbound permission checks, so revocation ends disallowed streams.
+    void this.delivery
+      .releaseDisallowed({
+        family: "plugin-rpc",
+        onRevoke: (owner) => this.emitRevokedSubscription(owner),
+      })
+      .catch((error) =>
+        this.sessionLogger.error({ err: error }, "Failed to release revoked plugin subscriptions"),
+      );
+  }
+
+  public setScope(scope: SessionScope | null | undefined): void {
+    void this.applyScope(scope).catch((error) =>
+      this.sessionLogger.error({ err: error }, "Failed to apply session scope"),
+    );
+  }
+
+  public async applyScope(scope: SessionScope | null | undefined): Promise<void> {
+    // Mutate scope synchronously before the first await so in-flight checks observe it immediately.
+    this.authorization.replaceScope(scope);
+    this.projectIcons.clear();
+    if (this.authorization.hasScope()) {
+      await this.scopeResolver.refresh();
     }
+    await this.delivery.releaseDisallowed({
+      onRevoke: (owner) => this.emitRevokedSubscription(owner),
+    });
+  }
+
+  private emitRevokedSubscription(owner: {
+    family: string;
+    responseId: string;
+    emitTerminal: (message: Extract<SessionOutboundMessage, { type: "plugin.rpc.closed" }>) => void;
+  }): void {
+    if (owner.family === "plugin-rpc") {
+      owner.emitTerminal({
+        type: "plugin.rpc.closed",
+        payload: {
+          subscriptionId: owner.responseId,
+          error: "Session is no longer authorized for this plugin subscription",
+        },
+      });
+    }
+  }
+
+  public getScope(): SessionScope | undefined {
+    return this.authorization.getScope();
+  }
+
+  private createScopeResolver(): SessionScopeResolver {
+    return createSessionScopeResolver({
+      authorization: this.authorization,
+      listProjects: async () =>
+        (await this.projectRegistry.list()).map((project) => ({
+          id: project.projectId,
+          path: project.rootPath,
+        })),
+      listWorkspaces: async () =>
+        (await this.workspaceRegistry.listAll()).map((ws) => ({
+          id: ws.workspaceId,
+          projectId: ws.projectId,
+          cwd: ws.cwd,
+        })),
+      peekWorkspaceSync: (workspaceId) => {
+        const live = this.workspaceRegistry.peekSync?.(workspaceId);
+        return live
+          ? { id: live.workspaceId, projectId: live.projectId, cwd: live.cwd }
+          : undefined;
+      },
+      getAgentSync: (agentId) => {
+        const live = this.agentManager.getAgent(agentId);
+        return live ? { workspaceId: live.workspaceId, cwd: live.cwd } : undefined;
+      },
+      getAgent: async (agentId) => {
+        const live = this.agentManager.getAgent(agentId);
+        if (live) return { workspaceId: live.workspaceId, cwd: live.cwd };
+        const stored = await this.agentStorage.get(agentId);
+        return stored ? { workspaceId: stored.workspaceId, cwd: stored.cwd } : undefined;
+      },
+      getAgentsByHandle: async (handle) => {
+        const matches = (candidate: {
+          provider: string;
+          persistence?: { sessionId?: string; nativeHandle?: string } | null;
+        }) =>
+          candidate.provider === handle.provider &&
+          (candidate.persistence?.sessionId === handle.sessionId ||
+            candidate.persistence?.nativeHandle === handle.sessionId ||
+            (handle.nativeHandle !== undefined &&
+              candidate.persistence?.nativeHandle === handle.nativeHandle));
+        const results: Array<{ workspaceId?: string | null; cwd: string }> = [];
+        for (const live of this.agentManager.listAgents()) {
+          if (matches(live)) results.push({ workspaceId: live.workspaceId, cwd: live.cwd });
+        }
+        // Match the exact storage lookup used by unarchiveAgentByHandle (including native aliases).
+        for (const stored of await this.agentStorage.listByProviderSession(
+          handle.provider,
+          handle.sessionId,
+        )) {
+          results.push({ workspaceId: stored.workspaceId, cwd: stored.cwd });
+        }
+        if (handle.nativeHandle !== undefined && handle.nativeHandle !== handle.sessionId) {
+          for (const stored of await this.agentStorage.listByProviderSession(
+            handle.provider,
+            handle.nativeHandle,
+          )) {
+            results.push({ workspaceId: stored.workspaceId, cwd: stored.cwd });
+          }
+        }
+        return results;
+      },
+      listActiveWorkspaceIdsForProject: async (projectId) => {
+        const project = await this.projectRegistry.get(projectId);
+        const resolvedProjectId = project?.projectId ?? projectId;
+        return (await this.workspaceRegistry.listActive())
+          .filter((ws) => ws.projectId === resolvedProjectId && !ws.archivedAt)
+          .map((ws) => ws.workspaceId);
+      },
+      getTerminal: (terminalId) => {
+        const terminal = this.terminalManager?.getTerminal(terminalId);
+        return terminal ? { workspaceId: terminal.workspaceId, cwd: terminal.cwd } : undefined;
+      },
+      getScheduleTarget: (scheduleId) => this.scheduleSession.inspectScheduleTarget(scheduleId),
+    });
+  }
+
+  private isTerminalInScope(terminal: { workspaceId?: string; cwd?: string }): boolean {
+    return !this.authorization.hasScope() || this.scopeResolver.allowsLocationSync(terminal);
+  }
+
+  private isTerminalDirectoryInScope(input: { workspaceId?: string; cwd?: string }): boolean {
+    if (!this.authorization.hasScope()) return true;
+    if (
+      input.workspaceId !== undefined &&
+      !this.scopeResolver.allowsWorkspaceId(input.workspaceId)
+    ) {
+      return false;
+    }
+    return input.cwd === undefined || this.scopeResolver.allowsRawPath(input.cwd);
+  }
+
+  private projectCaller(rpcCaller: PluginRpcCaller, originAgentId?: string): DaemonCaller {
+    return {
+      account: rpcCaller.account,
+      origin: originAgentId ? { ...rpcCaller.origin, agentId: originAgentId } : rpcCaller.origin,
+    };
+  }
+
+  private currentCaller(originAgentId?: string): DaemonCaller | undefined {
+    const rpcCaller = this.getPluginRpcCaller?.();
+    return rpcCaller ? this.projectCaller(rpcCaller, originAgentId) : undefined;
+  }
+
+  private promptIdentity(
+    author: UserMessageAuthor | undefined,
+    originAgentId?: string,
+  ): PromptCallerIdentity | undefined {
+    const rpcCaller = this.getPluginRpcCaller?.();
+    if (!rpcCaller) {
+      return author ? { author } : undefined;
+    }
+    return {
+      caller: this.projectCaller(rpcCaller, originAgentId),
+      author,
+      permissionCeiling: rpcCaller.scopedSession.permissionCeiling,
+    };
+  }
+
+  public emitAccessDenied(event: {
+    operation: string;
+    requirement: PluginAccessRequirement;
+    reason: string;
+  }): void {
+    if (!this.pluginRuntime) return;
+    const caller = this.getAccessCallerContext?.();
+    const account = resolvePluginActorAccount(this.accessService, caller?.accountId);
+    const origin =
+      this.getAuditOrigin?.() ??
+      (caller
+        ? {
+            ...(caller.sessionId !== undefined ? { sessionId: caller.sessionId } : {}),
+            ...(caller.transport !== undefined ? { transport: caller.transport } : {}),
+          }
+        : EMPTY_PLUGIN_ORIGIN);
+    this.pluginRuntime.emit("access.denied.after", event, { account, origin });
   }
 
   public getPermissions(): DaemonPermission[] {
@@ -3437,7 +3749,17 @@ export class Session {
       { ...request, type: "workspace_setup_status_request" },
     );
     let stop: (() => void) | undefined;
-    const owner = this.delivery.begin("workspace-setup", undefined, () => stop?.());
+    const owner = this.delivery.begin(
+      "workspace-setup",
+      undefined,
+      () => stop?.(),
+      "workspace-setup",
+      {
+        allow: () =>
+          !this.authorization.hasScope() ||
+          this.scopeResolver.allowsWorkspaceId(request.workspaceId),
+      },
+    );
     stop = this.workspaceSetupObservation.subscribe((workspaceId, snapshot) => {
       if (workspaceId === request.workspaceId)
         owner.emit({ type: "workspace_setup_progress", payload: { workspaceId, ...snapshot } });
@@ -3740,9 +4062,13 @@ export class Session {
   private dispatchPluginRpcMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     if (msg.type === "plugin.rpc.invoke.request") {
       if (!this.pluginRuntime) throw new Error("Plugin service is unavailable");
+      const caller = this.getPluginRpcCaller?.();
+      if (!caller) throw new Error("Missing plugin RPC caller identity");
       return this.pluginRuntime
-        .invokePluginRpc(msg.pluginId, msg.method, msg.input)
-        .then((output) => this.replyPluginRpc(msg, output));
+        .invokePluginRpc(msg.pluginId, msg.method, msg.input, caller)
+        .then(({ output, requiredPermissions }) =>
+          this.replyPluginRpc(msg, output, requiredPermissions),
+        );
     }
     if (msg.type === "plugin.rpc.subscribe.request") return this.subscribePluginRpc(msg);
     return undefined;
@@ -3752,7 +4078,11 @@ export class Session {
   private async replyPluginRpc(
     request: Extract<SessionInboundMessage, { type: "plugin.rpc.invoke.request" }>,
     output: unknown,
+    requiredPermissions: readonly DaemonPermission[],
   ): Promise<void> {
+    if (!this.authorization.allows(requiredPermissions)) {
+      throw new PluginAccessDeniedError(request.pluginId, request.method, requiredPermissions);
+    }
     const response: SessionOutboundMessage = {
       type: "plugin.rpc.invoke.response",
       payload: { requestId: request.requestId, output },
@@ -3762,7 +4092,9 @@ export class Session {
       return;
     }
     // The frame is the binary form of the response, so it needs the response's permission.
-    if (!this.authorization.allowsOutbound(response)) return;
+    if (!this.authorization.allowsOutbound(response)) {
+      throw new PluginAccessDeniedError(request.pluginId, request.method, requiredPermissions);
+    }
     if (!this.supports(CLIENT_CAPS.pluginBinaryPayloads) || this.onBinaryMessage === null)
       throw new Error(
         `Update Paseo to receive the binary output of plugin RPC ${request.pluginId}.${request.method}`,
@@ -3777,19 +4109,38 @@ export class Session {
     request: Extract<SessionInboundMessage, { type: "plugin.rpc.subscribe.request" }>,
   ): Promise<void> {
     if (!this.pluginRuntime) throw new Error("Plugin service is unavailable");
+    const caller = this.getPluginRpcCaller?.();
+    if (!caller) throw new Error("Missing plugin RPC caller identity");
     const subscription = this.pluginRuntime.subscribePluginRpc(
       request.pluginId,
       request.method,
       request.input,
+      caller,
     );
-    const owner = this.delivery.begin("plugin-rpc", undefined, () => subscription.release());
+    const allow = () => this.authorization.allows(subscription.requiredPermissions);
+    const owner = this.delivery.begin(
+      "plugin-rpc",
+      undefined,
+      () => subscription.release(),
+      undefined,
+      { allow },
+    );
     try {
       await subscription.ready;
     } catch (error) {
       await owner.release();
       throw error;
     }
-    if (owner.signal.aborted) return;
+    if (owner.signal.aborted) {
+      if (!allow()) {
+        throw new PluginAccessDeniedError(
+          request.pluginId,
+          request.method,
+          subscription.requiredPermissions,
+        );
+      }
+      return;
+    }
     this.emit({
       type: "plugin.rpc.subscribe.response",
       payload: { requestId: request.requestId, subscriptionId: owner.responseId },
@@ -4523,6 +4874,25 @@ export class Session {
         return this.providerCatalogSession.handleCliUpdateRequest(msg);
       case "provider_diagnostic_request":
         return this.providerCatalogSession.handleProviderDiagnosticRequest(msg);
+      case "provider.installation.inspect.request":
+        return this.providerCatalogSession.handleInspectProviderInstallationRequest(msg);
+      case "provider.installation.check_updates.request":
+        return this.providerCatalogSession.handleCheckProviderUpdatesRequest(msg);
+      case "provider.installation.update.request":
+        return this.providerCatalogSession.handleUpdateProviderRequest(msg);
+      case "provider.instance.secrets.set.request":
+        return this.providerCatalogSession.handleProviderInstanceSecretsSetRequest(msg);
+      case "provider.usage.list.request":
+        return this.usageSession.handleLegacyList(msg);
+      case "usage.list_reports.request":
+        return this.usageSession.handleListReports(msg);
+      default:
+        return this.dispatchProviderExtensionMessage(msg);
+    }
+  }
+
+  private dispatchProviderExtensionMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
       case "agent.provider.skills.list.request":
         return this.handleProviderSkillsListRequest(msg);
       case "agent.provider.skills.set_enabled.request":
@@ -4531,16 +4901,6 @@ export class Session {
         return this.handleProviderPluginsListRequest(msg);
       case "agent.provider.plugins.action.request":
         return this.handleProviderPluginActionRequest(msg);
-      case "provider.installation.inspect.request":
-        return this.providerCatalogSession.handleInspectProviderInstallationRequest(msg);
-      case "provider.installation.check_updates.request":
-        return this.providerCatalogSession.handleCheckProviderUpdatesRequest(msg);
-      case "provider.installation.update.request":
-        return this.providerCatalogSession.handleUpdateProviderRequest(msg);
-      case "provider.usage.list.request":
-        return this.usageSession.handleLegacyList(msg);
-      case "usage.list_reports.request":
-        return this.usageSession.handleListReports(msg);
       default:
         return undefined;
     }
@@ -4798,7 +5158,9 @@ export class Session {
 
     try {
       try {
-        await closeAgentCommand({ agentManager: this.agentManager }, agentId);
+        await closeAgentCommand({ agentManager: this.agentManager }, agentId, {
+          caller: this.currentCaller(),
+        });
       } catch (error) {
         this.sessionLogger.warn(
           { err: error, agentId },
@@ -4874,6 +5236,7 @@ export class Session {
         logger: this.sessionLogger,
       },
       agentId,
+      { caller: this.currentCaller() },
     );
 
     let workspaceId = archivedRecord?.workspaceId ?? null;
@@ -5851,13 +6214,14 @@ export class Session {
     const prompt = buildAgentPrompt(promptText, images, attachments);
 
     try {
+      const identity = this.promptIdentity(this.accessSession?.promptAuthor());
       await sendPromptToAgent({
         agentMessages: this.agentMessages,
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         agentId,
         prompt,
-        author: this.accessSession?.promptAuthor(),
+        identity,
         messageId,
         runOptions,
         // A typed or spoken message from the human answers any permission the
@@ -5890,6 +6254,7 @@ export class Session {
     source?: object,
   ): Promise<void> {
     let unsubscribe = () => {};
+    let latestSnapshot: CreationSnapshot | null = null;
     const owner =
       request.subscribe === false
         ? undefined
@@ -5898,14 +6263,57 @@ export class Session {
             undefined,
             () => unsubscribe(),
             JSON.stringify([request.kind, request.idempotencyKey]),
+            {
+              allow: () =>
+                !this.authorization.hasScope() ||
+                latestSnapshot === null ||
+                allowsCreationSnapshot(latestSnapshot, this.scopeResolver),
+            },
           );
     try {
       const observation = await this.creationService.subscribe(
         request.kind,
         request.idempotencyKey,
-        (snapshot) => owner?.emit(this.creationUpdate(snapshot)),
+        (snapshot) => {
+          latestSnapshot = snapshot;
+          if (
+            this.authorization.hasScope() &&
+            !allowsCreationSnapshot(snapshot, this.scopeResolver)
+          ) {
+            return;
+          }
+          owner?.emit(this.creationUpdate(snapshot));
+        },
       );
       unsubscribe = observation.unsubscribe;
+      latestSnapshot = observation.snapshot;
+      if (
+        this.authorization.hasScope() &&
+        observation.snapshot !== null &&
+        !allowsCreationSnapshot(observation.snapshot, this.scopeResolver)
+      ) {
+        unsubscribe();
+        await owner?.release();
+        const reason = `Creation ${request.idempotencyKey} is outside session scope`;
+        this.emitAccessDenied({
+          operation: request.type,
+          requirement: SCOPE_DENIAL_REQUIREMENT,
+          reason,
+        });
+        this.emitForSource(
+          {
+            type: "rpc_error",
+            payload: {
+              requestId: request.requestId,
+              requestType: request.type,
+              error: reason,
+              code: "access_denied",
+            },
+          },
+          source,
+        );
+        return;
+      }
       if (!owner || owner.signal.aborted) unsubscribe();
       this.emitForSource(
         {
@@ -6249,6 +6657,8 @@ export class Session {
       }
       this.validatePublicAgentWorkspaceIntent(msg);
       const trimmedPrompt = initialPrompt?.trim();
+      const effectiveAgentId = agentId ?? (hasInitialCreationPrompt(msg) ? uuidv4() : undefined);
+      await this.enforceInitialPromptPolicy(msg, effectiveAgentId, trimmedPrompt, requestedCwd);
       // Reject attachments before provisioning a workspace or worktree.
       const resolvedPrompt =
         preResolvedPrompt ??
@@ -6302,7 +6712,7 @@ export class Session {
             createdAgentId = agent.id;
             await onAgentReady?.(await this.buildAgentPayload(agent));
           },
-          agentId,
+          agentId: effectiveAgentId,
           config: resolvedIntent.config,
           workspaceId: resolvedIntent.intent.workspaceId,
           background: resolvedIntent.background,
@@ -6311,6 +6721,7 @@ export class Session {
             ? { kind: "agent-message", agentId: msg.callerAgentId }
             : undefined,
           author: msg.callerAgentId ? undefined : this.accessSession?.promptAuthor(),
+          caller: this.currentCaller(msg.callerAgentId),
           clientMessageId,
           outputSchema,
           images,
@@ -7365,38 +7776,34 @@ export class Session {
     );
 
     try {
-      const source = await loadAgentCommands(agentId, {
+      const result = await loadAgentCommands(agentId, {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
       });
-      if (source?.kind === "draft") {
-        const commands = dedupeSlashCommands(
-          await this.agentManager.listDraftCommands(source.config),
-        );
+
+      if (result.kind === "commands") {
         this.emit({
           type: "list_commands_response",
-          payload: { agentId, commands, error: null, requestId },
+          payload: { agentId, commands: result.commands, error: null, requestId },
         });
         return;
       }
-      const agent = source?.agent ?? null;
 
-      if (agent?.session?.listCommands) {
-        const commands = dedupeSlashCommands(await agent.session.listCommands());
+      if (result.kind === "unsupported") {
         this.emit({
           type: "list_commands_response",
           payload: {
             agentId,
-            commands,
-            error: null,
+            commands: [],
+            error: "Agent does not support listing commands",
             requestId,
           },
         });
         return;
       }
 
-      if (!agent && draftConfig) {
+      if (draftConfig) {
         const sessionConfig: AgentSessionConfig = {
           provider: draftConfig.provider,
           cwd: expandTilde(draftConfig.cwd),
@@ -7427,7 +7834,7 @@ export class Session {
         payload: {
           agentId,
           commands: [],
-          error: agent ? `Agent does not support listing commands` : `Agent not found: ${agentId}`,
+          error: `Agent not found: ${agentId}`,
           requestId,
         },
       });
@@ -7459,6 +7866,7 @@ export class Session {
         agentId,
         requestId,
         response,
+        caller: this.currentCaller(),
         logger: this.sessionLogger,
       });
       // COMPAT(ownedSubscriptions): added in v0.8.0, remove after 2027-03-09.
@@ -7520,7 +7928,9 @@ export class Session {
       });
       const entries = foundEntries.filter(
         (entry) =>
-          !this.daemonState.reachesDaemonState({ cwd: searchRoot, relativePath: entry.path }),
+          !this.daemonState.reachesDaemonState({ cwd: searchRoot, relativePath: entry.path }) &&
+          (!this.authorization.hasScope() ||
+            this.scopeResolver.allowsCwdAndOptionalRelative(searchRoot, entry.path)),
       );
       const directories = entries
         .filter((entry) => entry.kind === "directory")
@@ -8624,7 +9034,7 @@ export class Session {
   private async restoreWorkspaceAndEmit(workspaceId: string): Promise<void> {
     await this.workspaceArchiveOperations.restore(workspaceId, () =>
       this.withWorkspaceCheckout(workspaceId, async () => {
-        await this.workspaceRecovery.restore(workspaceId);
+        await this.workspaceRecovery.restore(workspaceId, { caller: this.currentCaller() });
         await this.publishRecoveredWorkspace(workspaceId);
       }),
     );
@@ -8705,12 +9115,17 @@ export class Session {
       }));
   }
 
-  private async archiveWorkspaceRecord(workspaceId: string, archivedAt?: string): Promise<void> {
+  private async archiveWorkspaceRecord(
+    workspaceId: string,
+    archivedAt?: string,
+    context?: { caller?: DaemonCaller },
+  ): Promise<void> {
     const archiveTimestamp = archivedAt ?? new Date().toISOString();
     const existingWorkspace = await archivePersistedWorkspaceRecord({
       workspaceId,
       archivedAt: archiveTimestamp,
       workspaceRegistry: this.workspaceRegistry,
+      ...(context?.caller ? { context: { caller: context.caller } } : {}),
     });
     if (!existingWorkspace) {
       this.workspaceObservation.forgetWorkspace(workspaceId);
@@ -9203,6 +9618,9 @@ export class Session {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         providerSnapshotManager: this.providerSnapshotManager,
+        allowsCwd: this.authorization.hasScope()
+          ? (cwd) => this.scopeResolver.allowsRawPath(cwd)
+          : undefined,
       });
       this.emit({
         type: "fetch_recent_provider_sessions_response",
@@ -9760,7 +10178,11 @@ export class Session {
     // and must not rerun hooks or compare their potentially changing output.
     if (this.pluginRuntime) {
       const { type, requestId, ...input } = request;
-      const transformed = await this.pluginRuntime.before("workspace.create.before", input);
+      const transformed = await this.pluginRuntime.before(
+        "workspace.create.before",
+        input,
+        this.currentCaller(request.callerAgentId),
+      );
       // Launch uses the caller's agent input, so naming must read the same selection.
       creationRequest = { ...transformed, type, requestId, agent: request.agent };
     }
@@ -9802,6 +10224,7 @@ export class Session {
       metadata: request.metadata,
       expectsInitialAgent: Boolean(request.firstAgentContext),
       ...backgroundIntent,
+      caller: this.currentCaller(request.callerAgentId),
     });
     if (!workspace.background) {
       this.workspaceObservation.touchWorkspace(workspace.workspaceId);
@@ -9869,6 +10292,7 @@ export class Session {
           workspaceId,
           metadata: request.metadata,
           ...backgroundIntent,
+          caller: this.currentCaller(request.callerAgentId),
         },
       );
     });
@@ -9943,6 +10367,7 @@ export class Session {
       title: request.title,
       metadata: request.metadata,
       ...(await this.workspaceBackgroundIntent(request.background, request.callerAgentId)),
+      caller: this.currentCaller(request.callerAgentId),
     });
 
     const descriptor = await this.describeCreatedWorktreeWorkspace(result);
@@ -10668,8 +11093,8 @@ export class Session {
       findWorkspaceIdForCwd: (cwd) => this.findWorkspaceIdForCwd(cwd),
       getWorkspace: (workspaceId) => this.workspaceRegistry.get(workspaceId),
       listActiveWorkspaces: () => this.listActiveWorkspaceRefs(),
-      archiveWorkspaceRecord: (workspaceId, archivedAt) =>
-        this.archiveWorkspaceRecord(workspaceId, archivedAt),
+      archiveWorkspaceRecord: (workspaceId, archivedAt, context) =>
+        this.archiveWorkspaceRecord(workspaceId, archivedAt, context),
       emitWorkspaceUpdatesForWorkspaceIds: this.publishWorkspaceArchiveUpdates,
       markWorkspaceArchiving: (workspaceIds, archivingAt) =>
         this.markWorkspaceArchiving(workspaceIds, archivingAt),
@@ -10743,6 +11168,7 @@ export class Session {
             requestId: request.requestId,
             signal,
             skipBuiltInChecks,
+            caller: this.currentCaller(),
           });
         },
         request.force,
@@ -11195,7 +11621,8 @@ export class Session {
       };
       if (source && this.onMessageToSource) {
         try {
-          await this.onMessageToSource(source, this.delivery.authorizeReply(response, source));
+          const authorized = this.delivery.authorizeReply(response, source);
+          if (authorized) await this.onMessageToSource(source, authorized);
         } catch (error) {
           if (error instanceof Error && error.message === "Logical message too large") throw error;
           return;
@@ -11239,7 +11666,7 @@ export class Session {
   private async handleAgentTimelineAppendRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.timeline.append.request" }>,
   ): Promise<void> {
-    const pluginId = parsePluginClientId(this.clientId);
+    const pluginId = this.pluginId ?? parsePluginClientId(this.clientId);
     if (!pluginId) throw new Error("Only plugin sessions can append plugin timeline items");
     assertPluginTimelineKind(msg.item.kind);
     assertPluginTimelineDataSize(msg.item.data);
@@ -11531,6 +11958,8 @@ export class Session {
         const target = await this.resolveVisibleAgent(agentId);
         if ("error" in target) throw new Error(target.error);
       },
+      allow: ({ agentId }) =>
+        !this.authorization.hasScope() || this.scopeResolver.allowsAgentIdSync(agentId),
     });
   }
 
@@ -11541,7 +11970,23 @@ export class Session {
     const showsProjectless = source
       ? this.supportsForSource(CLIENT_CAPS.projectlessWorkspaces, source)
       : this.supports(CLIENT_CAPS.projectlessWorkspaces);
-    // No per-row authorization, as `workspace.archive.list.request` has none.
+    const allowsArchived = (item: { workspaceId: string; projectId: string | null }): boolean =>
+      this.scopeResolver.allowsArchivedWorkspace(item);
+    const projectDelta = <
+      TDelta extends {
+        upserts: Array<{ seq: number; value: { workspaceId: string; projectId: string | null } }>;
+        removals: Array<{ id: string; seq: number }>;
+        meta?: unknown;
+      },
+    >(
+      delta: TDelta,
+    ): TDelta => ({
+      ...delta,
+      upserts: delta.upserts.filter((entry) => allowsArchived(entry.value)),
+      removals: delta.removals.filter(
+        (entry) => !this.authorization.hasScope() || this.scopeResolver.allowsWorkspaceId(entry.id),
+      ),
+    });
     return handleSyncRequest({
       resource: ArchivedWorkspaceHead,
       // A client that cannot show a projectless workspace reads a head that never holds one.
@@ -11553,6 +11998,31 @@ export class Session {
       request: msg,
       sourceSocket: source,
       authorize: () => {},
+      projectResponse: (result) => {
+        if (!this.authorization.hasScope()) return result;
+        if (result.mode === "snapshot") {
+          return {
+            ...result,
+            snapshot: {
+              ...result.snapshot,
+              items: result.snapshot.items.filter((entry) => allowsArchived(entry.value)),
+            },
+          };
+        }
+        return { ...result, delta: projectDelta(result.delta) };
+      },
+      projectLive: (delta) => {
+        if (!this.authorization.hasScope()) return delta;
+        const filtered = projectDelta(delta);
+        if (
+          filtered.upserts.length === 0 &&
+          filtered.removals.length === 0 &&
+          filtered.meta === undefined
+        ) {
+          return null;
+        }
+        return filtered;
+      },
     });
   }
 
@@ -11572,6 +12042,8 @@ export class Session {
           throw new Error("Workspace not found");
         }
       },
+      allow: ({ workspaceId }) =>
+        !this.authorization.hasScope() || this.scopeResolver.allowsWorkspaceId(workspaceId),
     });
   }
 
@@ -11854,11 +12326,95 @@ export class Session {
     }
   }
 
-  private async prepareAgentMessage(agentId: string, text: string): Promise<void> {
+  private async describeAgentForMessagePolicy(agentId: string) {
+    const agent = this.agentManager.getAgent(agentId);
+    if (agent) {
+      return {
+        id: agentId,
+        workspaceId: agent.workspaceId ?? null,
+        provider: agent.provider,
+        cwd: agent.cwd,
+        title: agent.config.title ?? null,
+      };
+    }
+    const stored = await this.agentStorage.get(agentId);
+    return {
+      id: agentId,
+      workspaceId: stored?.workspaceId ?? null,
+      provider: stored?.provider ?? "unknown",
+      cwd: stored?.cwd ?? "",
+      title: stored?.title ?? null,
+    };
+  }
+
+  private async enforceInitialPromptPolicy(
+    msg: CreateAgentRequestMessage,
+    agentId: string | undefined,
+    trimmedPrompt: string | undefined,
+    requestedCwd: string,
+  ): Promise<void> {
+    if (!hasInitialCreationPrompt(msg)) return;
+    await this.enforceAgentMessagePolicy({
+      agentId: agentId ?? "",
+      agent: {
+        id: agentId ?? "",
+        workspaceId: msg.workspaceId ?? null,
+        provider: msg.config.provider,
+        cwd: requestedCwd,
+        title: msg.config.title ?? null,
+      },
+      text: trimmedPrompt ?? "",
+      source: msg.callerAgentId ? "agent" : "user",
+      caller: this.currentCaller(msg.callerAgentId),
+    });
+  }
+
+  private async enforceAgentMessagePolicy(input: {
+    agentId: string;
+    agent?: {
+      id: string;
+      workspaceId: string | null;
+      provider: string;
+      cwd: string;
+      title: string | null;
+    };
+    text: string;
+    source: "user" | "agent" | "queue";
+    activeTurnBehavior?: string;
+    messageId?: string;
+    caller?: DaemonCaller;
+  }): Promise<void> {
+    if (!this.pluginRuntime?.checkAgentMessageBefore) {
+      return;
+    }
+    const agent = input.agent ?? (await this.describeAgentForMessagePolicy(input.agentId));
+    const combined = await this.pluginRuntime.checkAgentMessageBefore(
+      {
+        agent,
+        text: input.text,
+        source: input.source,
+        ...(input.activeTurnBehavior !== undefined
+          ? { activeTurnBehavior: input.activeTurnBehavior }
+          : {}),
+        ...(input.messageId !== undefined ? { messageId: input.messageId } : {}),
+      },
+      input.caller,
+    );
+    if (!combined.allowed) {
+      throw new AccessPolicyError(combined.message);
+    }
+  }
+
+  private async prepareAgentMessage(
+    agentId: string,
+    text: string,
+    caller?: DaemonCaller,
+  ): Promise<void> {
     await ensureAgentLoaded(agentId, {
       agentManager: this.agentManager,
       agentStorage: this.agentStorage,
       logger: this.sessionLogger,
+      ...(caller ? { caller } : {}),
     });
     const stored = await this.agentStorage.get(agentId);
     if (stored && !stored.title && !stored.lastUserMessageAt) {
@@ -11949,7 +12505,16 @@ export class Session {
         return;
       }
       let switchQueued = false;
+      const identity = this.promptIdentity(this.accessSession?.promptAuthor());
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
+        await this.enforceAgentMessagePolicy({
+          agentId,
+          text: msg.text,
+          source: "user",
+          activeTurnBehavior: msg.activeTurnBehavior,
+          messageId: msg.messageId,
+          caller: identity?.caller,
+        });
         // The switch takes its place in the agent's message order, so a message sent while the
         // target opens runs after it, on the target.
         const switched = await this.agentMessages.sendDirect(
@@ -11959,7 +12524,7 @@ export class Session {
             text: msg.text,
             attachments,
             uploadedImages,
-            author: this.accessSession?.promptAuthor(),
+            identity,
             messageId: msg.messageId,
             sessionMode: providerSwitch.modeId ?? undefined,
             providerSwitch,
@@ -11974,6 +12539,7 @@ export class Session {
               prompt: joined.prompt,
               uploadedImages: joined.uploadedImages,
               authorsByMessageId: joined.authorsByMessageId,
+              caller: identity?.caller,
               messageId: msg.messageId,
               beforeDispatch,
             }),
@@ -12077,20 +12643,29 @@ export class Session {
     request: Record<string, unknown>,
     attachments: AgentAttachment[],
   ): Promise<void> {
-    const author = this.accessSession?.promptAuthor();
+    const identity = this.promptIdentity(this.accessSession?.promptAuthor());
+    const sender = toQueuedSenderFromIdentity(identity);
     await this.messageReceipts.accept({
       agentId,
       messageId: msg.messageId,
       request,
       admit: async () => {
-        await this.prepareAgentMessage(agentId, msg.text);
+        await this.enforceAgentMessagePolicy({
+          agentId,
+          text: msg.text,
+          source: "queue",
+          activeTurnBehavior: "queue",
+          messageId: msg.messageId,
+          caller: identity?.caller,
+        });
+        await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
         const receipt = await this.agentMessages.enqueue({
           recipientId: agentId,
           messageId: msg.messageId,
           fingerprint: fingerprintRequest(request),
           text: msg.text,
           attachments,
-          ...(author ? { author } : {}),
+          ...(sender ? { author: sender } : {}),
           providerSwitch,
           activeTurnBehavior: "queue",
           clearPendingPermissions: false,
@@ -12158,19 +12733,44 @@ export class Session {
       const fingerprint = messageId ? fingerprintRequest(request) : undefined;
       // An agent's message never reads as a person's, and no client names its own author.
       const author = msg.sourceAgentId ? undefined : this.accessSession?.promptAuthor();
+      const identity = this.promptIdentity(author, msg.sourceAgentId);
+      const sender = toQueuedSenderFromIdentity(identity);
       let queuedReceipt:
         | { messageId: string; activeTurnBehavior: AgentMessageBehavior; guidance: string }
         | undefined;
       const enqueue = async () => {
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
+        await this.enforceAgentMessagePolicy({
+          agentId,
+          text: msg.text,
+          source: msg.sourceAgentId ? "agent" : "queue",
+          activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
+          messageId,
+          caller: identity?.caller,
+        });
+        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
         const receipt = await this.agentMessages.enqueue({
           recipientId: agentId,
           messageId,
           fingerprint,
           text: msg.text,
           attachments,
-          ...(author ? { author } : {}),
-          ...this.buildAgentMessageSource(msg),
+          ...(sender ? { author: sender } : {}),
+          ...(msg.sourceAgentId
+            ? {
+                source: {
+                  kind: "agent-message" as const,
+                  agentId: msg.sourceAgentId,
+                  serverId: msg.sourceAgentServerId,
+                  title: !msg.sourceAgentServerId
+                    ? await resolveLocalSenderTitle(
+                        msg.sourceAgentId,
+                        this.agentManager,
+                        this.agentStorage,
+                      )
+                    : undefined,
+                },
+              }
+            : {}),
           activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
           sessionMode: msg.sessionMode,
           clearPendingPermissions: false,
@@ -12182,7 +12782,15 @@ export class Session {
         });
       };
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
+        await this.enforceAgentMessagePolicy({
+          agentId,
+          text: msg.text,
+          source: msg.sourceAgentId ? "agent" : "user",
+          activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
+          messageId,
+          caller: identity?.caller,
+        });
+        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
         const result = await sendPromptToAgent({
           agentMessages: this.agentMessages,
           agentManager: this.agentManager,
@@ -12192,7 +12800,7 @@ export class Session {
           text: msg.text,
           attachments,
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
-          author,
+          identity,
           messageId,
           fingerprint,
           activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
@@ -12286,20 +12894,6 @@ export class Session {
       pendingShell?.attachment ?? null,
     );
     return { pendingShell, effectiveAttachments };
-  }
-
-  private buildAgentMessageSource(msg: { sourceAgentId?: string; sourceAgentServerId?: string }) {
-    if (!msg.sourceAgentId) return {};
-    return {
-      source: {
-        kind: "agent-message" as const,
-        agentId: msg.sourceAgentId,
-        serverId: msg.sourceAgentServerId,
-        title: !msg.sourceAgentServerId
-          ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
-          : undefined,
-      },
-    };
   }
 
   private async handleAgentShellRunRequest(
@@ -12844,7 +13438,8 @@ export class Session {
           !this.wantsEvent(event, source)
         )
           continue;
-        this.onMessageToSource(source, this.messageForClient(message, source));
+        const projected = this.projectOutboundForSource(message, source);
+        if (projected) this.onMessageToSource(source, projected);
       }
       return;
     }
@@ -12853,7 +13448,8 @@ export class Session {
       !(isProjectlessAgent && !this.supports(CLIENT_CAPS.projectlessWorkspaces)) &&
       this.wantsEvent(event)
     ) {
-      this.onMessage(message);
+      const projected = this.projectOutboundForSource(message);
+      if (projected) this.onMessage(projected);
     }
   }
 
@@ -12913,6 +13509,29 @@ export class Session {
     }
     if (this.delivery.reply(msg)) return;
     if (this.emitSubscribedEvent(msg)) return;
+    if (this.authorization.hasScope()) {
+      const filtered = filterOutboundScope(msg, this.scopeResolver);
+      if (!filtered) return;
+      msg = filtered;
+    }
+    if (msg.type === "workspace_setup_status_response") {
+      if (this.clientSources.size > 0 && this.onMessageToSource) {
+        if (this.sessionLogger.isLevelEnabled?.("trace")) {
+          this.sessionLogger.trace(
+            {
+              messageType: msg.type,
+              payloadBytes: JSON.stringify(msg).length,
+            },
+            "agent.session.outbound",
+          );
+        }
+        for (const [source] of this.clientSources) {
+          this.onMessageToSource(source, this.messageForClient(msg, source));
+        }
+        return;
+      }
+    }
+    msg = this.messageForClient(msg);
     // JSON.stringify(msg) is only computed when trace is enabled — it runs for
     // every outbound message otherwise, and trace is disabled by default.
     // Optional-chained because test logger stubs don't implement isLevelEnabled.
@@ -12925,15 +13544,20 @@ export class Session {
         "agent.session.outbound",
       );
     }
-    if (msg.type === "workspace_setup_status_response") {
-      if (this.clientSources.size > 0 && this.onMessageToSource) {
-        for (const [source] of this.clientSources) {
-          this.onMessageToSource(source, this.messageForClient(msg, source));
-        }
-        return;
-      }
+    this.onMessage(msg);
+  }
+
+  /** Single outbound projection choke point: filters collections, drops out-of-scope events, and adapts client caps. */
+  private projectOutboundForSource(
+    message: SessionOutboundMessage,
+    source?: object,
+  ): SessionOutboundMessage | null {
+    if (this.authorization.hasScope()) {
+      const filtered = filterOutboundScope(message, this.scopeResolver);
+      if (!filtered) return null;
+      message = filtered;
     }
-    this.onMessage(this.messageForClient(msg));
+    return this.messageForClient(message, source);
   }
 
   /** Adapts one outbound message to what the receiving client's capabilities can read. */
@@ -13019,8 +13643,8 @@ export class Session {
 
   private emitForSource(msg: SessionOutboundMessage, source?: object): void {
     if (source && this.onMessageToSource) {
-      msg = this.messageForClient(this.delivery.authorizeReply(msg, source), source);
-      this.onMessageToSource(source, msg);
+      const authorized = this.delivery.authorizeReply(msg, source);
+      if (authorized) this.onMessageToSource(source, authorized);
       return;
     }
     this.emit(msg);
@@ -13270,7 +13894,34 @@ function createAccessSession(options: SessionOptions, session: Session): AccessS
     }),
     logger: options.logger,
     onPolicyApplied: options.onAccessPolicyApplied,
+    beforePolicyChange: options.beforeAccessPolicyChange,
+    beforeInvitationCreate: options.beforeAccessInvitationCreate,
+    onSessionEvict: options.onAccessSessionEvict,
+    onSessionSetScope: options.onAccessSessionSetScope,
+    onAccessDenied: (event) =>
+      session.emitAccessDenied({
+        operation: event.operation,
+        requirement: event.requirement,
+        reason: event.reason,
+      }),
   });
+}
+
+const SCOPE_DENIAL_REQUIREMENT: PluginAccessRequirement = Object.freeze({ kind: "scope" });
+
+function requirementFromPermissionRequirement(
+  requirement: PermissionRequirement,
+): PluginAccessRequirement {
+  if (requirement === null) return { kind: "any_permission", permissions: [] };
+  if (typeof requirement === "string")
+    return { kind: "any_permission", permissions: [requirement] };
+  if (Array.isArray(requirement)) {
+    return { kind: "any_permission", permissions: [...requirement] };
+  }
+  return {
+    kind: "all_permissions",
+    permissions: [...(requirement as { readonly all: readonly DaemonPermission[] }).all],
+  };
 }
 
 function hostSource(options: SessionOptions): string {
@@ -13310,15 +13961,4 @@ function assertNoExternalRequiredPluginMutation(
       );
     }
   }
-}
-
-function dedupeSlashCommands<T extends { name: string }>(commands: readonly T[]): T[] {
-  const seen = new Set<string>();
-  const unique: T[] = [];
-  for (const command of commands) {
-    if (seen.has(command.name)) continue;
-    seen.add(command.name);
-    unique.push(command);
-  }
-  return unique;
 }

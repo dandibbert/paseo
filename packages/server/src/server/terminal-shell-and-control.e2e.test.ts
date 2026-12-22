@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { mkdir } from "node:fs/promises";
+
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -9,6 +9,7 @@ import { createTestAgentClients } from "./test-utils/fake-agent-client.js";
 import { readLocalCredential } from "./local-credential.js";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
 import { expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 
 function createAgentMcpTransport(
   daemon: { port: number; paseoHome: string },
@@ -122,7 +123,7 @@ function readInjectedShellText(prompt: AgentPromptInput): string {
 }
 
 test("E2E: ! shell command mode lifecycle, isolation, context attachment, and restart persistence", async () => {
-  const workRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-shell-e2e-"));
+  const workRoot = await createTempDir("paseo-shell-e2e-", { cleanup: "manual" });
   const paseoHomeRoot = path.join(workRoot, "paseo-home-root");
   const repoCwd = path.join(workRoot, "repo");
   const subCwd = path.join(repoCwd, "sub");
@@ -303,12 +304,12 @@ test("E2E: ! shell command mode lifecycle, isolation, context attachment, and re
     await daemon1.close().catch(() => undefined);
     await client2?.close().catch(() => undefined);
     await daemon2?.close().catch(() => undefined);
-    await rm(workRoot, { recursive: true, force: true });
+    await removeTempDir(workRoot);
   }
 }, 60_000);
 
 test("E2E: archiving or deleting an agent closes its dedicated ! shell", async () => {
-  const workRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-shell-close-e2e-"));
+  const workRoot = await createTempDir("paseo-shell-close-e2e-", { cleanup: "manual" });
   const paseoHomeRoot = path.join(workRoot, "paseo-home-root");
   const repoCwd = path.join(workRoot, "repo");
   await mkdir(paseoHomeRoot, { recursive: true });
@@ -363,12 +364,12 @@ test("E2E: archiving or deleting an agent closes its dedicated ! shell", async (
   } finally {
     await client.close().catch(() => undefined);
     await daemon.close().catch(() => undefined);
-    await rm(workRoot, { recursive: true, force: true });
+    await removeTempDir(workRoot);
   }
 }, 60_000);
 
 test("E2E: agent request_terminal_control -> attention event + key lock + user PTY input -> hand back & decline", async () => {
-  const workRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-ctrl-e2e-"));
+  const workRoot = await createTempDir("paseo-ctrl-e2e-", { cleanup: "manual" });
   const daemon = await createTestPaseoDaemon({ mcpEnabled: true });
   const client = new DaemonClient({
     url: `ws://127.0.0.1:${daemon.port}/ws`,
@@ -495,12 +496,12 @@ test("E2E: agent request_terminal_control -> attention event + key lock + user P
     await mcp.close().catch(() => undefined);
     await client.close().catch(() => undefined);
     await daemon.close().catch(() => undefined);
-    await rm(workRoot, { recursive: true, force: true });
+    await removeTempDir(workRoot);
   }
 }, 60_000);
 
 test("E2E: agent request_user_command -> live user_command_prompt_updated on modern client -> run -> auto-return", async () => {
-  const workRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-user-cmd-e2e-"));
+  const workRoot = await createTempDir("paseo-user-cmd-e2e-", { cleanup: "manual" });
   const daemon = await createTestPaseoDaemon({ mcpEnabled: true });
   const client = new DaemonClient({
     url: `ws://127.0.0.1:${daemon.port}/ws`,
@@ -584,6 +585,6 @@ test("E2E: agent request_user_command -> live user_command_prompt_updated on mod
     await mcp.close().catch(() => undefined);
     await client.close().catch(() => undefined);
     await daemon.close().catch(() => undefined);
-    await rm(workRoot, { recursive: true, force: true });
+    await removeTempDir(workRoot);
   }
 }, 60_000);

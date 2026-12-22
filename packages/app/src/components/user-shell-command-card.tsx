@@ -35,8 +35,8 @@ const ThemedKeyboard = withUnistyles(Keyboard);
 const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const foregroundColor = (theme: Theme) => ({ color: theme.colors.foreground });
 const accentColor = (theme: Theme) => ({ color: theme.colors.palette.blue[500] });
-const successColor = (theme: Theme) => ({ color: theme.colors.palette.green[500] });
-const errorColor = (theme: Theme) => ({ color: theme.colors.palette.red[500] });
+const successColor = (theme: Theme) => ({ color: theme.colors.statusSuccess });
+const errorColor = (theme: Theme) => ({ color: theme.colors.statusDanger });
 
 const noopFileOpen = () => undefined;
 const externalLinkIcon = (color: string) => <ExternalLink size={13} color={color} />;
@@ -307,7 +307,7 @@ export function UserShellFullscreenModal({
           </View>
           <View style={styles.modalHeaderActions}>
             <Button size="sm" variant="secondary" onPress={onClose} testID="user-shell-modal-close">
-              {t("common.close")}
+              {t("common.actions.close")}
             </Button>
             {isRunning && !readOnly ? (
               <Button
@@ -623,11 +623,11 @@ export function UserShellCommandCard({
 
   const handleOpenInTerminalTab = useCallback(() => {
     if (!terminalId || !paneContext) return;
-    paneContext.openTab({ kind: "terminal", terminalId });
+    paneContext.commands.openTab({ kind: "terminal", terminalId });
   }, [paneContext, terminalId]);
 
   const handleOpenWorkspaceFile = useMemo(
-    () => paneContext?.openFileInWorkspace ?? noopFileOpen,
+    () => paneContext?.commands.openFileInWorkspace ?? noopFileOpen,
     [paneContext],
   );
 
@@ -802,11 +802,11 @@ const styles = StyleSheet.create((theme) => ({
   },
   statusTextSuccess: {
     fontSize: theme.fontSize.sm,
-    color: theme.colors.palette.green[500],
+    color: theme.colors.statusSuccess,
   },
   statusTextError: {
     fontSize: theme.fontSize.sm,
-    color: theme.colors.palette.red[500],
+    color: theme.colors.statusDanger,
   },
   commandBox: {
     paddingHorizontal: theme.spacing[2],
@@ -893,7 +893,7 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: theme.fontFamily.mono,
     fontSize: theme.fontSize.code,
     fontWeight: theme.fontWeight.medium,
-    color: theme.colors.palette.red[500],
+    color: theme.colors.statusDanger,
   },
   quickReplyRow: {
     flexDirection: "row",
@@ -924,7 +924,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   errorText: {
     fontSize: theme.fontSize.sm,
-    color: theme.colors.palette.red[500],
+    color: theme.colors.statusDanger,
   },
   footerActions: {
     flexDirection: "row",

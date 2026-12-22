@@ -47,10 +47,10 @@ const ThemedMaximize = withUnistyles(Maximize2);
 const ThemedSpinner = withUnistyles(LoadingSpinner);
 
 const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const amberColor = (theme: Theme) => ({ color: theme.colors.palette.amber[500] });
+const amberColor = (theme: Theme) => ({ color: theme.colors.statusWarning });
 const accentColor = (theme: Theme) => ({ color: theme.colors.palette.blue[500] });
-const successColor = (theme: Theme) => ({ color: theme.colors.palette.green[500] });
-const errorColor = (theme: Theme) => ({ color: theme.colors.palette.red[500] });
+const successColor = (theme: Theme) => ({ color: theme.colors.statusSuccess });
+const errorColor = (theme: Theme) => ({ color: theme.colors.statusDanger });
 
 const EMPTY_PROMPTS: UserCommandPrompt[] = [];
 const noopFileOpen = () => undefined;
@@ -432,9 +432,9 @@ function RunningTerminalArea({
   if (fullscreenOpen) {
     return (
       <View style={styles.fullscreenPlaceholder} testID="user-command-fullscreen-placeholder">
-        <Text style={styles.fullscreenPlaceholderText}>{t("agentShell.expandedNotice")}</Text>
+        <Text style={styles.fullscreenPlaceholderText}>{t("agentShell.expandedPlaceholder")}</Text>
         <Button size="sm" variant="secondary" leftIcon={maximizeIcon} onPress={onOpenFullscreen}>
-          {t("agentShell.expand")}
+          {t("agentShell.expandTerminal")}
         </Button>
       </View>
     );
@@ -547,7 +547,7 @@ function RunningCommandBody({
             onPress={onOpenFullscreen}
             testID="user-command-expand"
           >
-            {t("agentShell.expand")}
+            {t("agentShell.expandTerminal")}
           </Button>
         ) : null}
 
@@ -991,7 +991,7 @@ function UserCommandCardHeader(props: {
         <PressHighlight
           onPress={props.onOpenFullscreen}
           accessibilityRole="button"
-          accessibilityLabel={t("agentShell.expand")}
+          accessibilityLabel={t("agentShell.expandTerminalAccessibility")}
           style={styles.headerExpandButton}
           testID="user-command-expand-header"
         >
@@ -1161,11 +1161,11 @@ export function UserCommandCard({
 
   const handleOpenInTerminalTab = useCallback(() => {
     if (!paneContext || !data.effectiveTerminalId) return;
-    paneContext.openTab({ kind: "terminal", terminalId: data.effectiveTerminalId });
+    paneContext.commands.openTab({ kind: "terminal", terminalId: data.effectiveTerminalId });
   }, [data.effectiveTerminalId, paneContext]);
 
   const handleOpenWorkspaceFile = useMemo(
-    () => paneContext?.openFileInWorkspace ?? noopFileOpen,
+    () => paneContext?.commands.openFileInWorkspace ?? noopFileOpen,
     [paneContext],
   );
 
@@ -1267,7 +1267,7 @@ const styles = StyleSheet.create((theme) => ({
     marginVertical: 0,
   },
   cardPending: {
-    borderColor: theme.colors.palette.amber[500],
+    borderColor: theme.colors.statusWarning,
   },
   cardRunning: {
     borderColor: theme.colors.palette.blue[500],
@@ -1427,7 +1427,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   errorText: {
-    color: theme.colors.palette.red[500],
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
   },
 }));

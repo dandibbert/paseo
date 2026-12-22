@@ -118,7 +118,7 @@ export function useMarkdownSource(
       serverId: context.serverId,
       occurrenceKey,
       itemTimestampMs,
-      unavailableMessage: t("agentStream.attachments.imageUnavailable"),
+      unavailableMessage: t("message.attachments.imageUnavailable"),
     });
   });
   const results = useFetchQueries(

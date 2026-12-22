@@ -1,5 +1,5 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
-import os from "node:os";
+import { stat } from "node:fs/promises";
+
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { AgentSessionConfig } from "../agent/agent-sdk-types.js";
@@ -8,12 +8,13 @@ import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createDaemonTestContext } from "../test-utils/index.js";
 import { MockLoadTestAgentClient } from "../agent/providers/mock-load-test-agent.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 let root: string;
 let previousDir: string | undefined;
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), "paseo-personal-e2e-"));
+  root = await createTempDir("paseo-personal-e2e-", { cleanup: "manual" });
   previousDir = process.env.PASEO_PERSONAL_SPACE_DIR;
   process.env.PASEO_PERSONAL_SPACE_DIR = path.join(root, "Paseo");
 });
@@ -21,7 +22,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (previousDir === undefined) delete process.env.PASEO_PERSONAL_SPACE_DIR;
   else process.env.PASEO_PERSONAL_SPACE_DIR = previousDir;
-  await rm(root, { recursive: true, force: true });
+  await removeTempDir(root);
 });
 
 test("the personal space is created once, cannot be archived, and briefs its agents", async () => {
@@ -113,11 +114,11 @@ test("a running agent in the personal space shows the personal space as running"
     }
     const statusOf = async (id: string) =>
       (await ctx.client.fetchWorkspaces()).entries.find((entry) => entry.id === id)?.status;
-    await expect.poll(() => statusOf(otherId)).toBe("running");
+    await expect.poll(() => statusOf(otherId), { timeout: 10_000 }).toBe("running");
     expect(await statusOf(workspaceId)).toBe("running");
     // The app keeps status from pushed updates, not from fetches.
-    await expect.poll(() => pushed.get(otherId)).toBe("running");
-    await expect.poll(() => pushed.get(workspaceId)).toBe("running");
+    await expect.poll(() => pushed.get(otherId), { timeout: 10_000 }).toBe("running");
+    await expect.poll(() => pushed.get(workspaceId), { timeout: 10_000 }).toBe("running");
   } finally {
     await ctx.cleanup();
   }

@@ -10,6 +10,15 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { z } from "zod";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
+import {
+  getProviderSubagentDescriptor,
+  replaceProviderDescriptorBucket,
+  updateProviderDescriptor,
+  removeProviderDescriptor,
+  type ProviderDescriptors,
+  parentPrefix,
+  providerSubagentKey,
+} from "./provider-index";
 import { applyStreamEvent } from "@/types/stream";
 import {
   processTimelineResponse,
@@ -30,7 +39,7 @@ export interface ProviderSubagentTimelineState {
 }
 
 interface ProviderSubagentState {
-  descriptors: Map<string, ProviderSubagentDescriptorPayload>;
+  descriptors: ProviderDescriptors;
   timelines: Map<string, ProviderSubagentTimelineState>;
   hiddenFromTrack: Set<string>;
   pendingArchivedIds: Set<string>;
@@ -86,13 +95,7 @@ type HiddenProviderSubagentsPersistedState = z.infer<
   typeof HiddenProviderSubagentsPersistedStateSchema
 >;
 
-export function providerSubagentKey(
-  serverId: string,
-  parentAgentId: string,
-  subagentId: string,
-): string {
-  return `${serverId}\0${parentAgentId}\0${subagentId}`;
-}
+export { providerSubagentKey } from "./provider-index";
 
 export function providerSubagentLifecycleStatus(
   status: ProviderSubagentDescriptorPayload["status"],
@@ -156,10 +159,6 @@ export function refreshProviderSubagents(
     });
   clientRequests.set(requestKey, request);
   return request;
-}
-
-function parentPrefix(serverId: string, parentAgentId: string): string {
-  return `${serverId}\0${parentAgentId}\0`;
 }
 
 /**
@@ -292,9 +291,11 @@ function applyTimelineDescriptor(
       archiveFenceByParent: state.archiveFenceByParent,
     };
   }
-  const nextDescriptor = mergeTimelineDescriptor(state.descriptors.get(key), incoming);
-  const descriptors = new Map(state.descriptors);
-  descriptors.set(key, nextDescriptor);
+  const nextDescriptor = mergeTimelineDescriptor(
+    getProviderSubagentDescriptor(state.descriptors, key),
+    incoming,
+  );
+  const descriptors = updateProviderDescriptor(state.descriptors, key, nextDescriptor);
   let pendingArchivedIds = state.pendingArchivedIds;
   let archiveFenceByParent = state.archiveFenceByParent;
   if (nextDescriptor.archivedAt != null) {
@@ -305,6 +306,25 @@ function applyTimelineDescriptor(
     archiveFenceByParent = bumpArchiveFence(archiveFenceByParent, serverId, parentAgentId);
   }
   return { descriptors, pendingArchivedIds, archiveFenceByParent };
+}
+
+function retainListedTimelines(
+  timelines: Map<string, ProviderSubagentTimelineState>,
+  prefix: string,
+  bucket: ReadonlyMap<string, ProviderSubagentDescriptorPayload>,
+  previousBucket?: ReadonlyMap<string, ProviderSubagentDescriptorPayload>,
+): Map<string, ProviderSubagentTimelineState> {
+  const next = new Map(
+    [...timelines].filter(([key]) => !key.startsWith(prefix) || bucket.has(key)),
+  );
+  for (const [key, descriptor] of bucket) {
+    const current = next.get(key);
+    const previous = previousBucket?.get(key);
+    if (current && previous?.status !== descriptor.status) {
+      next.set(key, settleTimeline(current, descriptor));
+    }
+  }
+  return next;
 }
 
 export const useProviderSubagentStore = create<ProviderSubagentState>()(
@@ -329,7 +349,8 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
           const hiddenFromTrack = new Set(state.hiddenFromTrack);
           for (const subagentId of subagentIds) {
             const key = providerSubagentKey(serverId, parentAgentId, subagentId);
-            if (state.descriptors.get(key)?.status !== "running") hiddenFromTrack.add(key);
+            if (getProviderSubagentDescriptor(state.descriptors, key)?.status !== "running")
+              hiddenFromTrack.add(key);
           }
           return { hiddenFromTrack };
         });
@@ -340,7 +361,8 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
           let added = false;
           for (const subagentId of subagentIds) {
             const key = providerSubagentKey(serverId, parentAgentId, subagentId);
-            if (state.descriptors.get(key)?.status === "running") continue;
+            if (getProviderSubagentDescriptor(state.descriptors, key)?.status === "running")
+              continue;
             if (!pendingArchivedIds.has(key)) {
               pendingArchivedIds.add(key);
               added = true;
@@ -357,15 +379,15 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
       confirmArchived(serverId, parentAgentId, archived) {
         set((state) => {
           const pendingArchivedIds = new Set(state.pendingArchivedIds);
-          const descriptors = new Map(state.descriptors);
+          const prefix = parentPrefix(serverId, parentAgentId);
+          const bucket = new Map(state.descriptors.get(prefix));
           for (const { subagentId, archivedAt } of archived) {
             const key = providerSubagentKey(serverId, parentAgentId, subagentId);
             pendingArchivedIds.delete(key);
-            const existing = descriptors.get(key);
-            if (existing) {
-              descriptors.set(key, { ...existing, archivedAt });
-            }
+            const existing = bucket.get(key);
+            if (existing) bucket.set(key, { ...existing, archivedAt });
           }
+          const descriptors = replaceProviderDescriptorBucket(state.descriptors, prefix, bucket);
           const archiveFenceByParent = bumpArchiveFence(
             state.archiveFenceByParent,
             serverId,
@@ -395,26 +417,27 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
             options?.expectedArchiveFence !== undefined &&
             options.expectedArchiveFence !== currentFence;
           const pendingArchivedIds = new Set(state.pendingArchivedIds);
-          const descriptors = new Map(
-            [...state.descriptors].filter(
-              ([key, descriptor]) =>
-                !key.startsWith(prefix) ||
-                descriptor.archivedAt != null ||
-                pendingArchivedIds.has(key),
-            ),
-          );
+          const previousBucket = state.descriptors.get(prefix);
+          const bucket = new Map<string, ProviderSubagentDescriptorPayload>();
+          if (previousBucket) {
+            for (const [key, descriptor] of previousBucket) {
+              if (descriptor.archivedAt != null || pendingArchivedIds.has(key)) {
+                bucket.set(key, descriptor);
+              }
+            }
+          }
           const hiddenFromTrack = new Set(state.hiddenFromTrack);
           let archiveFenceByParent = state.archiveFenceByParent;
           for (const subagent of subagents) {
             const key = providerSubagentKey(serverId, parentAgentId, subagent.id);
-            const existing = state.descriptors.get(key);
+            const existing = previousBucket?.get(key);
             if (
               isStaleArchiveFence &&
               (existing?.archivedAt != null || pendingArchivedIds.has(key))
             ) {
               continue;
             }
-            descriptors.set(key, subagent);
+            bucket.set(key, subagent);
             if (subagent.archivedAt != null) {
               pendingArchivedIds.delete(key);
               archiveFenceByParent = bumpArchiveFence(
@@ -427,20 +450,8 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
               hiddenFromTrack.delete(key);
             }
           }
-          const retainedKeys = new Set(descriptors.keys());
-          const timelines = new Map(
-            [...state.timelines].filter(
-              ([key]) => !key.startsWith(prefix) || retainedKeys.has(key),
-            ),
-          );
-          for (const [key, descriptor] of descriptors) {
-            if (!key.startsWith(prefix)) continue;
-            const current = timelines.get(key);
-            const previous = state.descriptors.get(key);
-            if (current && previous?.status !== descriptor.status) {
-              timelines.set(key, settleTimeline(current, descriptor));
-            }
-          }
+          const descriptors = replaceProviderDescriptorBucket(state.descriptors, prefix, bucket);
+          const timelines = retainListedTimelines(state.timelines, prefix, bucket, previousBucket);
           return {
             descriptors,
             timelines,
@@ -463,12 +474,12 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
             ) ?? []) {
               changes.set(key, payload.subagent);
             }
-            const descriptors = new Map(state.descriptors);
             const hiddenFromTrack = new Set(state.hiddenFromTrack);
             const pendingArchivedIds = new Set(state.pendingArchivedIds);
             let archiveFenceByParent = state.archiveFenceByParent;
-            const previous = descriptors.get(key);
+            const previous = getProviderSubagentDescriptor(state.descriptors, key);
             const incoming = payload.subagent;
+            let nextDescriptor = incoming;
             if (incoming.archivedAt != null) {
               pendingArchivedIds.delete(key);
               archiveFenceByParent = bumpArchiveFence(
@@ -476,24 +487,21 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
                 serverId,
                 incoming.parentAgentId,
               );
-              descriptors.set(key, incoming);
             } else if (incoming.status === "running") {
               pendingArchivedIds.delete(key);
               hiddenFromTrack.delete(key);
-              descriptors.set(key, incoming);
             } else {
-              descriptors.set(
-                key,
+              nextDescriptor =
                 previous?.archivedAt != null
                   ? { ...incoming, archivedAt: previous.archivedAt }
-                  : incoming,
-              );
+                  : incoming;
             }
+            const descriptors = updateProviderDescriptor(state.descriptors, key, nextDescriptor);
             let timelines = state.timelines;
             const current = state.timelines.get(key);
             if (current && previous?.status !== incoming.status) {
               timelines = new Map(state.timelines);
-              timelines.set(key, settleTimeline(current, descriptors.get(key)));
+              timelines.set(key, settleTimeline(current, nextDescriptor));
             }
             return {
               descriptors,
@@ -510,8 +518,7 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
             ) ?? []) {
               changes.set(key, undefined);
             }
-            const descriptors = new Map(state.descriptors);
-            descriptors.delete(key);
+            const descriptors = removeProviderDescriptor(state.descriptors, key);
             const timelines = new Map(state.timelines);
             timelines.delete(key);
             const pendingArchivedIds = new Set(state.pendingArchivedIds);
@@ -554,7 +561,7 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
                   existing.needsRefresh ||
                   next.sideEffects.some((effect) => effect.type === "catch_up"),
               },
-              state.descriptors.get(key),
+              getProviderSubagentDescriptor(state.descriptors, key),
             ),
           );
           return { timelines };
@@ -628,7 +635,7 @@ export const useProviderSubagentStore = create<ProviderSubagentState>()(
                   result.sideEffects.some((effect) => effect.type === "catch_up") &&
                   (payload.hasNewer || current.lastSeq > (result.cursor?.endSeq ?? 0)),
               },
-              descriptors.get(key),
+              getProviderSubagentDescriptor(descriptors, key),
             ),
           );
           return {
