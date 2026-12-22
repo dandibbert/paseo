@@ -49,6 +49,7 @@ import {
 import type { AgentSession } from "../agent-sdk-types.js";
 import { BUILTIN_TOOL_METADATA, isToolAllowedInScope } from "./tool-metadata.js";
 import type { PaseoToolDefinition } from "./types.js";
+import { RENDER_UI_FORMATS } from "./render-ui/render-ui-formats.js";
 
 const SERVER_ID = "server-local";
 const CALLER_AGENT_ID = "11111111-1111-4111-8111-111111111111";
@@ -684,6 +685,7 @@ function createConformanceDeps(options?: {
 }
 
 const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
+  render_ui: RENDER_UI_FORMATS.metricComparison.example as Record<string, unknown>,
   speak: { text: "Hello world" },
   browser_list_hosts: {},
   browser_list_tabs: {},
@@ -771,8 +773,31 @@ const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
   unsubscribe_change_request: { url: "https://github.com/getpaseo/paseo/pull/1" },
 };
 
+/**
+ * Fork tools that register only with a broker or runtime these fixtures do not build, or that move
+ * real file bytes between hosts. tool-registry.test.ts still checks that each declares an
+ * outputSchema whenever it is registered.
+ */
+const FORK_TOOLS_WITHOUT_FIXTURES = new Set([
+  "cancel_background_command",
+  "cancel_scheduled_wakeup",
+  "copy_file",
+  "get_background_command",
+  "list_background_commands",
+  "list_scheduled_wakeups",
+  "read_background_command_output",
+  "request_secure_terminal_input",
+  "request_terminal_control",
+  "request_user_command",
+  "run_background_command",
+  "send_later",
+]);
+
 const EXPECTED_TOOL_NAMES = Object.entries(BUILTIN_TOOL_METADATA)
-  .filter(([, meta]) => isToolAllowedInScope(meta.scope, "agent"))
+  .filter(
+    ([name, meta]) =>
+      isToolAllowedInScope(meta.scope, "agent") && !FORK_TOOLS_WITHOUT_FIXTURES.has(name),
+  )
   .map(([name]) => name)
   .sort();
 

@@ -5,29 +5,39 @@ import {
   ManagedContinuationStore,
   type RunIdentity,
 } from "../../managed-continuations/index.js";
-import { buildStoredAgentPayload } from "../agent-projections.js";
+import { AgentProjector } from "../agent-projections.js";
 import { createObservationBuffer } from "./internal/observation-buffer.js";
 import { observeSubscriptionFrame } from "./internal/observation-stream.js";
 import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 
+const childProjector = new AgentProjector({
+  agentManager: {
+    effectiveOptionsFor: (_provider, own) => own ?? {},
+    resolveCapabilitiesFor: () => null,
+    getAgentBackgroundWorkSummary: () => ({ count: 0 }),
+    getAgentWaitingOn: () => 0,
+    getAgentLocalWaitingOn: () => 0,
+  },
+  providerSnapshotManager: {
+    listRegisteredProviderIds: () => ["codex"],
+    peek: () => ({ modes: [] }),
+  },
+});
+
 function makeChildSnapshot(overrides: Partial<AgentSnapshotPayload> = {}): AgentSnapshotPayload {
   return {
-    ...buildStoredAgentPayload(
-      {
-        id: "child-1",
-        provider: "codex",
-        cwd: "/tmp",
-        title: "Child",
-        createdAt: "2026-11-19T12:00:00.000Z",
-        updatedAt: "2026-11-19T12:00:00.000Z",
-        lastUserMessageAt: null,
-        lastStatus: "idle",
-        persistence: null,
-        labels: {},
-      },
-      ["codex"],
-      (_provider, own) => own ?? {},
-    ),
+    ...childProjector.projectStored({
+      id: "child-1",
+      provider: "codex",
+      cwd: "/tmp",
+      title: "Child",
+      createdAt: "2026-11-19T12:00:00.000Z",
+      updatedAt: "2026-11-19T12:00:00.000Z",
+      lastUserMessageAt: null,
+      lastStatus: "idle",
+      persistence: null,
+      labels: {},
+    }),
     ...overrides,
   };
 }

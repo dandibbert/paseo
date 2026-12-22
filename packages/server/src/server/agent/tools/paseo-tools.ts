@@ -1974,6 +1974,12 @@ function createToolCatalog(
           .optional()
           .describe(`Refuse larger files. Defaults to ${COPY_FILE_DEFAULT_MAX_BYTES} bytes.`),
       },
+      outputSchema: {
+        source: z.object({ serverId: z.string(), path: z.string() }),
+        destination: z.object({ serverId: z.string(), path: z.string() }),
+        size: z.number(),
+        modifiedAt: z.string(),
+      },
     },
     async ({ source, destination, overwrite, createParents, maxBytes }) => {
       const limit = maxBytes ?? COPY_FILE_DEFAULT_MAX_BYTES;

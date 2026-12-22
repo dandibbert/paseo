@@ -299,8 +299,25 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     );
 
     const typedBuiltins = [...catalog.tools.values()].filter((tool) => tool.group !== "plugin");
+    // Fork tools that register only when their broker or runtime is wired in.
+    const dependencyGatedForkTools = new Set([
+      "cancel_background_command",
+      "cancel_scheduled_wakeup",
+      "get_background_command",
+      "list_background_commands",
+      "list_scheduled_wakeups",
+      "read_background_command_output",
+      "request_secure_terminal_input",
+      "request_terminal_control",
+      "request_user_command",
+      "run_background_command",
+      "send_later",
+    ]);
     const expectedTypedBuiltinNames = Object.entries(BUILTIN_TOOL_METADATA)
-      .filter(([, meta]) => isToolAllowedInScope(meta.scope, "agent"))
+      .filter(
+        ([name, meta]) =>
+          isToolAllowedInScope(meta.scope, "agent") && !dependencyGatedForkTools.has(name),
+      )
       .map(([name]) => name)
       .sort();
     expect(typedBuiltins.map((tool) => tool.name).sort()).toEqual(expectedTypedBuiltinNames);
