@@ -13,7 +13,10 @@ import XCircle from "lucide-react-native/icons/circle-x";
 import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import type { TerminalControlPrompt } from "@getpaseo/protocol/messages";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
-import { TerminalPane } from "@/components/terminal-pane";
+import {
+  EmbeddedTerminalPane,
+  type EmbeddedTerminalPaneProps,
+} from "@/components/embedded-terminal-pane";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -133,7 +136,7 @@ function TerminalControlPendingBody({
   const { t } = useTranslation();
   const shareAccessibilityState = useMemo(() => ({ checked: shareScreen }), [shareScreen]);
   const hasLiveTerminal = Boolean(serverId && effectiveTerminalId && effectiveCwd);
-  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+  const handleOpenPath = useCallback<EmbeddedTerminalPaneProps["onOpenPath"]>(
     (target, disposition) => {
       onOpenWorkspaceFile({
         location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
@@ -147,7 +150,7 @@ function TerminalControlPendingBody({
     <>
       {!isCompact && hasLiveTerminal && serverId && effectiveTerminalId ? (
         <View style={styles.desktopTerminalBox} testID="terminal-control-inline-terminal">
-          <TerminalPane
+          <EmbeddedTerminalPane
             serverId={serverId}
             cwd={effectiveCwd}
             terminalId={effectiveTerminalId}
@@ -266,7 +269,7 @@ function TerminalControlMobileModal({
   onOpenWorkspaceFile,
 }: TerminalControlMobileModalProps) {
   const { t } = useTranslation();
-  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+  const handleOpenPath = useCallback<EmbeddedTerminalPaneProps["onOpenPath"]>(
     (target, disposition) => {
       onOpenWorkspaceFile({
         location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
@@ -314,7 +317,7 @@ function TerminalControlMobileModal({
           </View>
         </View>
         <View style={styles.modalTerminalContainer}>
-          <TerminalPane
+          <EmbeddedTerminalPane
             serverId={serverId}
             cwd={cwd}
             terminalId={terminalId}

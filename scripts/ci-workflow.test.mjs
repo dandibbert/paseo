@@ -204,6 +204,10 @@ test("routine pushes and pull requests only schedule CI and headless packaging",
       // Fork-only replacement for the disabled upstream ci.yml.
       assert.match(trigger, /push:\s*\n\s+branches: \[main\]/);
       assert.match(trigger, /^  pull_request:$/m);
+    } else if (file === "ghostty-vt.yml") {
+      // Upstream's terminal build runs only for pull requests that touch its sources.
+      assert.doesNotMatch(trigger, /^  push:/m, file);
+      assert.match(trigger, /^  pull_request:\s*\n\s+paths:/m, file);
     } else {
       assert.doesNotMatch(trigger, /^\s+branches:/m, file);
       assert.doesNotMatch(trigger, /^  (pull_request|release):/m, file);

@@ -20,7 +20,10 @@ import {
   formatShellComposerPrefill,
   useMarkdownShellPrefill,
 } from "@/components/markdown/shell-code-action";
-import { TerminalPane } from "@/components/terminal-pane";
+import {
+  EmbeddedTerminalPane,
+  type EmbeddedTerminalPaneProps,
+} from "@/components/embedded-terminal-pane";
 import {
   UserShellFullscreenModal,
   UserShellQuickInputBar,
@@ -417,7 +420,7 @@ function RunningTerminalArea({
   onOpenWorkspaceFile,
 }: RunningTerminalAreaProps) {
   const { t } = useTranslation();
-  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+  const handleOpenPath = useCallback<EmbeddedTerminalPaneProps["onOpenPath"]>(
     (target, disposition) => {
       onOpenWorkspaceFile({
         location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
@@ -441,7 +444,7 @@ function RunningTerminalArea({
   }
   return (
     <View style={styles.liveTerminalBox} testID="user-command-live-terminal">
-      <TerminalPane
+      <EmbeddedTerminalPane
         serverId={serverId}
         cwd={effectiveCwd}
         terminalId={terminalId}

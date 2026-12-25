@@ -249,10 +249,16 @@ vi.mock("@/constants/platform", () => ({
   isWeb: false,
 }));
 
-vi.mock("@/components/terminal-pane", async () => {
+vi.mock("@/components/embedded-terminal-pane", async () => {
   const ReactModule = await import("react");
   return {
-    TerminalPane: ({ terminalId, presentation }: { terminalId: string; presentation?: string }) => {
+    EmbeddedTerminalPane: ({
+      terminalId,
+      presentation,
+    }: {
+      terminalId: string;
+      presentation?: string;
+    }) => {
       mockTerminalPanes.push({ terminalId, presentation });
       return ReactModule.createElement("div", {
         "data-testid": `mock-terminal-pane-${presentation ?? "default"}`,

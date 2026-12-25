@@ -174,6 +174,9 @@ import {
 import { buildHostWorkspaceOpenRoute, buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { NotificationOpenRouter } from "@/notification-open/react";
 import { ensureOsNotificationPermission } from "@/utils/os-notifications";
+import { installEmbeddedTerminalPane } from "@/components/embedded-terminal-pane-provider";
+
+installEmbeddedTerminalPane();
 
 polyfillCrypto();
 

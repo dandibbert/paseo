@@ -17,7 +17,10 @@ import { FormTextInput } from "@/components/ui/form-field";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
-import { TerminalPane } from "@/components/terminal-pane";
+import {
+  EmbeddedTerminalPane,
+  type EmbeddedTerminalPaneProps,
+} from "@/components/embedded-terminal-pane";
 import { isWeb } from "@/constants/platform";
 import { usePaneContextOptional, usePaneFocusOptional } from "@/panels/pane-context";
 import { useSessionStore } from "@/stores/session-store";
@@ -273,7 +276,7 @@ export function UserShellFullscreenModal({
 }: UserShellFullscreenModalProps) {
   const { t } = useTranslation();
   const canRenderLiveTerminal = Boolean(isRunning && terminalId && serverId && effectiveCwd);
-  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+  const handleOpenPath = useCallback<EmbeddedTerminalPaneProps["onOpenPath"]>(
     (target, disposition) => {
       onOpenWorkspaceFile({
         location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
@@ -326,7 +329,7 @@ export function UserShellFullscreenModal({
 
         {canRenderLiveTerminal && serverId && terminalId ? (
           <View style={styles.modalTerminalContainer} testID="user-shell-fullscreen-terminal">
-            <TerminalPane
+            <EmbeddedTerminalPane
               serverId={serverId}
               cwd={effectiveCwd}
               terminalId={terminalId}
@@ -408,7 +411,7 @@ function UserShellCardOutput({
 >) {
   const { t } = useTranslation();
   const canRenderLiveTerminal = Boolean(isRunning && terminalId && serverId && effectiveCwd);
-  const handleOpenPath = useCallback<Parameters<typeof TerminalPane>[0]["onOpenPath"]>(
+  const handleOpenPath = useCallback<EmbeddedTerminalPaneProps["onOpenPath"]>(
     (target, disposition) => {
       onOpenWorkspaceFile({
         location: { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd },
@@ -434,7 +437,7 @@ function UserShellCardOutput({
 
     return (
       <View style={styles.liveTerminalBox} testID="user-shell-live-terminal">
-        <TerminalPane
+        <EmbeddedTerminalPane
           serverId={serverId}
           cwd={effectiveCwd}
           terminalId={terminalId}

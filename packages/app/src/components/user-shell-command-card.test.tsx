@@ -139,7 +139,7 @@ vi.mock("@/stores/session-store", () => ({
     }),
 }));
 
-vi.mock("@/components/terminal-pane", async () => {
+vi.mock("@/components/embedded-terminal-pane", async () => {
   const ReactModule = await import("react");
   const TerminalPane = (props: { presentation?: string; terminalId: string }) => {
     mockTerminalPanes.push({ presentation: props.presentation, terminalId: props.terminalId });
@@ -148,7 +148,7 @@ vi.mock("@/components/terminal-pane", async () => {
       "data-terminal-id": props.terminalId,
     });
   };
-  return { TerminalPane };
+  return { EmbeddedTerminalPane: TerminalPane };
 });
 
 vi.mock("@/components/ui/button", async () => {
