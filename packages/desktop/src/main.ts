@@ -31,7 +31,6 @@ import {
   webContents,
 } from "electron";
 import { registerDaemonManager, startDesktopRemoteUpdateHost } from "./daemon/daemon-manager.js";
-import { createRemoteUpdateClient } from "./daemon/remote-update-client.js";
 import { createDesktopAttachmentManager } from "./features/attachments.js";
 import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
 import { closeAllTransportSessions, registerTransportWindow } from "./daemon/local-transport.js";
@@ -1218,7 +1217,10 @@ async function bootstrap(): Promise<void> {
   });
   ensureNotificationCenterRegistration();
   registerDaemonManager({ attachments: desktopAttachments });
-  const stopRemoteUpdateHost = startDesktopRemoteUpdateHost(createRemoteUpdateClient);
+  // The daemon client and its wire schemas load only once a desktop-managed daemon is found.
+  const stopRemoteUpdateHost = startDesktopRemoteUpdateHost(async (input) =>
+    (await import("./daemon/remote-update-client.js")).createRemoteUpdateClient(input),
+  );
   registerNotchPanel({
     openAgent: (target) => desktopWindowOwner.openOrFocusNavigation({ kind: "agent", ...target }),
   });

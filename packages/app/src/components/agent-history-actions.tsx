@@ -1,3 +1,4 @@
+import { useIsCompactFormFactor } from "@/constants/layout";
 import {
   useCallback,
   useReducer,
@@ -212,12 +213,14 @@ export function AgentHistoryActions({
     ],
     [style],
   );
+  const isCompact = useIsCompactFormFactor();
   const menuTriggerStyle = useCallback(
     ({ pressed, hovered, open }: MenuTriggerState) => [
       styles.menuTrigger,
+      isCompact && styles.menuTriggerCompact,
       (pressed || hovered || open) && styles.menuTriggerActive,
     ],
-    [],
+    [isCompact],
   );
 
   const menuItems = (
@@ -484,12 +487,14 @@ const styles = StyleSheet.create((theme) => ({
   rowTrigger: { flex: 1, minWidth: 0 },
   menuTrigger: {
     flexShrink: 0,
-    width: { xs: 44, md: 32 },
-    minHeight: { xs: 44, md: 32 },
+    width: 32,
+    minHeight: 32,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: theme.borderRadius.md,
   },
+  // Touch-sized target on compact screens.
+  menuTriggerCompact: { width: 44, minHeight: 44 },
   menuTriggerActive: { backgroundColor: theme.colors.interactionHighlight },
   feedback: {
     flexDirection: "row",

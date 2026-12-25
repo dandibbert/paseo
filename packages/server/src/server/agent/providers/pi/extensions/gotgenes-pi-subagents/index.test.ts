@@ -475,7 +475,8 @@ describe("@gotgenes/pi-subagents adapter", () => {
             : []),
         ] as never,
         [],
-        {},
+        // Pi still running the resume when history was read keeps its call open.
+        resumed ? { isAgentRunning: () => true } : {},
         undefined,
         undefined,
         [

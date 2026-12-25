@@ -304,10 +304,9 @@ it("uploads a question attachment and includes its host reference with the answe
   card.type("Please use this reference.");
   await act(async () => card.view.getByRole("button", { name: "Upload file" }).click());
   card.submit();
-  expect(card.submittedAnswers()).toEqual({
-    Provider:
-      'Please use this reference.\nAttachment notes.txt: "/daemon/uploads/uploaded/notes.txt"',
-  });
+  const answer =
+    'Please use this reference.\nAttachment notes.txt: "/daemon/uploads/uploaded/notes.txt"';
+  expect(card.submittedAnswers()).toEqual({ Provider: answer, "Which provider?": answer });
   expect(card.onRespond.mock.calls[0]?.[0]).toMatchObject({
     updatedInput: { questionUploads: [{ id: upload.id, path: upload.path }] },
   });

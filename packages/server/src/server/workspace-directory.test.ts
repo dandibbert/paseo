@@ -313,7 +313,7 @@ class WorkspaceStatus {
       type: "fetch_workspaces_request",
       requestId: "workspace-descriptor",
     });
-    const entry = entries.entries[0];
+    const entry = entries.entries.find(({ id }) => id === this.workspace.workspaceId);
     if (!entry) {
       throw new Error("No workspace descriptor found");
     }

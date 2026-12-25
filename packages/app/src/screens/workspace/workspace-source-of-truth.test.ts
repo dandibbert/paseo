@@ -134,6 +134,7 @@ describe("workspace source of truth consumption", () => {
       subtitle: null,
       isSubtitleDistinct: false,
       isGitCheckout: true,
+      isPersonal: false,
       currentBranchName: "main",
     });
   });

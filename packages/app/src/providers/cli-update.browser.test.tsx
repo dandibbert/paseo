@@ -1,3 +1,4 @@
+import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -46,11 +47,15 @@ beforeEach(async () => {
   queries = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  const scopes = createActionScopeStore();
+  const actions = createActionRegistry({ scopes });
   act(() =>
     root.render(
-      <QueryClientProvider client={queries}>
-        <ProviderCliUpdate provider="codex" serverId="host" />
-      </QueryClientProvider>,
+      <ActionRegistryProvider actions={actions} scopes={scopes}>
+        <QueryClientProvider client={queries}>
+          <ProviderCliUpdate provider="codex" serverId="host" />
+        </QueryClientProvider>
+      </ActionRegistryProvider>,
     ),
   );
 });

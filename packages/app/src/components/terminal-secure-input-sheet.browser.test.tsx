@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
+import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
 import { TerminalSecureInputSheet } from "./terminal-secure-input-sheet";
 
 const roots: Root[] = [];
@@ -17,7 +18,15 @@ function mountSheet(onSubmit: (secret: string, newline: boolean) => Promise<void
   document.body.appendChild(container);
   const root = createRoot(container);
   roots.push(root);
-  act(() => root.render(<TerminalSecureInputSheet supported onClose={noop} onSubmit={onSubmit} />));
+  const scopes = createActionScopeStore();
+  const actions = createActionRegistry({ scopes });
+  act(() =>
+    root.render(
+      <ActionRegistryProvider actions={actions} scopes={scopes}>
+        <TerminalSecureInputSheet supported onClose={noop} onSubmit={onSubmit} />
+      </ActionRegistryProvider>,
+    ),
+  );
 }
 
 function field(): HTMLInputElement {

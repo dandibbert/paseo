@@ -111,7 +111,7 @@ export interface RemoteUpdateHostClient {
 export interface RemoteUpdateHostDeps extends Omit<DesktopHostUpdateDeps, "report"> {
   /** The desktop-managed daemon this app should serve, or null when there is none. */
   readTarget(): Promise<{ listen: string; key: string } | null>;
-  createClient(listen: string): RemoteUpdateHostClient;
+  createClient(listen: string): RemoteUpdateHostClient | Promise<RemoteUpdateHostClient>;
   appVersion: string;
   log: { info(message: string): void; warn(message: string, error?: unknown): void };
   intervalMs?: number;
@@ -135,7 +135,7 @@ export function startRemoteUpdateHost(deps: RemoteUpdateHostDeps): () => void {
   }
 
   async function attach(target: { listen: string; key: string }): Promise<void> {
-    const client = deps.createClient(target.listen);
+    const client = await deps.createClient(target.listen);
     await client.connect();
     if (client.getLastServerInfoMessage()?.features?.installUpdate !== true) {
       await client.close().catch(() => undefined);

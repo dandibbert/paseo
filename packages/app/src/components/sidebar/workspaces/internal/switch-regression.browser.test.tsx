@@ -209,6 +209,8 @@ function seedHosts(
     });
     useSidebarViewStore.setState({
       groupMode: options.groupMode,
+      // Created order is fixed by the fixtures; the default Activity sort depends on host times.
+      workspaceSort: "created",
       hostFilters: seededServerIds,
       projectFilters: [],
     });

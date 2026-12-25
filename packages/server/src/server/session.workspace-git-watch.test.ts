@@ -440,6 +440,7 @@ function createRunningLiveAgent(workspaceId: string, cwd: string, id = `agent-${
       cwd,
       workspaceId,
       lifecycle: "running",
+      createdAt: new Date("2026-03-01T00:00:00.000Z"),
     },
   ] as const;
 }

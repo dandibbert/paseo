@@ -1,3 +1,4 @@
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useCallback, useMemo, type ReactElement } from "react";
 import { FlatList, Text, View } from "react-native";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -85,6 +86,7 @@ export function HistoryTextResults({
   query: string;
 }): ReactElement {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const handleOpen = useCallback(
     (result: HistoryTextResult) => {
       requestChatJump({
@@ -147,7 +149,7 @@ export function HistoryTextResults({
       ListHeaderComponent={header}
       ListEmptyComponent={empty}
       ListFooterComponent={footer}
-      contentContainerStyle={styles.list}
+      contentContainerStyle={isCompact ? [styles.list, styles.listCompact] : styles.list}
       testID="history-text-results"
     />
   );
@@ -155,10 +157,11 @@ export function HistoryTextResults({
 
 const styles = StyleSheet.create((theme) => ({
   list: {
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
+    paddingHorizontal: theme.spacing[6],
     paddingVertical: theme.spacing[3],
     gap: theme.spacing[2],
   },
+  listCompact: { paddingHorizontal: theme.spacing[3] },
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
   notes: { gap: theme.spacing[1], paddingBottom: theme.spacing[2] },
   note: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },

@@ -594,7 +594,7 @@ export function startDesktopRemoteUpdateHost(
     home: string;
     listen: string;
     appVersion: string;
-  }) => RemoteUpdateHostClient,
+  }) => RemoteUpdateHostClient | Promise<RemoteUpdateHostClient>,
 ): () => void {
   const home = getPaseoHome();
   return startRemoteUpdateHost({

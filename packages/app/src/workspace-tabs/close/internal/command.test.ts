@@ -650,6 +650,7 @@ describe("closing an agent tab", () => {
     seedAgent("parent", { workspaceId: "workspace-parent" });
     seedAgent("cross-child", {
       status: "running",
+      turn: OPEN_TURN,
       parentAgentId: "parent",
       workspaceId: WORKSPACE_ID,
     });
