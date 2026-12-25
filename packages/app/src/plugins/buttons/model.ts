@@ -25,7 +25,11 @@ export interface RegisteredPluginButton {
   context: PluginButtonContext;
   button: ResolvedPluginButton;
   pending: boolean;
-  open: boolean;
+  /**
+   * The rendered control whose surface is open. One entry can render in more than one place (a
+   * retained workspace keeps its composer mounted while hidden), and only the pressed one opens.
+   */
+  openIn: string | null;
 }
 
 function resolveAction(
@@ -111,7 +115,7 @@ export class PluginButtonStore {
         context,
         button: initialButton,
         pending: false,
-        open: false,
+        openIn: null,
       },
     ]);
     const unsubscribe = installation.i18n.subscribe(() => {
@@ -134,7 +138,7 @@ export class PluginButtonStore {
           entry.button.behavior.Content === button.behavior.Content;
         const close =
           !button.visible || button.disabled || (patch.behavior !== undefined && !keepsOpenPopover);
-        this.replace(key, { button, open: close ? false : entry.open });
+        this.replace(key, { button, openIn: close ? null : entry.openIn });
       },
       remove: () => {
         unsubscribe();
@@ -144,20 +148,23 @@ export class PluginButtonStore {
     };
   }
 
-  setOpen(key: number, open: boolean): void {
+  /** Opens or closes the surface of one rendered control, identified by `control`. */
+  setOpen(key: number, control: string, open: boolean): void {
     const entry = this.entries.find((candidate) => candidate.key === key);
     if (!entry) return;
-    if (open && (!entry.button.visible || entry.button.disabled || entry.pending)) return;
     if (open) {
+      if (!entry.button.visible || entry.button.disabled || entry.pending) return;
+      // Opening one surface closes any other plugin surface that is open.
       this.publish(
         this.entries.map((candidate) => {
-          if (candidate.key === key) return { ...candidate, open: true };
-          return candidate.open ? { ...candidate, open: false } : candidate;
+          if (candidate.key === key) return { ...candidate, openIn: control };
+          return candidate.openIn !== null ? { ...candidate, openIn: null } : candidate;
         }),
       );
       return;
     }
-    this.replace(key, { open });
+    // Another copy closing (or unmounting) must not close the surface the user opened.
+    if (entry.openIn === control) this.replace(key, { openIn: null });
   }
 
   async run(key: number, path: readonly string[] = []): Promise<void> {
@@ -175,7 +182,7 @@ export class PluginButtonStore {
 
   private replace(
     key: number,
-    patch: Partial<Pick<RegisteredPluginButton, "button" | "open" | "pending">>,
+    patch: Partial<Pick<RegisteredPluginButton, "button" | "openIn" | "pending">>,
   ): void {
     if (!this.entries.some((entry) => entry.key === key)) return;
     this.publish(this.entries.map((entry) => (entry.key === key ? { ...entry, ...patch } : entry)));

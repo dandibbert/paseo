@@ -1012,6 +1012,8 @@ export class MockLoadTestAgentSession implements AgentSession {
         this.scheduleFailedTurn(turn);
       } else if (genuiTypes) {
         this.scheduleGenuiTurn(turn, genuiTypes);
+      } else if (this.isSpeakPrompt(prompt)) {
+        this.scheduleSpeakTurn(turn);
       } else if (promptToText(prompt) === "Stream separate Thinking paragraphs.") {
         this.emitTurnStarted(turn);
         this.emitTimeline(turn.turnId, { type: "reasoning", text: "Diagnostic first paragraph." });
@@ -1388,6 +1390,24 @@ export class MockLoadTestAgentSession implements AgentSession {
       turn.timer.unref?.();
     }, 0);
     turn.timer.unref?.();
+  }
+
+  private isSpeakPrompt(prompt: AgentPromptInput): boolean {
+    return this.assistantResponse !== null && promptToText(prompt) === "Speak a short reply.";
+  }
+
+  private scheduleSpeakTurn(turn: ActiveTurn): void {
+    this.emitTurnStarted(turn);
+    this.emitTimeline(
+      turn.turnId,
+      createToolCall({
+        callId: `${turn.turnId}:speak`,
+        name: "speak",
+        status: "completed",
+        detail: { type: "unknown", input: this.assistantResponse, output: null },
+      }),
+    );
+    this.emitSettledAssistantTurn(turn, "Done.");
   }
 
   private scheduleGenuiTurn(turn: ActiveTurn, types: readonly RenderUiType[]): void {

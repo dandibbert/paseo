@@ -7,7 +7,7 @@ import {
 } from "../../managed-continuations/index.js";
 import { AgentProjector } from "../agent-projections.js";
 import { createObservationBuffer } from "./internal/observation-buffer.js";
-import { observeSubscriptionFrame } from "./internal/observation-stream.js";
+import { guardContinuations, observeFrame } from "./internal/observation-stream.js";
 import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 
 const childProjector = new AgentProjector({
@@ -61,18 +61,19 @@ describe("Agent Subscriptions PR A2 — ContinuationLease Guard & Checkpoint Edg
       store,
       daemonInstanceId: "daemon-a2-fin",
       onCheckpoint: (cp) => {
-        observeSubscriptionFrame({
-          buffer,
-          snapshot: makeChildSnapshot({
-            status: "idle",
-            pendingContinuationsCount: cp.summary.pendingContinuationsCount,
-            continuationState: cp.summary.continuationState,
-            continuationBlockedError: cp.summary.continuationBlockedError,
-            continuationRevision: cp.summary.continuationRevision,
-          }),
-          lastMessage: "done",
-          continuationTracker: tracker,
+        const snapshot = makeChildSnapshot({
+          status: "idle",
+          pendingContinuationsCount: cp.summary.pendingContinuationsCount,
+          continuationState: cp.summary.continuationState,
+          continuationBlockedError: cp.summary.continuationBlockedError,
+          continuationRevision: cp.summary.continuationRevision,
         });
+        observeFrame(
+          buffer,
+          undefined,
+          { kind: "state", agent: { snapshot, active: false } },
+          tracker,
+        );
       },
     });
 
@@ -90,49 +91,59 @@ describe("Agent Subscriptions PR A2 — ContinuationLease Guard & Checkpoint Edg
     const activeSummary = await ledger.getAgentSummary("child-1");
     expect(activeSummary.pendingContinuationsCount).toBe(1);
 
-    observeSubscriptionFrame({
-      buffer,
-      snapshot: makeChildSnapshot({
-        status: "idle",
-        pendingContinuationsCount: activeSummary.pendingContinuationsCount,
-        continuationState: activeSummary.continuationState,
-        continuationBlockedError: activeSummary.continuationBlockedError,
-        continuationRevision: activeSummary.continuationRevision,
-      }),
-      event: { type: "turn_completed", provider: "codex", turnId: "t1" },
-      lastMessage: "scheduled follow-up",
-      continuationTracker: tracker,
+    const scheduledSnapshot = makeChildSnapshot({
+      status: "idle",
+      pendingContinuationsCount: activeSummary.pendingContinuationsCount,
+      continuationState: activeSummary.continuationState,
+      continuationBlockedError: activeSummary.continuationBlockedError,
+      continuationRevision: activeSummary.continuationRevision,
     });
-
-    observeSubscriptionFrame({
+    observeFrame(
       buffer,
-      snapshot: makeChildSnapshot({
-        status: "idle",
-        pendingContinuationsCount: 1,
-        continuationState: "waiting",
-        continuationRevision: activeSummary.continuationRevision,
-      }),
-      event: {
-        type: "permission_requested",
-        provider: "codex",
-        request: {
-          id: "perm-1",
-          provider: "codex",
-          name: "shell",
-          kind: "tool",
-          title: "Allow tool",
-        },
+      undefined,
+      {
+        kind: "turn_ended",
+        agent: { snapshot: scheduledSnapshot, active: false },
+        event: { type: "turn_completed", provider: "codex", turnId: "t1" },
       },
-      lastMessage: null,
-      continuationTracker: tracker,
+      tracker,
+    );
+
+    const request = {
+      id: "perm-1",
+      provider: "codex",
+      name: "shell",
+      kind: "tool" as const,
+      title: "Allow tool",
+    };
+    const waitingSnapshot = makeChildSnapshot({
+      status: "idle",
+      pendingContinuationsCount: 1,
+      continuationState: "waiting",
+      continuationRevision: activeSummary.continuationRevision,
     });
+    observeFrame(
+      buffer,
+      undefined,
+      {
+        kind: "permission_requested",
+        agent: { snapshot: waitingSnapshot, active: true },
+        request,
+      },
+      tracker,
+    );
     const permEvent = await buffer.next();
     expect(permEvent.kind).toBe("permission");
 
     const cancelRes = await ledger.cancelOneShot("wake_1");
     expect(cancelRes).toEqual({ canceled: true, wakeId: "wake_1" });
 
-    const finalEvent = await buffer.next();
+    // Checkpoints while the continuation is pending arrive as plain state changes.
+    let finalEvent = await buffer.next();
+    while (finalEvent.kind === "state_change") {
+      expect(finalEvent.snapshot.pendingContinuationsCount).toBe(1);
+      finalEvent = await buffer.next();
+    }
     expect(finalEvent.kind).toBe("outcome");
     if (finalEvent.kind !== "outcome") throw new Error("expected outcome");
     expect(finalEvent.status).toBe("idle");
@@ -144,33 +155,33 @@ describe("Agent Subscriptions PR A2 — ContinuationLease Guard & Checkpoint Edg
     const controller = new AbortController();
     const buffer = createObservationBuffer(controller.signal);
 
-    buffer.pushInitial({
-      kind: "outcome",
+    const tracker = { lastRevision: -1 };
+    const waiting = makeChildSnapshot({
       status: "idle",
-      final: makeChildSnapshot({
-        status: "idle",
-        pendingContinuationsCount: 1,
-        continuationState: "waiting",
-        continuationRevision: 1,
-      }),
-      lastMessage: "waiting",
-      error: null,
-      fromInitial: true,
+      pendingContinuationsCount: 1,
+      continuationState: "waiting",
+      continuationRevision: 1,
     });
+    const initial = guardContinuations(
+      { kind: "outcome", status: "idle", final: waiting, error: null, fromInitial: true },
+      waiting,
+      tracker,
+    );
+    expect(initial).toBeNull();
 
-    const tracker = { lastRevision: 1 };
-    observeSubscriptionFrame({
-      buffer,
-      snapshot: makeChildSnapshot({
-        status: "idle",
-        pendingContinuationsCount: 0,
-        continuationState: "needs_attention",
-        continuationBlockedError: "wake_turn_aborted_by_daemon_restart",
-        continuationRevision: 2,
-      }),
-      lastMessage: null,
-      continuationTracker: tracker,
+    const blocked = makeChildSnapshot({
+      status: "idle",
+      pendingContinuationsCount: 0,
+      continuationState: "needs_attention",
+      continuationBlockedError: "wake_turn_aborted_by_daemon_restart",
+      continuationRevision: 2,
     });
+    observeFrame(
+      buffer,
+      undefined,
+      { kind: "state", agent: { snapshot: blocked, active: false } },
+      tracker,
+    );
 
     const errEvent = await buffer.next();
     expect(errEvent.kind).toBe("outcome");

@@ -1038,6 +1038,13 @@ class AcpRuntime {
     return error;
   }
 
+  /** A rejected prompt keeps its JSON-RPC code so providers can map it to a remedy. */
+  private promptError(error: unknown): ProviderError {
+    const { code } = toProviderError(error);
+    const message = describeError(this.diagnosticError(error));
+    return code === undefined ? { message } : { message, code };
+  }
+
   isUsable(): boolean {
     if (this.closing || this.processFailed) return false;
     if (this.child && (this.child.exitCode !== null || this.child.signalCode !== null))
@@ -3461,7 +3468,7 @@ class AcpRuntime {
       outcome = await this.runObservedPrompt(active, content, markDispatched);
     } catch (error) {
       await this.drainNotifications();
-      outcome = { error: { message: describeError(this.diagnosticError(error)) } };
+      outcome = { error: this.promptError(error) };
     } finally {
       markDispatched();
       active.wirePromptsInFlight -= 1;
@@ -3558,7 +3565,7 @@ class AcpRuntime {
       await this.drainNotifications();
       return await this.readPromptOutcome(active, response, observation);
     } catch (error) {
-      return { error: { message: describeError(this.diagnosticError(error)) } };
+      return { error: this.promptError(error) };
     } finally {
       active.wirePromptsInFlight -= 1;
     }

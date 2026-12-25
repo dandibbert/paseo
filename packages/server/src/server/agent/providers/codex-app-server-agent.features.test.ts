@@ -6,7 +6,7 @@ import { describe, expect, test, vi } from "vitest";
 
 import { AgentManager } from "../agent-manager.js";
 import { toAgentPayload } from "../agent-projections.js";
-import { AgentStorage } from "../agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../../test-utils/agent-storage.js";
 import { featuresFromControls } from "@getpaseo/protocol/option-controls";
 import { convertLegacyOptions } from "../option-controls.js";
 import type {
@@ -1057,7 +1057,7 @@ describe("Codex app-server provider controls", () => {
       const agentId = await create({ fast_mode: false });
       expect(shownSpeed(agentId)).toMatchObject({ own: { service_tier: "default" } });
 
-      await manager.setAgentOptions(agentId, { fast_mode: true });
+      await manager.applyAgentConfig(agentId, { options: { fast_mode: true } });
 
       expect(shownSpeed(agentId)).toMatchObject({ own: { service_tier: "priority" }, ...FAST });
       await runTurn(agentId, "priority");
@@ -1068,11 +1068,11 @@ describe("Codex app-server provider controls", () => {
       const agentId = await create();
       expect(shownSpeed(agentId).selected).toBe("default");
 
-      await manager.setAgentOptions(agentId, { fast_mode: true });
+      await manager.applyAgentConfig(agentId, { options: { fast_mode: true } });
       expect(shownSpeed(agentId)).toMatchObject({ own: { service_tier: "priority" }, ...FAST });
       await runTurn(agentId, "priority");
 
-      await manager.setAgentOptions(agentId, { service_tier: "default" });
+      await manager.applyAgentConfig(agentId, { options: { service_tier: "default" } });
       expect(shownSpeed(agentId)).toMatchObject({
         own: { service_tier: "default" },
         selected: "default",
@@ -1080,7 +1080,7 @@ describe("Codex app-server provider controls", () => {
       });
       await runTurn(agentId, "default");
 
-      await manager.setAgentOptions(agentId, { service_tier: "priority" });
+      await manager.applyAgentConfig(agentId, { options: { service_tier: "priority" } });
       expect(shownSpeed(agentId)).toMatchObject({ selected: "priority" });
       await runTurn(agentId, "priority");
     });
@@ -1089,7 +1089,9 @@ describe("Codex app-server provider controls", () => {
       const { manager, create, shownSpeed, runTurn } = createLegacyFastHarness();
       const agentId = await create({ service_tier: "priority" });
 
-      await manager.setAgentOptions(agentId, { service_tier: "default", fast_mode: true });
+      await manager.applyAgentConfig(agentId, {
+        options: { service_tier: "default", fast_mode: true },
+      });
 
       expect(shownSpeed(agentId)).toMatchObject({ own: { service_tier: "default" } });
       await runTurn(agentId, "default");
@@ -1132,16 +1134,16 @@ describe("Codex app-server provider controls", () => {
       const { manager, create } = createLegacyFastHarness();
       const agentId = await create({});
 
-      await expect(manager.setAgentOptions(agentId, { fast_mode: value })).rejects.toThrow(
-        /fast_mode must be true, false or null/,
-      );
+      await expect(
+        manager.applyAgentConfig(agentId, { options: { fast_mode: value } }),
+      ).rejects.toThrow(/fast_mode must be true, false or null/);
     });
 
     test("an older client turning fast_mode off selects Normal", async () => {
       const { manager, create, shownSpeed, runTurn } = createLegacyFastHarness();
       const agentId = await create({ service_tier: "priority" });
 
-      await manager.setAgentOptions(agentId, { fast_mode: false });
+      await manager.applyAgentConfig(agentId, { options: { fast_mode: false } });
 
       expect(shownSpeed(agentId)).toMatchObject({ own: { service_tier: "default" } });
       await runTurn(agentId, "default");
@@ -1152,7 +1154,7 @@ describe("Codex app-server provider controls", () => {
       const agentId = await create({ service_tier: "priority" });
       expect(shownSpeed(agentId)).toMatchObject(FAST);
 
-      await manager.setAgentOptions(agentId, { service_tier: null });
+      await manager.applyAgentConfig(agentId, { options: { service_tier: null } });
 
       expect(shownSpeed(agentId)).toMatchObject({ own: undefined, selected: "default" });
     });

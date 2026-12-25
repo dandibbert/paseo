@@ -297,7 +297,10 @@ it("uploads a question attachment and includes its host reference with the answe
   const uploadFile = vi
     .fn()
     .mockResolvedValue({ requestId: "upload-1", file: upload, error: null });
-  const card = mountCard({ ...singleSelectQuestion, allowAttachments: true }, [], { uploadFile });
+  const card = mountCard({ ...singleSelectQuestion, allowAttachments: true }, [], {
+    isRelayed: false,
+    uploadFile,
+  });
   card.type("Please use this reference.");
   await act(async () => card.view.getByRole("button", { name: "Upload file" }).click());
   card.submit();

@@ -60,12 +60,13 @@ import {
   type PluginExecutionDecision,
 } from "@/plugins/execution-approval";
 import { pluginDisplayName } from "@/plugins/plugin-list";
-import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import type { Theme } from "@/styles/theme";
 import { openExternalUrl } from "@/utils/open-external-url";
-import type { PluginAction } from "./actions";
-import { InstallPluginSheet } from "./install-sheet";
 import { pluginErrorText } from "./error-text";
+import { InstallPluginSheet } from "./install-sheet";
+import type { PluginChange, PluginOperationKind } from "./operations";
+import { manageableHosts, readyHosts } from "./plugin-hosts";
+import type { PluginGallery } from "./use-plugin-gallery";
 
 const SUBMIT_PLUGIN_URL =
   "https://github.com/getpaseo/plugins/issues/new?template=submit-plugin.yml";
@@ -157,13 +158,17 @@ function MenuTrigger({ label, testID }: { label: string; testID: string }) {
   );
 }
 
-/** The page's occasional actions: install from a source, turn plugins off, submit a plugin. */
-export function PluginGalleryMenu({ serverId }: { serverId: string }) {
+/** The screen's occasional actions: install from a source, turn plugins off, submit a plugin. */
+export function PluginGalleryMenu({ gallery }: { gallery: PluginGallery }) {
   const { t } = useTranslation();
   const toast = useToast();
-  // COMPAT(pluginSourceInstallation): added in v0.8.0; remove gate after 2027-03-16.
-  const sourceInstallSupported = useHostFeature(serverId, "pluginSourceInstallation");
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { scope, shown } = gallery;
+  const sourceInstallSupported = manageableHosts(readyHosts(shown)).some(
+    (host) => host.installs.sources,
+  );
+  // Turning every plugin off is a decision about one host.
+  const host = scope.kind === "host" ? scope.host : null;
+  const { config, patchConfig } = useDaemonConfig(host?.serverId ?? null);
   const [installing, setInstalling] = useState(false);
   const pluginsOn = config?.pluginsEnabled === true;
   const openInstall = useCallback(() => setInstalling(true), []);
@@ -193,18 +198,20 @@ export function PluginGalleryMenu({ serverId }: { serverId: string }) {
               {t("settings.plugins.gallery.actions.installFromSource")}
             </DropdownMenuItem>
           ) : null}
-          <DropdownMenuItem leading={powerIcon} onSelect={toggle} disabled={!config}>
-            {pluginsOn
-              ? t("settings.plugins.gallery.actions.turnOff")
-              : t("settings.plugins.gallery.actions.turnOnAll")}
-          </DropdownMenuItem>
+          {host?.canManage ? (
+            <DropdownMenuItem leading={powerIcon} onSelect={toggle} disabled={!config}>
+              {pluginsOn
+                ? t("settings.plugins.gallery.actions.turnOff")
+                : t("settings.plugins.gallery.actions.turnOnAll")}
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem leading={linkIcon} onSelect={submit}>
             {t("settings.plugins.gallery.actions.submit")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       {installing ? (
-        <InstallPluginSheet serverId={serverId} target={SOURCE_TARGET} onClose={closeInstall} />
+        <InstallPluginSheet gallery={gallery} target={SOURCE_TARGET} onClose={closeInstall} />
       ) : null}
     </>
   );
@@ -281,6 +288,7 @@ function ListingMenuItems({
 
 function InstalledMenuHeader({
   plugin,
+  canManage,
   logsSupported,
   requiredSupported,
   clientDecision,
@@ -292,10 +300,11 @@ function InstalledMenuHeader({
   onToggleClientExecution,
 }: {
   plugin: PluginListItem;
+  canManage: boolean;
   logsSupported: boolean;
   requiredSupported: boolean;
   clientDecision: PluginExecutionDecision | null;
-  pendingAction?: PluginAction;
+  pendingAction?: PluginOperationKind;
   hasListingLinks: boolean;
   onReload(): void;
   onOpenLogs(): void;
@@ -306,16 +315,18 @@ function InstalledMenuHeader({
   const isRequired = plugin.required === true;
   return (
     <>
-      <DropdownMenuItem
-        leading={reloadIcon}
-        onSelect={onReload}
-        disabled={!plugin.enabled || pendingAction !== undefined}
-        status={pendingAction === "reload" ? "pending" : "idle"}
-        pendingLabel={t("settings.plugins.actions.reloading")}
-      >
-        {t("settings.plugins.actions.reload")}
-      </DropdownMenuItem>
-      {requiredSupported ? (
+      {canManage ? (
+        <DropdownMenuItem
+          leading={reloadIcon}
+          onSelect={onReload}
+          disabled={!plugin.enabled || pendingAction !== undefined}
+          status={pendingAction === "reload" ? "pending" : "idle"}
+          pendingLabel={t("settings.plugins.actions.reloading")}
+        >
+          {t("settings.plugins.actions.reload")}
+        </DropdownMenuItem>
+      ) : null}
+      {canManage && requiredSupported ? (
         <DropdownMenuCheckboxItem
           leading={requiredIcon}
           checked={isRequired}
@@ -330,7 +341,7 @@ function InstalledMenuHeader({
           {t("settings.plugins.required.label")}
         </DropdownMenuCheckboxItem>
       ) : null}
-      {logsSupported ? (
+      {canManage && logsSupported ? (
         <DropdownMenuItem leading={logsIcon} onSelect={onOpenLogs}>
           {t("settings.plugins.logs.action")}
         </DropdownMenuItem>
@@ -351,13 +362,16 @@ function InstalledMenuHeader({
 }
 
 function InstalledMenuRemove({
+  canManage,
   pendingAction,
   onRemove,
 }: {
-  pendingAction?: PluginAction;
+  canManage: boolean;
+  pendingAction?: PluginOperationKind;
   onRemove(): void;
 }) {
   const { t } = useTranslation();
+  if (!canManage) return null;
   return (
     <>
       <DropdownMenuSeparator />
@@ -373,6 +387,15 @@ function InstalledMenuRemove({
       </DropdownMenuItem>
     </>
   );
+}
+
+/** Without the right to manage, only this app's choice to run the plugin's code is left. */
+function hasInstalledItems(
+  plugin: PluginListItem | undefined,
+  canManage: boolean,
+  clientDecision: PluginExecutionDecision | null,
+): boolean {
+  return plugin !== undefined && (canManage || clientDecision !== null);
 }
 
 function listingNpmUrl(listing?: PluginListing): string | undefined {
@@ -403,19 +426,24 @@ function usePluginClientExecutionToggle(serverId: string, plugin?: PluginListIte
 export function PluginActionsMenu({
   serverId,
   plugin,
+  canManage,
   listing,
   displayName,
   repositoryUrl,
   pendingAction,
-  onAction,
+  onChange,
+  onRemove,
 }: {
   serverId: string;
   plugin?: PluginListItem;
+  /** Whether this account can reload, require, read the logs of or remove the installed plugin. */
+  canManage: boolean;
   listing?: PluginListing;
   displayName?: string;
   repositoryUrl?: string;
-  pendingAction?: PluginAction;
-  onAction?(action: PluginAction): void;
+  pendingAction?: PluginOperationKind;
+  onChange?(change: PluginChange): void;
+  onRemove?(): void;
 }) {
   const { t } = useTranslation();
   // COMPAT(pluginLogs): added in v0.4.0, remove gate after 2027-08-16.
@@ -425,11 +453,11 @@ export function PluginActionsMenu({
   const { decision: clientDecision, toggle: toggleClientExecution } =
     usePluginClientExecutionToggle(serverId, plugin);
   const [logsOpen, setLogsOpen] = useState(false);
-  const reload = useCallback(() => onAction?.("reload"), [onAction]);
-  const remove = useCallback(() => onAction?.("remove"), [onAction]);
+  const reload = useCallback(() => onChange?.("reload"), [onChange]);
+  const remove = useCallback(() => onRemove?.(), [onRemove]);
   const toggleRequired = useCallback(
-    () => onAction?.(plugin?.required ? "unrequire" : "require"),
-    [onAction, plugin?.required],
+    () => onChange?.(plugin?.required ? "unrequire" : "require"),
+    [onChange, plugin?.required],
   );
   const openLogs = useCallback(() => setLogsOpen(true), []);
   const closeLogs = useCallback(() => setLogsOpen(false), []);
@@ -438,7 +466,7 @@ export function PluginActionsMenu({
   const npmHref = listingNpmUrl(listing);
   const customLinks = useMemo(() => collectSafeLinks(listing), [listing]);
   const hasListingLinks = Boolean(repoHref || bugHref || npmHref || customLinks.length > 0);
-  if (!plugin && !hasListingLinks) return null;
+  if (!hasInstalledItems(plugin, canManage, clientDecision) && !hasListingLinks) return null;
 
   const fallbackName = plugin ? pluginDisplayName(plugin) : (listing?.name ?? "");
   const label = t("settings.plugins.actions.menu", { name: displayName ?? fallbackName });
@@ -454,6 +482,7 @@ export function PluginActionsMenu({
           {plugin ? (
             <InstalledMenuHeader
               plugin={plugin}
+              canManage={canManage}
               logsSupported={logsSupported}
               requiredSupported={requiredSupported}
               clientDecision={clientDecision}
@@ -471,7 +500,13 @@ export function PluginActionsMenu({
             npmHref={npmHref}
             customLinks={customLinks}
           />
-          {plugin ? <InstalledMenuRemove pendingAction={pendingAction} onRemove={remove} /> : null}
+          {plugin ? (
+            <InstalledMenuRemove
+              canManage={canManage}
+              pendingAction={pendingAction}
+              onRemove={remove}
+            />
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
       {plugin && logsOpen ? (
@@ -547,9 +582,7 @@ function PluginLogsSheet({
             <Text style={entry.stream === "stderr" ? styles.logStderr : styles.logStdout}>
               {entry.timestamp} {entry.stream}
             </Text>
-            <Text style={styles.logMessage} selectable dataSet={CODE_SURFACE_DATASET}>
-              {entry.message}
-            </Text>
+            <Text style={styles.logMessage}>{entry.message}</Text>
           </View>
         ))}
       </View>
@@ -577,24 +610,22 @@ const styles = StyleSheet.create((theme) => ({
   logEntry: {
     padding: theme.spacing[3],
     gap: theme.spacing[1],
-    backgroundColor: theme.colors.surface1,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface2,
     borderRadius: theme.borderRadius.md,
   },
   logStdout: {
     color: theme.colors.foregroundMuted,
     fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.code,
+    fontSize: theme.fontSize.sm,
   },
   logStderr: {
     color: theme.colors.statusDanger,
     fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.code,
+    fontSize: theme.fontSize.sm,
   },
   logMessage: {
     color: theme.colors.foreground,
     fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.code,
+    fontSize: theme.fontSize.base,
   },
 }));

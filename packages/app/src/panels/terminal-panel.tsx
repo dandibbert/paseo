@@ -25,7 +25,7 @@ import { useWorkspaceDirectory, useWorkspaceFields } from "@/stores/session-stor
 import type { Theme } from "@/styles/theme";
 import { openWorkspaceExplorerDirectory } from "@/file-explorer/workspace-tree";
 import { useOpenOutsideWorkspaceFolder } from "@/workspace/open-in-file-manager/outside-folder";
-import type { TerminalLocalFileLinkTarget } from "@/terminal/local-links/terminal-local-link-provider";
+import type { TerminalLocalFileLinkTarget } from "@/components/terminal-emulator-contract";
 import type { OpenFileDisposition } from "@/workspace/file-open";
 import { createInlinePathOpener } from "@/assistant-file-links";
 

@@ -27,7 +27,7 @@ describe("long-paste-attachment", () => {
     const file = createLongPasteTextFile(content, ["pasted-text.txt"]);
     expect(file.fileName).toBe("pasted-text-2.txt");
     expect(file.mimeType).toBe("text/plain");
-    const bytes = await file.readBytes();
+    const bytes = await file.readBytes(null);
     expect(new TextDecoder().decode(bytes)).toBe(content);
   });
 
