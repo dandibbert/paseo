@@ -645,9 +645,10 @@ class RoutePeer {
   }
 }
 
-import { mkdir, writeFile, readFile, chmod, stat } from "node:fs/promises";
+import { mkdir, writeFile, readFile, readdir, chmod, stat } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { userInfo } from "node:os";
+import { fileURLToPath } from "node:url";
 import { resolveDaemonVersion } from "../daemon-version.js";
 
 test("identity discovery failures remain inspectable and changing a pinned destination requires explicit replacement", async () => {
@@ -3188,7 +3189,7 @@ test("agent MCP copies files between hosts without replacing existing targets", 
   const directory = await online(paseo);
   const serverId = directory.hosts[0]!.serverId!;
   const workspace = await paseo.workspaces.create({
-    source: { kind: "directory", path: a.staticDir },
+    source: { kind: "directory", path: a.workDir },
   });
   const parent = await workspace.agents.create({
     config: { provider: "claude/claude-test" },
@@ -3196,14 +3197,10 @@ test("agent MCP copies files between hosts without replacing existing targets", 
   });
   const mcp = new Client({ name: "fleet-files", version: "1" });
   cleanup.push(() => mcp.close());
-  await mcp.connect(
-    new StreamableHTTPClientTransport(
-      new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${parent.id}`),
-    ),
-  );
+  await mcp.connect(mcpTransport(a, parent.id));
   const remoteDir = await createTempDir("paseo-copy-b-");
   const bytes = Uint8Array.from({ length: 300 * 1024 + 7 }, (_, index) => (index * 7) % 256);
-  await writeFile(join(a.staticDir, "source.bin"), bytes);
+  await writeFile(join(a.workDir, "source.bin"), bytes);
 
   const pushed = await mcp.callTool({
     name: "copy_file",
@@ -3215,14 +3212,14 @@ test("agent MCP copies files between hosts without replacing existing targets", 
   });
   expect(pushed.isError, JSON.stringify(pushed)).not.toBe(true);
   expect(pushed.structuredContent).toMatchObject({
-    source: { serverId: directory.self.serverId, path: join(a.staticDir, "source.bin") },
+    source: { serverId: directory.self.serverId, path: join(a.workDir, "source.bin") },
     destination: { serverId, path: join(remoteDir, "nested", "copy.bin") },
     size: bytes.byteLength,
   });
   expect((await readFile(join(remoteDir, "nested", "copy.bin"))).equals(bytes)).toBe(true);
   expect(await readdir(join(remoteDir, "nested"))).toEqual(["copy.bin"]);
 
-  await writeFile(join(a.staticDir, "pulled.bin"), "keep me");
+  await writeFile(join(a.workDir, "pulled.bin"), "keep me");
   const refused = await mcp.callTool({
     name: "copy_file",
     arguments: {
@@ -3232,7 +3229,7 @@ test("agent MCP copies files between hosts without replacing existing targets", 
   });
   expect(refused.isError).toBe(true);
   expect(JSON.stringify(refused.content)).toContain("already exists");
-  expect(await readFile(join(a.staticDir, "pulled.bin"), "utf8")).toBe("keep me");
+  expect(await readFile(join(a.workDir, "pulled.bin"), "utf8")).toBe("keep me");
 
   const pulled = await mcp.callTool({
     name: "copy_file",
@@ -3243,7 +3240,7 @@ test("agent MCP copies files between hosts without replacing existing targets", 
     },
   });
   expect(pulled.isError, JSON.stringify(pulled)).not.toBe(true);
-  expect((await readFile(join(a.staticDir, "pulled.bin"))).equals(bytes)).toBe(true);
+  expect((await readFile(join(a.workDir, "pulled.bin"))).equals(bytes)).toBe(true);
 
   const tooLarge = await mcp.callTool({
     name: "copy_file",
@@ -3254,7 +3251,7 @@ test("agent MCP copies files between hosts without replacing existing targets", 
     },
   });
   expect(tooLarge.isError).toBe(true);
-  await expect(stat(join(a.staticDir, "small.bin"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(a.workDir, "small.bin"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test("CLI file cp moves files between this machine, the selected daemon and its hosts", async () => {
