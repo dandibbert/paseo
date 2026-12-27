@@ -252,6 +252,7 @@ async function fetchQuotaWindows(launch: ProviderLaunch, commandTimeoutMs?: numb
     if (!parsed.success) {
       throw new Error(
         "Antigravity could not report usage. Check the CLI version and sign-in for this profile.",
+        { cause: parsed.error },
       );
     }
     data = parsed.data;

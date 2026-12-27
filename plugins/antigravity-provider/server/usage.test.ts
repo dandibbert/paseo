@@ -284,7 +284,10 @@ it.each([
 
 it.each([-0.01, "0.5"])("rejects an invalid remaining fraction of %s", async (value) => {
   await expect(fetchWeeklyUsage(value)).rejects.toMatchObject({
-    issues: [{ path: ["command", "data", "groups", 0, "buckets", 0, "remaining_fraction"] }],
+    message: expect.stringContaining("could not report usage"),
+    cause: {
+      issues: [{ path: ["command", "data", "groups", 0, "buckets", 0, "remaining_fraction"] }],
+    },
   });
 });
 
