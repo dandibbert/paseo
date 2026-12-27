@@ -14,7 +14,7 @@ import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js
 import { createTestEnsureAgentInitialized } from "./test-utils/agent-loading.js";
 import { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
 import { createStoredAgentTimeline } from "./timeline/index.js";
-import { openTestTimelineDatabase } from "./timeline/testing.js";
+import { openTestTimelineDatabase, readAllAgentTimelineItems } from "./timeline/testing.js";
 import type { FetchRecentProviderSessionsRequestMessage } from "@getpaseo/protocol/messages";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import type {
@@ -930,7 +930,15 @@ class ProviderImportHarness {
         this.activeAgent = this.snapshot;
         return this.snapshot;
       },
-      getTimeline: async () => this.timeline,
+      describeTimeline: async () => ({
+        epoch: "epoch",
+        seq: this.timeline.length,
+        size: this.timeline.length,
+        retirementCount: 0,
+        activeSegmentStartSeq: 0,
+        rewind: null,
+        providerSwitch: null,
+      }),
       hasStoredHistory: async () => this.storedHistory,
       reconcileProviderHistory: async () => {
         this.reconcileAttempts += 1;
@@ -1439,7 +1447,7 @@ test("importProviderSession reconciles newer external CLI turns when re-importin
     clientMessageId: "paseo-client-1",
   })) {
   }
-  expect(await env.manager.getTimeline(agent.id)).toMatchObject([
+  expect(await readAllAgentTimelineItems(env.manager, agent.id)).toMatchObject([
     { type: "user_message", text: "Turn 1 from Paseo" },
     { type: "assistant_message", text: "Reply to: Turn 1 from Paseo" },
   ]);
@@ -1483,7 +1491,7 @@ test("importProviderSession reconciles newer external CLI turns when re-importin
 
   expect(result.snapshot.id).toBe(agent.id);
   expect(result.timelineSize).toBe(4);
-  expect(await env.manager.getTimeline(agent.id)).toMatchObject([
+  expect(await readAllAgentTimelineItems(env.manager, agent.id)).toMatchObject([
     { type: "user_message", text: "Turn 1 from Paseo" },
     { type: "assistant_message", text: "Reply to: Turn 1 from Paseo" },
     { type: "user_message", text: "Turn 2 from external CLI", messageId: "cli-user-2" },
@@ -1535,7 +1543,7 @@ test("importProviderSession keeps the archived timeline when the provider cannot
 
   expect(result.snapshot.id).toBe(agent.id);
   expect(result.timelineSize).toBe(2);
-  expect(await env.manager.getTimeline(agent.id)).toMatchObject([
+  expect(await readAllAgentTimelineItems(env.manager, agent.id)).toMatchObject([
     { type: "user_message", text: "Turn 1 from Paseo" },
     { type: "assistant_message", text: "Reply to: Turn 1 from Paseo" },
   ]);
@@ -1562,7 +1570,7 @@ test("importProviderSession preserves a rewound timeline when re-importing an ar
   })) {
   }
   await env.manager.rewind(agent.id, "paseo-client-2", "conversation");
-  expect(await env.manager.getTimeline(agent.id)).toMatchObject([
+  expect(await readAllAgentTimelineItems(env.manager, agent.id)).toMatchObject([
     { type: "user_message", text: "Turn 1" },
     { type: "assistant_message", text: "Reply to: Turn 1" },
   ]);
@@ -1583,7 +1591,7 @@ test("importProviderSession preserves a rewound timeline when re-importing an ar
   });
 
   expect(result.timelineSize).toBe(2);
-  expect(await env.manager.getTimeline(agent.id)).toMatchObject([
+  expect(await readAllAgentTimelineItems(env.manager, agent.id)).toMatchObject([
     { type: "user_message", text: "Turn 1" },
     { type: "assistant_message", text: "Reply to: Turn 1" },
   ]);
@@ -1630,7 +1638,7 @@ test("importProviderSession imports history once for an archived agent without s
 
   expect(env.client.streamHistoryCalls).toBe(1);
   expect(result.timelineSize).toBe(2);
-  expect(await env.manager.getTimeline(agentId)).toMatchObject([
+  expect(await readAllAgentTimelineItems(env.manager, agentId)).toMatchObject([
     { type: "user_message", text: "Pre-existing turn", messageId: "disk-user-1" },
     { type: "assistant_message", text: "Pre-existing reply", messageId: "disk-assistant-1" },
   ]);
@@ -2222,7 +2230,9 @@ test.each([false, true])(
     expect(env.manager.getPaseoToolPolicy(id)).toBeUndefined();
     expect(await env.manager.hasStoredHistory(id)).toBe(existing);
     if (existing)
-      expect(await env.manager.getTimeline(id)).toMatchObject([{ text: "Earlier conversation" }]);
+      expect(await readAllAgentTimelineItems(env.manager, id)).toMatchObject([
+        { text: "Earlier conversation" },
+      ]);
     expect(env.manager.listAgents()).toHaveLength(0);
     expect(await env.storage.listActive()).toHaveLength(0);
   },

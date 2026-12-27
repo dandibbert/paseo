@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useIsMutating } from "@tanstack/react-query";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -60,18 +60,15 @@ function CliUpdateBody({ provider, serverId }: Props) {
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const queryKey = ["provider-cli-update", serverId, provider];
-  const inspection = useFetchQuery({
+  const inspection = useHostQuery({
+    serverId,
     queryKey,
-    enabled: connected,
     dataShape: "value",
     staleTimeMs: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
-    queryFn: async () => {
-      if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return client.inspectProviderCliUpdate(provider);
-    },
+    read: (hostClient) => hostClient.inspectProviderCliUpdate(provider),
   });
   const update = useMutation({
     mutationKey: queryKey,

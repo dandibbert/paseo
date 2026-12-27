@@ -13,6 +13,7 @@ import {
   terminalInput,
   visibleTerminal,
 } from "../support/helpers/terminal-dsl";
+import { expectTerminalReconnected } from "../support/helpers/terminal-disconnect";
 import { getTerminalBufferText, waitForTerminalContent } from "../support/helpers/terminal-perf";
 
 const OSC11_CAPTURE_SCRIPT = `
@@ -580,9 +581,10 @@ test.describe("Terminal protocol queries", () => {
       await upload.waitUntilHeld();
 
       await upload.disconnect();
-      await expect(page.getByTestId("app-toast-message")).toHaveText(
+      await expect(page.getByTestId("app-toast").getByTestId("app-toast-message")).toHaveText(
         "Failed to paste file: Host is not connected",
       );
+      await expectTerminalReconnected(page);
 
       // The failure toast precedes reconnection; typing before the terminal is restored
       // races the transport, rather than testing whether cancelling the paste left input usable.

@@ -90,14 +90,14 @@ describe("user shell and terminal control timeline grouping", () => {
       tail: [prompt, readTool, controlCall, userShell, reply],
       isLatestTurnOpen: false,
       expandedHostIds: new Set(),
-      unfoldedHostIds: new Set(),
+      unfoldedCallIds: new Set(),
       getGroupedCalls: () => undefined,
       previousSummaryRowsByHostId: new Map(),
     });
 
-    expect(result.hostIdByHiddenRowId.has("read-1")).toBe(true);
-    expect(result.hostIdByHiddenRowId.has("ctrl-1")).toBe(false);
-    expect(result.hostIdByHiddenRowId.has("user-shell-1")).toBe(false);
+    expect(result.replacementRowIdByHiddenRowId.has("read-1")).toBe(true);
+    expect(result.replacementRowIdByHiddenRowId.has("ctrl-1")).toBe(false);
+    expect(result.replacementRowIdByHiddenRowId.has("user-shell-1")).toBe(false);
     expect(result.tail.map((item) => item.id)).toContain("ctrl-1");
     expect(result.tail.map((item) => item.id)).toContain("user-shell-1");
   });

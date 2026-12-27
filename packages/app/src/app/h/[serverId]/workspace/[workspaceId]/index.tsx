@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet, View } from "react-native";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
@@ -8,6 +8,8 @@ import { useHasHydratedWorkspaces, useWorkspaceExists } from "@/stores/session-s
 import { useDirectoryDemand } from "@/hooks/use-directory-demand";
 import { WorkspaceScreen } from "@/screens/workspace/workspace-screen";
 import { useHostWorkspaceRoute } from "@/screens/workspace/use-host-workspace-route";
+import { useDeckWorkspace } from "@/screens/workspace/use-deck-workspace";
+import { LayoutCommitDeferralProvider } from "@/utils/layout-commit-deferral";
 import {
   areWorkspaceSelectionsEqual,
   getNextWorkspaceDeckExpirationDelay,
@@ -40,11 +42,16 @@ function HostWorkspaceRouteContent() {
   // waits on workspace hydration that never starts.
   useDirectoryDemand(activeWorkspace?.serverId);
   const [deckSlots] = useState(resolveWorkspaceDeckSlots);
+  const deckWorkspace = useDeckWorkspace(activeWorkspace);
 
-  return <WorkspaceDeck activeSelection={activeWorkspace} slots={deckSlots} />;
+  return (
+    <LayoutCommitDeferralProvider value={deckWorkspace?.key ?? null}>
+      <WorkspaceDeck activeSelection={deckWorkspace} slots={deckSlots} />
+    </LayoutCommitDeferralProvider>
+  );
 }
 
-function WorkspaceDeck({
+function WorkspaceDeckImpl({
   activeSelection: routeActiveSelection,
   slots,
 }: {
@@ -153,6 +160,8 @@ function WorkspaceDeck({
     </RenderProfile>
   );
 }
+
+const WorkspaceDeck = memo(WorkspaceDeckImpl);
 
 function WorkspaceDeckEntry({
   slotKey,

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { useFetchQuery } from "@/data/query";
+import { useLocalQuery } from "@/data/query";
 import {
   getHostRuntimeStore,
   useHostRuntimeConnectionStatuses,
@@ -50,7 +50,8 @@ export function useHistoryTextSearch(input: {
     return serverIds.filter((id) => statuses.get(id) === "online" && supportedIds.has(id));
   }, [serverIds, statuses, supported]);
   const query = input.search.trim();
-  const result = useFetchQuery({
+  // Fans out across every connected host, so it is not a single-host read.
+  const result = useLocalQuery({
     queryKey: ["history-text-search", targets, query],
     enabled: query.length > 0 && targets.length > 0,
     dataShape: "value",

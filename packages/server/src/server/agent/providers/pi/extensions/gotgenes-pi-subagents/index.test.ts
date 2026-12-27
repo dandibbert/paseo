@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { ProviderSubagentStore } from "../../../../provider-subagents/store.js";
 import { AgentTimeline } from "../../../../timeline/index.js";
 import { createPiExtensionHost } from "../index.js";
-import { readSubagentFixture, verifySubagentFixture } from "../subagent-fixture-test.js";
+import { readPiCapture } from "../../test-utils/capture-playback.js";
+import { verifySubagentFixture } from "../subagent-fixture-test.js";
 import { streamPiHistory } from "../../history-mapper.js";
 import {
   GOTGENES_CHILD_SESSION_MARKER,
@@ -42,9 +43,7 @@ describe("@gotgenes/pi-subagents adapter", () => {
     async (background) => {
       // The result came from 23.4.0's real AgentTool and SubagentManager after releaseSession().
       // The child session was a fake; releaseSession replaced waiting for the retention sweep.
-      const fixture = readSubagentFixture(
-        new URL("./fixtures/refused-resume.json", import.meta.url),
-      );
+      const fixture = readPiCapture(new URL("./fixtures/refused-resume.json", import.meta.url));
       const start = fixture.events[0]!;
       if (start.type !== "tool_execution_start") throw new Error("Expected a tool start");
       start.args = { ...(start.args as object), run_in_background: background };
@@ -132,7 +131,7 @@ describe("@gotgenes/pi-subagents adapter", () => {
   });
   test("maps captured foreground lifecycle live and on replay", async () => {
     const events = await verifySubagentFixture(
-      readSubagentFixture(new URL("./fixtures/foreground.json", import.meta.url)),
+      readPiCapture(new URL("./fixtures/foreground.json", import.meta.url)),
     );
     expect(
       events
@@ -153,13 +152,13 @@ describe("@gotgenes/pi-subagents adapter", () => {
     ]);
   });
   test("correlates a background notification and result collection", async () => {
-    const source = readSubagentFixture(new URL("./fixtures/background.json", import.meta.url));
+    const source = readPiCapture(new URL("./fixtures/background.json", import.meta.url));
     const file = (
       source.messages.find((message) => message.role === "custom") as {
         details: { outputFile: string };
       }
     ).details.outputFile;
-    const fixture = readSubagentFixture(new URL("./fixtures/background.json", import.meta.url), {
+    const fixture = readPiCapture(new URL("./fixtures/background.json", import.meta.url), {
       from: file,
       to: fileURLToPath(new URL("./fixtures/child-session.jsonl", import.meta.url)),
     });
@@ -177,7 +176,7 @@ describe("@gotgenes/pi-subagents adapter", () => {
     expect(events.filter((event) => event.event.type === "timeline").length).toBeGreaterThan(0);
   });
   test("keeps claimed notification text in a tool row in history", async () => {
-    const fixture = readSubagentFixture(new URL("./fixtures/background.json", import.meta.url));
+    const fixture = readPiCapture(new URL("./fixtures/background.json", import.meta.url));
     const notification = fixture.messages.find((message) => message.role === "custom");
     const text = notification?.content;
     const events = [];
@@ -261,7 +260,7 @@ describe("@gotgenes/pi-subagents adapter", () => {
       status: "completed",
       result: { content: [{ type: "text", text: 'Agent not found: "native-1".' }] },
     });
-    expect(result?.subagents).toBeUndefined();
+    expect(result?.subagents ?? []).toEqual([]);
   });
 
   test("resume updates the original card and keeps later updates on it", () => {

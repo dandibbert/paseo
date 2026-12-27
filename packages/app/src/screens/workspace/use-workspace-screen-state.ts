@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useWorkspaceSwitchDestination } from "@/mobile-panels/switch-cover";
@@ -41,7 +41,7 @@ export function useWorkspaceScreenState(isFocused: boolean) {
   const { t } = useTranslation();
   const workspace = useWorkspaceRef();
   const { serverId, workspaceId, key: workspaceKey } = workspace;
-  const { commands, scripts, terminals: terminalQueue } = useWorkspaceScreenModel();
+  const { commands } = useWorkspaceScreenModel();
   const isCompact = useIsCompactFormFactor();
 
   const layoutTabs = useWorkspaceLayoutTabs(workspaceKey);
@@ -68,7 +68,6 @@ export function useWorkspaceScreenState(isFocused: boolean) {
 
   const waitBeforeChatReads = useWaitBeforeChatReads(focusedPane);
 
-  const scriptOperations = useSyncExternalStore(scripts.subscribe, scripts.getSnapshot);
   const terminals = useWorkspaceTerminals({
     client,
     isConnected,
@@ -77,10 +76,8 @@ export function useWorkspaceScreenState(isFocused: boolean) {
     normalizedWorkspaceId: workspaceId,
     workspaceDirectory,
     workspaceScripts: getWorkspaceScripts(descriptor),
-    pendingScriptTerminalIds: scriptOperations.pendingTerminalIds,
     beforeRead: waitBeforeChatReads,
   });
-  const terminalCreate = useSyncExternalStore(terminalQueue.subscribe, terminalQueue.getSnapshot);
 
   const { checkoutQuery, isCheckoutStatusLoading } = useWorkspaceCheckoutStatus({
     client,
@@ -138,7 +135,6 @@ export function useWorkspaceScreenState(isFocused: boolean) {
     gate,
     switchDestination: useWorkspaceSwitchDestination(serverId, workspaceId, isFocused),
     terminals,
-    isTerminalCreateActive: terminalCreate.tag !== "idle",
     headerFields,
     hasPullRequest,
     showWorkspaceSetup,

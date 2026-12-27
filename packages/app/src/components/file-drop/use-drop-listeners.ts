@@ -8,10 +8,6 @@ import { isRasterImageFile, resolveRasterImageMimeType } from "@/attachments/fil
 import { isWeb } from "@/constants/platform";
 import { deliverDroppedPaths, normalizeDroppedPaths } from "./deliver-dropped-paths";
 import type { DroppedItem, FileDropSink } from "./types";
-import {
-  parseWorkspaceFileDragPayload,
-  WORKSPACE_FILE_DRAG_MIME,
-} from "@/attachments/workspace-file-drag";
 
 type DesktopDragDropPayload =
   | { type: "enter"; paths: string[] }
@@ -50,47 +46,16 @@ export function evaluateDropIntent(input: {
   shiftKey: boolean;
 }): DropIntentEvaluation {
   const { types, sink, shiftKey } = input;
-  if (!sink) {
+  if (!sink || !types.has("Files")) {
     return { accepts: false, pathMode: false };
   }
-  const hasFiles = types.has("Files");
-  const hasWorkspaceFile = types.has(WORKSPACE_FILE_DRAG_MIME);
-  const acceptsWorkspacePath = hasWorkspaceFile && shiftKey && Boolean(sink.onWorkspaceFilePath);
-  const acceptsWorkspaceAttach = hasWorkspaceFile && Boolean(sink.onWorkspaceFile);
-  const acceptsFilesPath = hasFiles && shiftKey && Boolean(sink.onFilePaths);
-  const acceptsFilesAttach = hasFiles && Boolean(sink.onFiles || sink.onGenericFiles);
-
-  if (acceptsFilesPath || acceptsWorkspacePath) {
+  if (shiftKey && sink.onFilePaths) {
     return { accepts: true, pathMode: true };
   }
-  if (acceptsFilesAttach || acceptsWorkspaceAttach) {
+  if (sink.onFiles || sink.onGenericFiles) {
     return { accepts: true, pathMode: false };
   }
   return { accepts: false, pathMode: false };
-}
-
-/** Routes a dropped Paseo workspace file. Returns true when it was inserted as a path. */
-function dispatchWorkspaceFileDrop(
-  dataTransfer: DataTransfer | null,
-  sink: FileDropSink,
-  insertPaths: boolean,
-): boolean {
-  const serialized = dataTransfer?.getData(WORKSPACE_FILE_DRAG_MIME);
-  if (!serialized) {
-    return false;
-  }
-  const payload = parseWorkspaceFileDragPayload(serialized);
-  if (!payload) {
-    return false;
-  }
-  if (insertPaths && sink.onWorkspaceFilePath) {
-    sink.onWorkspaceFilePath(payload);
-    return true;
-  }
-  if (sink.onWorkspaceFile) {
-    sink.onWorkspaceFile(payload);
-  }
-  return false;
 }
 
 interface UseDropListenersOptions {
@@ -257,10 +222,6 @@ export function useDropListeners({
 
         const sink = getEligibleSink();
         if (!sink) return;
-
-        if (dispatchWorkspaceFileDrop(e.dataTransfer, sink, insertPaths)) {
-          return;
-        }
 
         const files = Array.from(e.dataTransfer?.files ?? []);
         const genericItems: DroppedItem[] = files.map((file) => ({

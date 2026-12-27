@@ -1,5 +1,7 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import type { HostFeatureName } from "@/runtime/host-features";
+import type { DaemonServerInfo } from "@/stores/session-store";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import {
   useSessionStore,
@@ -89,4 +91,20 @@ export async function seedSessionHostClient(serverId: string, client: DaemonClie
     existingClient: client,
   });
   useSessionStore.getState().updateSessionClient(serverId, client);
+}
+
+/** Gives a host the named features, for components that gate on `useHostFeature`. */
+export function seedSessionHostFeatures(
+  serverId: string,
+  features: Partial<Record<HostFeatureName, boolean>>,
+): void {
+  const store = useSessionStore.getState();
+  store.initializeSession(serverId, null);
+  store.updateSessionServerInfo(serverId, {
+    serverId,
+    hostname: serverId,
+    version: "0.0.0-test",
+    capabilities: { providers: [] },
+    features,
+  } as DaemonServerInfo);
 }

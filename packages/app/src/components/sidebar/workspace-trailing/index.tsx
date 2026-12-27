@@ -96,6 +96,8 @@ export function WorkspaceTimestamp({
 }) {
   const label = useCompactTimeAgo(enteredAt);
   const { t } = useTranslation();
+  const isHovered = backdrop === "surfaceSidebarHover" || backdrop === "surfaceHover";
+  const isSelected = backdrop === "surfaceSidebarSelected" || backdrop === "surfaceSelected";
   return (
     <View
       style={styles.both}
@@ -103,11 +105,7 @@ export function WorkspaceTimestamp({
     >
       <DensityIcon icon={Timer} size="xs" color="foregroundMuted" />
       <Text
-        style={[
-          styles.timestamp,
-          backdrop === "surfaceSidebarHover" && styles.hovered,
-          backdrop === "surfaceSidebarSelected" && styles.selected,
-        ]}
+        style={[styles.timestamp, isHovered && styles.hovered, isSelected && styles.selected]}
         numberOfLines={1}
         testID="sidebar-workspace-timestamp"
       >

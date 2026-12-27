@@ -1,6 +1,6 @@
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { useCallback, useLayoutEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useHostQuery } from "@/data/host-query";
 import { useTranslation } from "react-i18next";
 import Hand from "lucide-react-native/icons/hand";
 import Terminal from "lucide-react-native/icons/terminal";
@@ -25,6 +25,7 @@ import { useWorkspaceDirectory, useWorkspaceFields } from "@/stores/session-stor
 import type { Theme } from "@/styles/theme";
 import { openWorkspaceExplorerDirectory } from "@/file-explorer/workspace-tree";
 import { useOpenOutsideWorkspaceFolder } from "@/workspace/open-in-file-manager/outside-folder";
+import { useOptionalWorkspaceScreenModel, useWorkspaceScreenModel } from "@/workspace/context";
 import type { TerminalLocalFileLinkTarget } from "@/components/terminal-emulator-contract";
 import type { OpenFileDisposition } from "@/workspace/file-open";
 import { createInlinePathOpener } from "@/assistant-file-links";
@@ -42,57 +43,60 @@ const EMPTY_CONTROL_PROMPTS: TerminalControlPrompt[] = [];
 const ThemedHand = withUnistyles(Hand);
 const amberIcon = (theme: Theme) => ({ color: theme.colors.palette.amber[500] });
 
-const CENTERED_PADDED_STYLE = {
-  flex: 1,
-  alignItems: "center",
-  justifyContent: "center",
-  padding: 16,
-} as const;
+const NOOP_SUBSCRIBE = () => () => {};
 
 function useTerminalPanelDescriptor(
   target: { kind: "terminal"; terminalId: string },
   context: { serverId: string; workspaceId: string },
 ): PanelDescriptor {
   const { t } = useTranslation();
-  const client = useSessionStore((state) => state.sessions[context.serverId]?.client ?? null);
   const pendingControlPrompt = useSessionStore(
     (state) =>
       (
         state.sessions[context.serverId]?.pendingTerminalControlPrompts ?? EMPTY_CONTROL_PROMPTS
       ).find((prompt) => prompt.terminalId === target.terminalId) ?? null,
   );
+  const model = useOptionalWorkspaceScreenModel();
+  const pendingCreation = useSyncExternalStore(
+    model ? model.pendingCreations.subscribe : NOOP_SUBSCRIBE,
+    () => (model ? model.pendingCreations.get(target.terminalId) : null),
+  );
   const workspaceDirectory = useWorkspaceDirectory(context.serverId, context.workspaceId);
-  const terminalsQuery = useQuery(
+  const terminalsQuery = useHostQuery(
     {
+      serverId: context.serverId,
       queryKey: buildTerminalsQueryKey(
         context.serverId,
         workspaceDirectory,
         context.workspaceId || null,
       ),
-      enabled: Boolean(client && workspaceDirectory),
-      queryFn: async (): Promise<ListTerminalsPayload> => {
-        if (!client || !workspaceDirectory) {
+      enabled: Boolean(workspaceDirectory),
+      dataShape: "value",
+      staleTimeMs: 5_000,
+      refetchOnMount: false,
+      read: async (hostClient): Promise<ListTerminalsPayload> => {
+        if (!workspaceDirectory) {
           throw new Error("Workspace directory not found");
         }
-        return client.listTerminals(workspaceDirectory, undefined, {
+        return hostClient.listTerminals(workspaceDirectory, undefined, {
           workspaceId: context.workspaceId || undefined,
         });
       },
-      staleTime: 5_000,
     },
     queryClient,
   );
   const terminal =
     terminalsQuery.data?.terminals.find((entry) => entry.id === target.terminalId) ?? null;
-  const label = terminalTabLabel(terminal, t("workspace.tabs.fallback.terminal"));
+  const fallbackLabel = t("workspace.tabs.fallback.terminal");
+  const label = pendingCreation
+    ? (pendingCreation.label ?? fallbackLabel)
+    : terminalTabLabel(terminal, fallbackLabel);
 
   return {
     label,
-    subtitle: pendingControlPrompt
-      ? t("terminalControl.tabBadgeLabel")
-      : t("workspace.tabs.fallback.terminal"),
+    subtitle: pendingControlPrompt ? t("terminalControl.tabBadgeLabel") : fallbackLabel,
     tooltip: label,
-    titleState: terminalsQuery.isPending ? "loading" : "ready",
+    titleState: pendingCreation || !terminalsQuery.isPending ? "ready" : "loading",
     icon: Terminal,
     statusBucket: pendingControlPrompt
       ? "needs_input"
@@ -104,7 +108,9 @@ function TerminalPanel() {
   const { t } = useTranslation();
   const { workspace, commands } = usePaneContext();
   const { openFileInWorkspace } = commands;
+  const { pendingCreations } = useWorkspaceScreenModel();
   const target = usePaneTarget();
+  invariant(target.kind === "terminal", "TerminalPanel requires terminal target");
   const { serverId, workspaceId } = workspace;
   const { isWorkspaceFocused, isPaneFocused } = usePaneFocus();
   const pendingControlPrompt = useSessionStore(
@@ -115,6 +121,12 @@ function TerminalPanel() {
   );
   const [submittingControl, setSubmittingControl] = useState(false);
   const active = useRetainedPanelActive() && isWorkspaceFocused;
+  const pendingCreation = useSyncExternalStore(pendingCreations.subscribe, () =>
+    pendingCreations.get(target.terminalId),
+  );
+  const handleRetryPendingCreation = useCallback(() => {
+    pendingCreations.retry(target.terminalId);
+  }, [pendingCreations, target.terminalId]);
   const workspaceFields = useWorkspaceFields(serverId, workspaceId, (w) => ({
     workspaceDirectory: w.workspaceDirectory,
   }));
@@ -193,15 +205,6 @@ function TerminalPanel() {
     (url: string) => openUrlInWorkspaceBrowser({ serverId, workspaceId, url }),
     [serverId, workspaceId],
   );
-  invariant(target.kind === "terminal", "TerminalPanel requires terminal target");
-
-  if (!workspaceDirectory) {
-    return (
-      <View style={CENTERED_PADDED_STYLE}>
-        <Text>Workspace directory not found.</Text>
-      </View>
-    );
-  }
 
   return (
     <View style={styles.root}>
@@ -239,8 +242,11 @@ function TerminalPanel() {
       <View style={styles.paneContainer}>
         <TerminalPane
           serverId={serverId}
+          workspaceId={workspaceId}
           cwd={workspaceDirectory}
           terminalId={target.terminalId}
+          pendingCreation={pendingCreation}
+          onRetryPendingCreation={handleRetryPendingCreation}
           isWorkspaceFocused={isWorkspaceFocused}
           isPaneFocused={isPaneFocused}
           onOpenFileExplorer={handleOpenFileExplorer}

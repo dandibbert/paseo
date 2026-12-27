@@ -15,7 +15,6 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
-import { agentHistoryQueryKey, allAgentHistoryQueryRootKey } from "@/hooks/agent-history-query-key";
 import { isAgentArchiving } from "@/hooks/use-archive-agent";
 import { useSessionStore } from "@/stores/session-store";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -112,8 +111,6 @@ export function AgentHistoryActions({
 
   const invalidateHistory = useCallback(() => {
     for (const queryKey of [
-      agentHistoryQueryKey(agent.serverId),
-      allAgentHistoryQueryRootKey(),
       ["sidebarAgentsList", agent.serverId],
       ["allAgents", agent.serverId],
     ]) {

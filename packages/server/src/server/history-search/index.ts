@@ -3,7 +3,10 @@ import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { Logger } from "pino";
 import type { AgentTimelineRow } from "../agent/agent-timeline-store-types.js";
-import { searchableBlocks, searchPattern } from "../agent/chat-search/index.js";
+import {
+  createTimelineSearchPattern,
+  searchableBlocks,
+} from "../agent/timeline/internal/search.js";
 import { writeFileAtomic } from "../atomic-file.js";
 
 /**
@@ -92,7 +95,7 @@ function snippetAround(text: string, index: number, length: number): string {
 
 /** Matches one agent's messages; the newest match first, as people search for recent work. */
 export function searchIndexFile(file: IndexFile, query: string): HistorySearchHit[] {
-  const pattern = searchPattern(query);
+  const pattern = createTimelineSearchPattern(query);
   const matches: Array<{ message: IndexedMessage; text: string; index: number; length: number }> =
     [];
   for (const message of file.messages) {

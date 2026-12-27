@@ -5,19 +5,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AntigravityAccountsStatus } from "@getpaseo/protocol/messages";
 import { i18n as testI18n } from "@/i18n/i18next";
+import { HostRuntimeStoreProvider } from "@/runtime/host-runtime";
+import { fakeHostRuntime } from "@/test/fake-host-runtime";
+import { seedSessionHostFeatures } from "@/test/seed-session";
 import { AntigravityAccountSharing, AntigravityAccountsOverview } from "./antigravity-accounts";
 
 void testI18n;
 
 const client = vi.hoisted(() => ({ antigravityAccounts: vi.fn() }));
 
-vi.mock("@/runtime/host-features", () => ({ useHostFeature: () => true }));
 // The settings kit's link opener reaches the whole app runtime; these cards open no links.
 vi.mock("@/utils/open-external-url", () => ({ openExternalUrl: async () => undefined }));
-vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeClient: () => client,
-  useHostRuntimeIsConnected: () => true,
-}));
 vi.mock("@/hooks/use-daemon-config", () => ({
   useDaemonConfig: () => ({
     config: {
@@ -52,6 +50,7 @@ function status(overrides: Partial<AntigravityAccountsStatus["accounts"][number]
 }
 
 beforeEach(async () => {
+  seedSessionHostFeatures("host", { antigravityAccountTools: true });
   vi.stubGlobal("React", React);
   await testI18n.changeLanguage("en");
   client.antigravityAccounts.mockReset();
@@ -70,7 +69,14 @@ function mount(element: React.ReactElement) {
   const queries = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  act(() => root.render(<QueryClientProvider client={queries}>{element}</QueryClientProvider>));
+  const hosts = fakeHostRuntime({ host: { client } });
+  act(() =>
+    root.render(
+      <HostRuntimeStoreProvider store={hosts}>
+        <QueryClientProvider client={queries}>{element}</QueryClientProvider>
+      </HostRuntimeStoreProvider>,
+    ),
+  );
   mounted.push(root);
   return within(container);
 }

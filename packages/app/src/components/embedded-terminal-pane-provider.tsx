@@ -4,10 +4,9 @@ import { provideEmbeddedTerminalPane } from "@/components/embedded-terminal-pane
 
 /** Lets chat cards render a terminal; the pane, and xterm with it, loads on first render. */
 export function installEmbeddedTerminalPane(): void {
-  provideEmbeddedTerminalPane(
-    createLazyPanel(
-      async () => (await import("@/components/terminal-pane")).TerminalPane,
-      <View />,
-    ),
+  const TerminalPane = createLazyPanel(
+    async () => (await import("@/components/terminal-pane")).TerminalPane,
+    <View />,
   );
+  provideEmbeddedTerminalPane((props) => <TerminalPane {...props} />);
 }

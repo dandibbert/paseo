@@ -7,19 +7,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { ProviderCliUpdate } from "./cli-update";
 import type { ProviderCliUpdateResult } from "@getpaseo/protocol/provider-cli-update";
+import { HostRuntimeStoreProvider } from "@/runtime/host-runtime";
+import { fakeHostRuntime } from "@/test/fake-host-runtime";
+import { seedSessionHostFeatures } from "@/test/seed-session";
 
 // The UI must never update the developer's installed CLI. Keep the RPC boundary
 // injectable while exercising real React Query mutations and rendered feedback.
 const rpc = vi.hoisted(() => ({
-  supported: true,
   inspectProviderCliUpdate: vi.fn(),
   updateProviderCli: vi.fn(),
 }));
-vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeClient: () => rpc,
-  useHostRuntimeIsConnected: () => true,
-}));
-vi.mock("@/runtime/host-features", () => ({ useHostFeature: () => rpc.supported }));
 vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: async () => true }));
 
 let root: Root;
@@ -28,7 +25,7 @@ let queries: QueryClient;
 beforeEach(async () => {
   vi.stubGlobal("React", React);
   await i18n.changeLanguage("en");
-  rpc.supported = true;
+  seedSessionHostFeatures("host", { providerCliUpdate: true });
   rpc.inspectProviderCliUpdate.mockResolvedValue({
     status: "available",
     plan: {
@@ -51,11 +48,13 @@ beforeEach(async () => {
   const actions = createActionRegistry({ scopes });
   act(() =>
     root.render(
-      <ActionRegistryProvider actions={actions} scopes={scopes}>
-        <QueryClientProvider client={queries}>
-          <ProviderCliUpdate provider="codex" serverId="host" />
-        </QueryClientProvider>
-      </ActionRegistryProvider>,
+      <HostRuntimeStoreProvider store={fakeHostRuntime({ host: { client: rpc } })}>
+        <ActionRegistryProvider actions={actions} scopes={scopes}>
+          <QueryClientProvider client={queries}>
+            <ProviderCliUpdate provider="codex" serverId="host" />
+          </QueryClientProvider>
+        </ActionRegistryProvider>
+      </HostRuntimeStoreProvider>,
     ),
   );
 });
@@ -146,7 +145,7 @@ it("warns that a disconnected request may still be running on the host", async (
 });
 
 it("does not send unsupported RPCs to an older host", async () => {
-  rpc.supported = false;
+  act(() => seedSessionHostFeatures("host", { providerCliUpdate: false }));
   act(() => within(document.body).getByTestId("provider-cli-update-open").click());
   await waitFor(() =>
     expect(document.body.textContent).toContain("This host does not support in-app CLI updates"),

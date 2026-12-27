@@ -1,6 +1,7 @@
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import { permissionRequestTitle } from "@/agent-stream/permission-title";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { useRetainedValue } from "@/hooks/use-retained-value";
 import React, {
   forwardRef,
   memo,
@@ -141,7 +142,9 @@ import { isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { isLoadedHistoryWithinAutoLoadBudget } from "./history-start-pagination";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
+import { PluginMarkdownSurface } from "@/plugins/markdown-surface";
 import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
 import { PluginChatFooterItems, useInsidePluginChatFooter } from "@/plugins/chat-footer-items";
 import { useInstalledPlugins } from "@/plugins/registry";
@@ -319,13 +322,30 @@ const AGENT_CAPABILITY_FLAG_KEYS: (keyof AgentCapabilityFlags)[] = [
 
 const EMPTY_STREAM_HEAD: StreamItem[] = [];
 
-function useRetainedValue<T>(value: T, active: boolean): T {
-  const retainedRef = useRef(value);
-  if (active) {
-    retainedRef.current = value;
-  }
-  return active ? value : retainedRef.current;
+/** The workspace the stream is mounted in, else the one its agent record names. */
+function resolveStreamWorkspaceId({
+  context,
+  workspace,
+}: Pick<AgentStreamViewProps, "context" | "workspace">) {
+  return workspace?.workspaceId ?? context.workspaceId;
 }
+
+/**
+ * Where the stream's code blocks are. A read-only stream is a provider subagent's transcript,
+ * whose ID names no agent, so its blocks are only in the workspace.
+ */
+function codeBlockPlace({
+  agentId,
+  context,
+  workspace,
+  readOnly,
+}: Pick<AgentStreamViewProps, "agentId" | "context" | "workspace" | "readOnly">) {
+  return {
+    workspaceId: resolveStreamWorkspaceId({ context, workspace }),
+    agentId: readOnly ? undefined : agentId,
+  };
+}
+
 const EMPTY_PENDING_MESSAGE_SUBMISSIONS: readonly PendingMessageSubmission[] = [];
 
 function resolveBottomOverlayControlOffset(clearance: number | undefined): number {
@@ -334,16 +354,16 @@ function resolveBottomOverlayControlOffset(clearance: number | undefined): numbe
 
 /**
  * Owns the reader's turn disclosure. `expandedTurnHostIds` holds the turns the reader opened.
- * `unfoldedTurnHostIds` holds turns that ended while the reader had a tool call or group open
- * inside them: they stay as they ran, since folding would move the rows being read. Scroll
- * position never keeps a finished turn open; the reading anchor absorbs the fold.
+ * `unfoldedCallIds` holds call IDs from turns that ended while the reader had a tool call or
+ * group open inside them: those turns stay as they ran, since folding would move the rows being
+ * read. Scroll position never keeps a finished turn open; the reading anchor absorbs the fold.
  */
 function useTurnCollapseControl(input: {
   agentId: string;
   toolCallExpansion: ReturnType<typeof useAgentToolCallExpansion>;
 }) {
   const [expandedTurnHostIds, setExpandedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
-  const [unfoldedTurnHostIds, setUnfoldedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
+  const [unfoldedCallIds, setUnfoldedCallIds] = useState<ReadonlySet<string>>(new Set());
   const [trackedAgentId, setTrackedAgentId] = useState(input.agentId);
   const [trackedLiveTurn, setTrackedLiveTurn] = useState<LiveTurnInfo | null>(null);
 
@@ -353,16 +373,30 @@ function useTurnCollapseControl(input: {
         setTrackedAgentId(input.agentId);
         setTrackedLiveTurn(nextLiveTurn);
         if (expandedTurnHostIds.size > 0) setExpandedTurnHostIds(new Set());
-        if (unfoldedTurnHostIds.size > 0) setUnfoldedTurnHostIds(new Set());
+        if (unfoldedCallIds.size > 0) setUnfoldedCallIds(new Set());
         return;
       }
-      if (trackedLiveTurn?.hostId !== nextLiveTurn?.hostId) {
-        if (
-          trackedLiveTurn &&
-          !unfoldedTurnHostIds.has(trackedLiveTurn.hostId) &&
-          input.toolCallExpansion.hasOpenDisclosure(trackedLiveTurn.callIds)
-        ) {
-          setUnfoldedTurnHostIds(new Set(unfoldedTurnHostIds).add(trackedLiveTurn.hostId));
+      if (trackedLiveTurn === null && nextLiveTurn === null) return;
+      const sameRunningSegment =
+        trackedLiveTurn !== null &&
+        nextLiveTurn !== null &&
+        (trackedLiveTurn.segmentKey === nextLiveTurn.segmentKey ||
+          (trackedLiveTurn.callIds.length > 0 &&
+            nextLiveTurn.callIds.includes(trackedLiveTurn.callIds[0]!)));
+      if (!sameRunningSegment) {
+        if (trackedLiveTurn && input.toolCallExpansion.hasOpenDisclosure(trackedLiveTurn.callIds)) {
+          // Record the ended segment's own tool call IDs so it stays unfolded across both
+          // steering (same runtime turnId) and later older-page prompt arrival, without leaking
+          // onto a steered follow-up segment that inherits `turn:<turnId>`.
+          const next = new Set(unfoldedCallIds);
+          let changed = false;
+          for (const callId of trackedLiveTurn.callIds) {
+            if (!next.has(callId)) {
+              next.add(callId);
+              changed = true;
+            }
+          }
+          if (changed) setUnfoldedCallIds(next);
         }
         setTrackedLiveTurn(nextLiveTurn);
         return;
@@ -370,7 +404,8 @@ function useTurnCollapseControl(input: {
       if (
         trackedLiveTurn &&
         nextLiveTurn &&
-        trackedLiveTurn.callIds.length !== nextLiveTurn.callIds.length
+        (trackedLiveTurn.segmentKey !== nextLiveTurn.segmentKey ||
+          trackedLiveTurn.callIds.length !== nextLiveTurn.callIds.length)
       ) {
         setTrackedLiveTurn(nextLiveTurn);
       }
@@ -381,7 +416,7 @@ function useTurnCollapseControl(input: {
       input.toolCallExpansion,
       trackedAgentId,
       trackedLiveTurn,
-      unfoldedTurnHostIds,
+      unfoldedCallIds,
     ],
   );
 
@@ -395,7 +430,7 @@ function useTurnCollapseControl(input: {
     });
   }, []);
 
-  return { expandedTurnHostIds, unfoldedTurnHostIds, syncLiveTurn, setTurnExpanded };
+  return { expandedTurnHostIds, unfoldedCallIds, syncLiveTurn, setTurnExpanded };
 }
 
 // Keep entry/exit animations off on Android due to RN dispatchDraw crashes
@@ -437,6 +472,25 @@ function ScrollToBottomButton({
       </Animated.View>
     </View>
   );
+}
+
+function hasLeadingPartialTurnSummary(items: readonly StreamItem[]): boolean {
+  const first = items[0];
+  return first?.kind === "turn_summary" && first.isPartial === true;
+}
+
+function resolveOlderHistoryProgressKey(
+  remoteProgressKey: string | null,
+  historyWindowStart: number,
+  hasLocalHistory: boolean,
+): string | null {
+  if (hasLocalHistory) {
+    return `${remoteProgressKey ?? "local"}:${historyWindowStart}`;
+  }
+  if (remoteProgressKey === null) {
+    return null;
+  }
+  return `${remoteProgressKey}:${historyWindowStart}`;
 }
 
 const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
@@ -533,6 +587,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (state) => state.sessions[resolvedServerId]?.agentTimelineHasNewer.get(agentId) === true,
     );
 
+    const workspaceId = resolveStreamWorkspaceId({ context, workspace });
     const workspaceRoot = context.cwd?.trim() || "";
     const agentHistoryPagination = useLoadOlderAgentHistory({
       serverId: resolvedServerId,
@@ -612,8 +667,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       },
     );
 
-    // The in-flight turn forks with no boundary at all: `selectForkContextRows`
-    // projects the whole timeline when neither boundary field is given, so the
+    // The in-flight turn forks with no boundary at all: `buildAgentForkContextAttachment`
+    // walks back from the newest timeline row when neither boundary field is given, so the
     // fork carries everything up to now, including the response still streaming
     // in front of the user.
     const handleForkInFlightTurn: InFlightTurnForkHandler = useStableEvent(async (target) => {
@@ -637,7 +692,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       agentId,
       toolCallExpansion,
     });
-    const { expandedTurnHostIds, unfoldedTurnHostIds } = turnCollapse;
+    const { expandedTurnHostIds, unfoldedCallIds } = turnCollapse;
     const pendingPermissionItems = useMemo(
       () => Array.from(pendingPermissions.values()).filter((perm) => perm.agentId === agentId),
       [pendingPermissions, agentId],
@@ -653,10 +708,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           display: chatDisplay,
           autoExpandReasoning,
           expandedTurnHostIds,
-          unfoldedTurnHostIds,
+          unfoldedCallIds,
           isTurnActive,
           activeTurnId: effectiveTurnPresentation.turnId,
           hasPendingPermission: pendingPermissionItems.length > 0,
+          hasOlderHistory: remoteHasOlder,
         }),
       [
         presentStream,
@@ -667,9 +723,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         chatDisplay,
         autoExpandReasoning,
         expandedTurnHostIds,
-        unfoldedTurnHostIds,
+        unfoldedCallIds,
         isTurnActive,
         effectiveTurnPresentation.turnId,
+        remoteHasOlder,
       ],
     );
     turnCollapse.syncLiveTurn(presentation.turns.liveTurn);
@@ -685,7 +742,16 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     });
     const isLoadingOlder = remoteIsLoadingOlder;
     const hasOlder = hasLocalHistory || remoteHasOlder;
-    const progressKey = `${remoteProgressKey ?? "local"}:${historyWindowStart}`;
+    const leadingPartialTurn = hasLeadingPartialTurnSummary(presentation.tail);
+    const canAutoLoadOlderHistory = useMemo(
+      () => !leadingPartialTurn && isLoadedHistoryWithinAutoLoadBudget(effectiveStreamItems),
+      [effectiveStreamItems, leadingPartialTurn],
+    );
+    const progressKey = resolveOlderHistoryProgressKey(
+      remoteProgressKey,
+      historyWindowStart,
+      hasLocalHistory,
+    );
 
     const baseRenderModel = useMemo(() => {
       return buildAgentStreamRenderModel({
@@ -806,9 +872,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const { setTurnExpanded } = turnCollapse;
     // Chat find reveals a match inside a collapsed turn by opening the turn first.
     const revealLoadedMessage = useStableEvent((messageId: string): boolean => {
-      const hostId = presentation.turns.hostIdByFoldedMessageId.get(messageId);
-      if (hostId && !expandedTurnHostIds.has(hostId)) {
-        setTurnExpanded(hostId, true);
+      const disclosureKey = presentation.turns.disclosureKeyByFoldedMessageId.get(messageId);
+      if (disclosureKey && !expandedTurnHostIds.has(disclosureKey)) {
+        setTurnExpanded(disclosureKey, true);
         return true;
       }
       return revealLoadedHistory(messageId);
@@ -875,36 +941,43 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
+    const renderWithFileLinks = useCallback(
+      (children: ReactNode) => (
+        <AssistantFileLinkResolverProvider
+          client={client}
+          serverId={resolvedServerId}
+          workspace={workspace}
+          workspaceRoot={workspaceRoot}
+          onOpenWorkspaceFile={handleInlinePathPress}
+          toast={toast}
+        >
+          {children}
+        </AssistantFileLinkResolverProvider>
+      ),
+      [client, handleInlinePathPress, resolvedServerId, toast, workspace, workspaceRoot],
+    );
+
     const renderAssistantMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
-        return (
-          <AssistantFileLinkResolverProvider
-            client={client}
-            serverId={resolvedServerId}
-            workspace={workspace}
-            workspaceRoot={workspaceRoot}
-            onOpenWorkspaceFile={handleInlinePathPress}
-            toast={toast}
-          >
-            <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
-              {(renderFullContent) => (
-                <AssistantMessage
-                  renderFullContent={renderFullContent}
-                  occurrenceKey={createAssistantImageOccurrenceKey({ agentId, itemId: item.id })}
-                  message={item.text}
-                  timestamp={item.timestamp.getTime()}
-                  workspaceRoot={workspaceRoot}
-                  serverId={resolvedServerId}
-                  client={client}
-                  spacing={layoutItem.assistantSpacing}
-                  phase={layoutItem.phase}
-                />
-              )}
-            </ChatFindExpansion>
-          </AssistantFileLinkResolverProvider>
+        return renderWithFileLinks(
+          <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
+            {(renderFullContent) => (
+              <AssistantMessage
+                renderFullContent={renderFullContent}
+                occurrenceKey={createAssistantImageOccurrenceKey({ agentId, itemId: item.id })}
+                message={item.text}
+                timestamp={item.timestamp.getTime()}
+                workspaceRoot={workspaceRoot}
+                serverId={resolvedServerId}
+                client={client}
+                spacing={layoutItem.assistantSpacing}
+                phase={layoutItem.phase}
+              />
+            )}
+          </ChatFindExpansion>,
         );
       },
-      [agentId, client, handleInlinePathPress, resolvedServerId, toast, workspace, workspaceRoot],
+      [agentId, client, renderWithFileLinks, resolvedServerId, workspaceRoot],
     );
 
     const renderSingleToolCallItem = useCallback(
@@ -1157,22 +1230,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             );
 
           case "plugin":
-            // Timeline plugins render outside the host's assistant-message
-            // provider. Supply the same workspace file resolver so enhanced
-            // Markdown can open file panels without replacing the whole reply.
-            // Other plugin rows do not need this provider.
-            return item.source?.kind === "assistant_message" ? (
-              <AssistantFileLinkResolverProvider
-                client={client}
+            return renderWithFileLinks(
+              <PluginTimelineItemView
+                agentId={agentId}
+                workspaceId={workspaceId}
+                item={item}
                 serverId={resolvedServerId}
-                workspaceRoot={workspaceRoot}
-                onOpenWorkspaceFile={handleInlinePathPress}
-                toast={toast}
-              >
-                <PluginTimelineItemView agentId={agentId} item={item} serverId={resolvedServerId} />
-              </AssistantFileLinkResolverProvider>
-            ) : (
-              <PluginTimelineItemView agentId={agentId} item={item} serverId={resolvedServerId} />
+              />,
             );
 
           default:
@@ -1184,12 +1248,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         renderUserMessageItem,
         renderAssistantMessageItem,
         renderToolCallItem,
+        renderWithFileLinks,
         setTurnExpanded,
         resolvedServerId,
-        client,
-        workspaceRoot,
-        handleInlinePathPress,
-        toast,
+        workspaceId,
       ],
     );
 
@@ -1336,9 +1398,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const pluginFooters = useMemo(
       () =>
         !readOnly && !insideChatFooter && hasChatFooterItems ? (
-          <PluginChatFooterItems agentId={agentId} serverId={resolvedServerId} />
+          <PluginChatFooterItems
+            agentId={agentId}
+            workspaceId={workspaceId}
+            serverId={resolvedServerId}
+          />
         ) : null,
-      [readOnly, insideChatFooter, hasChatFooterItems, agentId, resolvedServerId],
+      [readOnly, insideChatFooter, hasChatFooterItems, agentId, workspaceId, resolvedServerId],
     );
     const renderLiveAuxiliary = useCallback<StreamSegmentRenderers["renderLiveAuxiliary"]>(
       () =>
@@ -1412,10 +1478,18 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
       [effectiveStreamItems, effectiveStreamHead],
     );
+    const markdownSurface = useMemo(
+      () => ({
+        serverId: resolvedServerId,
+        ...codeBlockPlace({ agentId, context, workspace, readOnly }),
+      }),
+      [agentId, context, readOnly, resolvedServerId, workspace],
+    );
     return (
       <AgentStreamOuterProviders
         turnFooterAgentContext={turnFooterAgentContext}
         onPrefillShellCommand={handlePrefillShellCommand}
+        markdownSurface={markdownSurface}
       >
         <ChatFind
           agentId={agentId}
@@ -1454,6 +1528,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       onNearHistoryStart: loadOlder,
                       isLoadingOlderHistory: isLoadingOlder,
                       hasOlderHistory: hasOlder,
+                      isLocalHistoryReveal: hasLocalHistory,
+                      canAutoLoadOlderHistory,
                       olderHistoryProgressKey: progressKey,
                       scrollEnabled: streamScrollEnabled,
                       listStyle: stylesheet.list,
@@ -1492,16 +1568,18 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 function AgentStreamOuterProviders({
   turnFooterAgentContext,
   onPrefillShellCommand,
+  markdownSurface,
   children,
 }: {
   turnFooterAgentContext: TurnFooterAgentContextValue;
   onPrefillShellCommand: ((prefill: string) => void) | null;
+  markdownSurface: Omit<React.ComponentProps<typeof PluginMarkdownSurface>, "children">;
   children: React.ReactNode;
 }) {
   return (
     <TurnFooterAgentProvider value={turnFooterAgentContext}>
       <MarkdownShellPrefillProvider onPrefillShellCommand={onPrefillShellCommand}>
-        {children}
+        <PluginMarkdownSurface {...markdownSurface}>{children}</PluginMarkdownSurface>
       </MarkdownShellPrefillProvider>
     </TurnFooterAgentProvider>
   );

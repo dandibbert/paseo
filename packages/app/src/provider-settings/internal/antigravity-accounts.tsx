@@ -7,10 +7,10 @@ import type { AntigravityAccountsStatus } from "@getpaseo/protocol/messages";
 import { SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@/components/settings";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 
 type Account = AntigravityAccountsStatus["accounts"][number];
@@ -31,21 +31,18 @@ function useAntigravityAccounts(serverId: string) {
   const { t } = useTranslation();
   const supported = useHostFeature(serverId, "antigravityAccountTools");
   const client = useHostRuntimeClient(serverId);
-  const connected = useHostRuntimeIsConnected(serverId);
   const queryClient = useQueryClient();
   const queryKey = ["antigravity-accounts", serverId];
-  const status = useFetchQuery({
+  const status = useHostQuery({
+    serverId,
     queryKey,
-    enabled: supported && connected,
+    enabled: supported,
     dataShape: "value",
     staleTimeMs: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
-    queryFn: async () => {
-      if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return client.antigravityAccounts({ operation: "status" });
-    },
+    read: (hostClient) => hostClient.antigravityAccounts({ operation: "status" }),
   });
   const change = useMutation({
     mutationKey: queryKey,

@@ -32,7 +32,7 @@ const response = z.object({
                 id: z.string().min(1),
                 name: z.string(),
                 window: z.string().optional(),
-                remaining_fraction: z.number().min(0).max(1).nullish(),
+                remaining_fraction: z.number().min(0).nullish(),
                 reset_time: z.string().nullish(),
                 disabled: z.boolean().optional(),
               }),
@@ -279,7 +279,8 @@ async function fetchQuotaWindows(launch: ProviderLaunch, commandTimeoutMs?: numb
       const used =
         bucket.disabled || bucket.remaining_fraction == null
           ? null
-          : (1 - bucket.remaining_fraction) * 100;
+          : // agy can report more than 100% remaining on a weekly bucket.
+            Math.max(0, 1 - bucket.remaining_fraction) * 100;
       return [
         windowFromUsedPct({
           id: bucket.id,

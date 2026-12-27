@@ -25,6 +25,11 @@ import {
   sidebarGroupStyles,
 } from "@/components/sidebar/sidebar-group-header";
 import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
+import {
+  getSidebarBackdropStyle,
+  useSidebarSurface,
+  useSidebarSurfaceStyles,
+} from "@/components/sidebar-surface";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
@@ -281,6 +286,8 @@ function GroupHeaderWithMenu({
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const sidebarSurface = useSidebarSurface();
+  const surfaceStyles = useSidebarSurfaceStyles();
   const localDaemonServerId = useLocalDaemonServerId();
   const projectPath = resolveProjectLocalPath(menu, localDaemonServerId);
   const settingsTarget = menu.hosts[0] ?? null;
@@ -325,21 +332,30 @@ function GroupHeaderWithMenu({
     if (open) setIsHovered(false);
   }, []);
 
-  const rowStyle = useMemo(
-    () => [
-      sidebarGroupStyles.header,
-      styles.groupHeaderWithMenu,
-      isDragging && styles.groupHeaderDragging,
-      isHovered && sidebarGroupStyles.headerHovered,
-    ],
-    [isDragging, isHovered],
-  );
+  const restingBackdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
+    isDragging,
+    selected: false,
+    isHovered,
+  });
   const backdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
     isDragging,
     isHighlighted,
     selected: false,
     isHovered,
   });
+  const fillStyle =
+    restingBackdrop === sidebarSurface ? undefined : getSidebarBackdropStyle(restingBackdrop);
+  const rowStyle = useMemo(
+    () => [
+      sidebarGroupStyles.header,
+      styles.groupHeaderWithMenu,
+      isDragging && styles.groupHeaderDragging,
+      fillStyle,
+    ],
+    [fillStyle, isDragging],
+  );
 
   return (
     <ContextMenu open={contextMenuOpen} onOpenChange={handleContextMenuOpenChange}>
@@ -355,7 +371,7 @@ function GroupHeaderWithMenu({
           accessibilityRole="button"
           aria-expanded={!header.collapsed}
           style={rowStyle}
-          highlightStyle={sidebarGroupStyles.headerPressed}
+          highlightStyle={surfaceStyles.selected}
           onHighlightChange={setIsHighlighted}
           onPressIn={interaction.handlePressIn}
           onTouchMove={interaction.handleTouchMove}
@@ -408,6 +424,8 @@ function PlainGroupHeader({
 }) {
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
+  const sidebarSurface = useSidebarSurface();
+  const surfaceStyles = useSidebarSurfaceStyles();
 
   const interaction = useLongPressDragInteraction({
     drag,
@@ -436,20 +454,25 @@ function PlainGroupHeader({
     if (isHoverPointer(event)) setIsHovered(false);
   }, []);
 
-  const rowStyle = useMemo(
-    () => [
-      sidebarGroupStyles.header,
-      isDragging && styles.groupHeaderDragging,
-      isHovered && sidebarGroupStyles.headerHovered,
-    ],
-    [isDragging, isHovered],
-  );
+  const restingBackdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
+    isDragging,
+    selected: false,
+    isHovered,
+  });
   const backdrop = getSidebarRowBackdrop({
+    surface: sidebarSurface,
     isDragging,
     isHighlighted,
     selected: false,
     isHovered,
   });
+  const fillStyle =
+    restingBackdrop === sidebarSurface ? undefined : getSidebarBackdropStyle(restingBackdrop);
+  const rowStyle = useMemo(
+    () => [sidebarGroupStyles.header, isDragging && styles.groupHeaderDragging, fillStyle],
+    [fillStyle, isDragging],
+  );
   const hasExplicitLabel = header.label !== header.title;
   const accessibilityState = useMemo(
     () => (hasExplicitLabel ? { expanded: !header.collapsed } : undefined),
@@ -470,7 +493,7 @@ function PlainGroupHeader({
         accessibilityState={accessibilityState}
         aria-expanded={!header.collapsed}
         style={rowStyle}
-        highlightStyle={sidebarGroupStyles.headerPressed}
+        highlightStyle={surfaceStyles.selected}
         onHighlightChange={setIsHighlighted}
         onPressIn={drag ? interaction.handlePressIn : undefined}
         onTouchMove={drag ? interaction.handleTouchMove : undefined}
@@ -710,7 +733,6 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
   },
   groupHeaderDragging: {
-    backgroundColor: theme.colors.surfaceSidebarSelected,
     borderWidth: 1,
     borderColor: theme.colors.border,
     transform: [{ scale: 1.02 }],
