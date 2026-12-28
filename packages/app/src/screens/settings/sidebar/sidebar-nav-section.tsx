@@ -8,6 +8,7 @@ import ArrowUp from "lucide-react-native/icons/arrow-up";
 import Blocks from "lucide-react-native/icons/blocks";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
+import { lucideIcon } from "@/components/ui/icon";
 import { Shortcut } from "@/components/ui/shortcut";
 import { Switch } from "@/components/ui/switch";
 import { useShortcutKeys } from "@/keyboard";
@@ -46,8 +47,11 @@ function NavIcon({ Icon, color = "" }: { Icon: NavIconComponent; color?: string 
 const ThemedNavIcon = withUnistyles(NavIcon);
 
 function navItemIcon(item: SidebarNavItem): NavIconComponent {
-  if (item.kind === "builtin") return builtinSidebarNavIcon(item.id);
-  return item.group.kind === "legacy" ? pluginIconComponent(item.group.icon) : PLUGIN_ICON;
+  if (item.kind !== "builtin") {
+    return item.group.kind === "legacy" ? pluginIconComponent(item.group.icon) : PLUGIN_ICON;
+  }
+  const icon = builtinSidebarNavIcon(item.id);
+  return typeof icon === "string" ? lucideIcon(icon) : icon;
 }
 
 function navItemLabel(t: TFunction, item: SidebarNavItem): string {

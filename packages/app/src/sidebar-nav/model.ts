@@ -1,9 +1,5 @@
-import type { LucideIcon } from "lucide-react-native";
-import CalendarClock from "lucide-react-native/icons/calendar-clock";
-import CircleGauge from "lucide-react-native/icons/circle-gauge";
-import Plus from "lucide-react-native/icons/plus";
-import Search from "lucide-react-native/icons/search";
 import UserRound from "lucide-react-native/icons/user-round";
+import type { IconSource } from "@/components/ui/icon";
 import type { PluginFooterSidebarGroup, PluginSidebarGroup } from "@/plugins/sidebar-groups";
 import type { PluginSidebarSection } from "@/plugins/types";
 
@@ -66,15 +62,17 @@ export function builtinSidebarNavLabelKey(id: BuiltinSidebarItemId): string {
 }
 
 /** Each built-in's icon, wherever the item is drawn or named: the sidebar, More, and Settings. */
-const BUILTIN_ICONS: Record<BuiltinSidebarItemId, LucideIcon> = {
-  "new-workspace": Plus,
+const BUILTIN_ICONS = {
+  "new-workspace": "plus",
   personal: UserRound,
-  search: Search,
-  schedules: CalendarClock,
-  usage: CircleGauge,
-};
+  search: "search",
+  schedules: "schedules",
+  usage: "usage",
+} as const satisfies Record<BuiltinSidebarItemId, IconSource>;
 
-export function builtinSidebarNavIcon(id: BuiltinSidebarItemId): LucideIcon {
+export function builtinSidebarNavIcon<Id extends BuiltinSidebarItemId>(
+  id: Id,
+): (typeof BUILTIN_ICONS)[Id] {
   return BUILTIN_ICONS[id];
 }
 

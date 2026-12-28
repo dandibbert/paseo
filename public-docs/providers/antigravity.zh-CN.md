@@ -19,6 +19,14 @@ Antigravity 内置于 Paseo，无需安装插件。在这个版本中它默认�
 
 如果 `agy` 不在 daemon 的 PATH 中，请使用[命令覆盖](/docs/providers/custom#custom-binary)，并在参数中保留 `acp`。
 
+## 更新 {#updates}
+
+打开 **设置 → Providers → Antigravity** 可以检查 `agy` CLI 是否有新版本，或运行 `agy update`。只有在你打开 Provider 设置或手动刷新检查时，Paseo 才会查询对应平台和架构（`linux_amd64`、`linux_arm64`、`darwin_amd64`、`darwin_arm64`、`windows_amd64` 或 `windows_arm64`）的官方 Antigravity CLI 发布清单。
+
+如果无法访问清单、请求超时、响应内容无法解析，或当前主机架构没有已发布的清单，Paseo 会将更新状态显示为未知。
+
+点击 **Update** 会直接运行 `agy update` 并实时输出日志。自动更新要求使用直接的 `agy` 命令，且在 `acp` 之前不包含额外参数；如果你配置了封装脚本或额外的 `acp` 前置参数，请手动更新 CLI。
+
 ### 在主机安装或固定 CLI 版本 {#managed-cli}
 
 在 daemon 主机运行 `paseo provider install-antigravity`，安装最新的官方 AGY CLI。
@@ -90,7 +98,7 @@ Paseo 会让各账号与默认账号（`~/.gemini`，或默认提供方配置的
 ## 账号用量 {#account-usage}
 
 打开 **用量**，手动刷新 Antigravity 账号或刷新该主机的全部账号。
-Paseo 会用对应的 profile 执行 `agy -p "/usage" --output-format json`，显示 CLI 返回的额度。
+Paseo 会用对应的 profile 执行[用量](#usage)一节所述的额度命令，显示 CLI 返回的额度。
 打开页面和后台轮询只读取本次 daemon 运行期间缓存的结果。如果本机 profile 有近期原生用量记录，
 用量卡还会显示近七天可读取的本地 token 汇总，并在记录提供模型名称时按实际模型列出用量。默认账号会归集本机标准 CLI 与 IDE 目录，隔离账号只读取自己的 profile 和导入时关联的 T3 记录。
 
@@ -118,11 +126,13 @@ Antigravity 的[条款](https://antigravity.google/terms/)和[常见问题](http
 
 ## 用量 {#usage}
 
-Paseo 在 **Usage** 中显示你的 Antigravity 套餐配额。为了读取配额，Paseo 会运行 `agy -p "/usage" --output-format json`。该命令不会启动模型轮次，也不消耗模型配额，但每次运行都会在 Google 后端刷新你的配额。
+Paseo 在 **Usage** 中显示你的 Antigravity 套餐配额。在 `agy` 1.5.22 或更高版本上，Paseo 会运行 `agy usage --output-format json`。在较早版本（或不支持 `usage` 子命令的封装脚本）上，Paseo 会回退到 `agy -p "/usage" --output-format json --print-timeout 20s`。这两条命令都不会启动模型轮次，也不消耗模型配额，但每次运行都会在 Google 后端刷新你的配额。
+
+除非你在 Provider 环境中显式设置了 `AGY_CLI_DISABLE_AUTO_UPDATE`，否则 Paseo 会在检查用量时设置 `AGY_CLI_DISABLE_AUTO_UPDATE=true`，以禁用 `agy` 的后台自动更新。
 
 Paseo 只在你选择 Antigravity 卡片上的 **Refresh** 或 **Refresh all** 时运行该命令。daemon 启动、打开 Usage 或任何定时计划都不会运行该命令。在 daemon 启动后你第一次刷新之前，卡片会显示尚未检查用量。刷新之后，卡片会保留该结果，直到你再次刷新。
 
-API 密钥认证没有订阅配额，所以使用 API 密钥时，Antigravity 卡片会显示一条说明，而不是配额。
+API 密钥认证没有订阅配额，所以使用 API 密钥时，Antigravity 卡片会显示一条说明，而不是配额。对于未返回配额桶的托管 Google Workspace 或 Gemini Enterprise 账号，卡片会显示 `agy` 返回的说明。
 
 ## 会话和工具 {#sessions-and-tools}
 
@@ -185,3 +195,21 @@ Paseo 使用 daemon 的环境运行 `agy`。从 SSH 会话启动的 daemon 会�
 ```
 
 运行 `paseo reload`，然后选择 **刷新**。之后该行会显示 `SSH session: yes (SSH_CONNECTION)`。
+
+### 无界面 Linux 或 SSH 主机上的密钥环错误 {#keyring-errors-on-headless-linux-or-ssh-hosts}
+
+当无界面 Linux 或 SSH 主机上的系统密钥环被锁定或不可用时，`agy` 可能无法读取或保存登录状态。请在 `~/.paseo/config.json` 中为该 Provider 设置 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` 为 `1`，让 `agy` 改用基于文件的 token 存储：
+
+```json
+{
+  "agents": {
+    "providers": {
+      "antigravity": {
+        "env": { "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1" }
+      }
+    }
+  }
+}
+```
+
+运行 `paseo reload`，使用 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy` 重新登录，然后在 Paseo 中选择 **刷新**。
