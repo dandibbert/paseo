@@ -261,9 +261,14 @@ async function importProviderSessionNow(
 ): Promise<ImportedProviderSession> {
   const { provider, providerHandleId, labels, antigravityTranscript } = input.request;
   if (antigravityTranscript) {
-    const imported = (await input.agentStorage.listAll()).some(
-      (record) => record.labels["t3.transcriptId"] === providerHandleId,
-    );
+    const imported =
+      (
+        await input.agentStorage.queryRows({
+          filter: { archived: "include", labels: { "t3.transcriptId": providerHandleId } },
+          order: { kind: "sort", specs: [{ key: "created_at", direction: "desc" }] },
+          limit: 1,
+        })
+      ).rows.length > 0;
     if (imported) throw new Error(`Provider session is already imported: ${providerHandleId}`);
     const snapshot = await input.agentManager.createAgentFromAntigravityTranscript({
       provider,

@@ -270,6 +270,7 @@ function createSessionForWorkspaceGitWatchTests(options?: {
       listAll: async () => [],
       listActive: async () => [],
       listByWorkspaces: async () => [],
+      archivedAgentUpdates: async () => [],
       lastUserMessageAtByWorkspace: async () => new Map<string, string>(),
       workspaceActivityByWorkspace: async () => new Map(),
       get: async (agentId: string) => options?.storedAgents?.get(agentId) ?? null,

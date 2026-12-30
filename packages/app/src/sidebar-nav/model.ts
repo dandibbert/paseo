@@ -82,9 +82,9 @@ export function builtinSidebarNavIcon<Id extends BuiltinSidebarItemId>(
  * two never disagree about which shortcut belongs to which item.
  */
 const BUILTIN_SHORTCUT_ACTIONS: Record<BuiltinSidebarItemId, string | null> = {
-  "new-workspace": "paseo/workspace.new",
+  "new-workspace": "paseo.workspace.new",
   personal: null,
-  search: "paseo/command-center.toggle",
+  search: "paseo.command-center.toggle",
   schedules: null,
   usage: null,
 };

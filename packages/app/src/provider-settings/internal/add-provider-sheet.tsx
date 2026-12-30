@@ -106,7 +106,7 @@ function Opening({
             <SettingsCard>
               <SettingsRow label={t("settings.providers.antigravity.add")}>
                 <Button variant="outline" onPress={toggleAntigravity}>
-                  {addingAntigravity ? t("common.actions.close") : t("settings.providers.list.add")}
+                  {addingAntigravity ? t("common.actions.close") : t("providerCatalog.actions.add")}
                 </Button>
               </SettingsRow>
               {addingAntigravity ? (

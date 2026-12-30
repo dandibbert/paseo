@@ -103,6 +103,7 @@ class WorkspaceStatus {
     },
     listAgentPayloads: async () => this.agents,
     workspaceActivityTimes: async () => this.activityTimes,
+    archivedAgentUpdates: async () => [],
     workspaceLastUserMessageTimes: async () => {
       const times = new Map<string, string>();
       for (const agent of this.agents) {
@@ -873,6 +874,7 @@ describe("WorkspaceDirectory empty projects", () => {
         get: async (id) => input.workspaces.find((w) => w.workspaceId === id) ?? null,
       },
       listAgentPayloads: async () => [],
+      archivedAgentUpdates: async () => [],
       workspaceLastUserMessageTimes: async () => new Map(),
       listProviderSubagentActivity: async () => [],
       listTerminalActivityContributions: async () => [],
@@ -1061,6 +1063,7 @@ describe("WorkspaceDirectory empty projects", () => {
         agentQueryWorkspaceIds.push(workspaceIds ? Array.from(workspaceIds) : undefined);
         return [];
       },
+      archivedAgentUpdates: async () => [],
       workspaceLastUserMessageTimes: async (workspaceIds) => {
         promptQueryWorkspaceIds.push(workspaceIds ? Array.from(workspaceIds) : undefined);
         return new Map();
@@ -1230,6 +1233,7 @@ test("Git observation targets exclude archived records without hydrating app des
       ],
     },
     listAgentPayloads: unexpectedHydration,
+    archivedAgentUpdates: async () => [],
     workspaceLastUserMessageTimes: unexpectedHydration,
     listProviderSubagentActivity: unexpectedHydration,
     listTerminalActivityContributions: unexpectedHydration,
@@ -1322,6 +1326,7 @@ test("listObservationTargets orders non-background, pinned, and most recently up
       ],
     },
     listAgentPayloads: unexpectedHydration,
+    archivedAgentUpdates: async () => [],
     workspaceLastUserMessageTimes: unexpectedHydration,
     listProviderSubagentActivity: unexpectedHydration,
     listTerminalActivityContributions: unexpectedHydration,
@@ -1400,8 +1405,13 @@ test("prompt recency reads archived records without projecting agents or exposin
             lastUserMessageAt: new Date("2026-03-02T00:00:00.000Z"),
           } as ManagedAgent,
         ],
+        listBusyAgentIds: () => [],
       },
-      workspaces: { get: async () => null },
+      workspaces: {
+        get: async () => null,
+        listMetadataByIds: async () => new Map(),
+        listWorkspaceIdsByFilter: async () => [],
+      },
       projectLive: unexpectedProjection,
       projectStored: unexpectedProjection,
       isProviderVisible: () => false,
@@ -1537,7 +1547,7 @@ test("scoped descriptor builds allocate independently of archived history", asyn
     const agents = new AgentDirectory({
       storage,
       workspaces: registry,
-      manager: { listAgents: () => [] },
+      manager: { listAgents: () => [], listBusyAgentIds: () => [] },
       projectLive: async () => {
         throw new Error("Unexpected live projection");
       },
@@ -1562,6 +1572,7 @@ test("scoped descriptor builds allocate independently of archived history", asyn
       ]),
       listAgentPayloads: (workspaceIds) =>
         agents.list({ workspaceIds, includeBackground: true, includeAncestors: true }),
+      archivedAgentUpdates: async () => [],
       workspaceLastUserMessageTimes: (workspaceIds) =>
         agents.workspaceLastUserMessageTimes(workspaceIds),
       listProviderSubagentActivity: async () => [],
@@ -1647,6 +1658,7 @@ describe("WorkspaceDirectory.queryWorkspaces and getWorkspace", () => {
           (agent) => !allowed || (agent.workspaceId != null && allowed.has(agent.workspaceId)),
         );
       },
+      archivedAgentUpdates: async () => [],
       workspaceLastUserMessageTimes: async (workspaceIds) => {
         const result = new Map<string, string>();
         const allowed = workspaceIds ? new Set(workspaceIds) : null;

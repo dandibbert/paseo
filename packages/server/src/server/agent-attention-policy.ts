@@ -81,6 +81,10 @@ export function computeNotificationPlan({
   return { inAppRecipientIndex: null, shouldPush: pushEligible, suppressedByFocus: false };
 }
 
+export function isPushEligibleAttentionReason(_reason: AgentAttentionReason): boolean {
+  return true;
+}
+
 /** Errors notify unless the host turned that off (`notifyOnAgentErrors`). */
 export function isNotifiableAttentionReason(
   reason: AgentAttentionReason,

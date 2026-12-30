@@ -134,6 +134,7 @@
           "type": "boolean"
         },
         "enableTerminalAgentHooks": {
+          "description": "Deprecated and ignored. Terminal agent status is now reported natively via OSC 7501.",
           "type": "boolean"
         },
         "notifyOnAgentErrors": {
@@ -149,6 +150,9 @@
           "type": "boolean"
         },
         "managedBackgroundCommands": {
+          "type": "boolean"
+        },
+        "defaultSystemPrompt": {
           "type": "boolean"
         },
         "terminalProfiles": {

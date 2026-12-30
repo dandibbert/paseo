@@ -57,7 +57,6 @@ interface SupportedMutableConfigPatch {
   removeProviders?: string[];
   metadataGeneration?: Partial<MutableDaemonConfig["metadataGeneration"]>;
   autoArchiveAfterMerge?: boolean;
-  enableTerminalAgentHooks?: boolean;
   notifyOnAgentErrors?: boolean;
   autoResumeOnRateLimit?: boolean;
   idleRuntimeCleanup?: boolean;
@@ -66,6 +65,7 @@ interface SupportedMutableConfigPatch {
   appendSystemPrompt?: string;
   genuiSystemPrompt?: boolean;
   managedBackgroundCommands?: boolean;
+  defaultSystemPrompt?: boolean;
   terminalProfiles?: MutableDaemonConfig["terminalProfiles"];
   agentProfiles?: MutableDaemonConfig["agentProfiles"];
   skills?: MutableDaemonConfig["skills"];
@@ -294,8 +294,14 @@ function foldConfigProfiles<T extends { agentProfiles?: AgentProfile[] }>(input:
 
 /** The config API boundary: the unchanged app reads profile options from `featureValues`. */
 export function toWireDaemonConfig(config: MutableDaemonConfig): MutableDaemonConfig {
-  if (!config.agentProfiles) return config;
-  return { ...config, agentProfiles: config.agentProfiles.map(withLegacyProfileFeatureValues) };
+  return {
+    ...config,
+    // COMPAT(terminalAgentHooksRemoved): keep on the wire as false for older clients; OSC 7501 is now native.
+    enableTerminalAgentHooks: false,
+    ...(config.agentProfiles
+      ? { agentProfiles: config.agentProfiles.map(withLegacyProfileFeatureValues) }
+      : {}),
+  };
 }
 
 function getValueAtPath(config: MutableDaemonConfig, path: string): unknown {
@@ -330,12 +336,12 @@ const RELOADABLE_PATHS = [
   "daemon.git.maxProcessesPerSecond",
   "daemon.git.maxProcessConcurrency",
   "daemon.autoArchiveAfterMerge",
-  "daemon.enableTerminalAgentHooks",
   "daemon.notifyOnAgentErrors",
   "daemon.autoResumeOnRateLimit",
   "daemon.appendSystemPrompt",
   "daemon.genuiSystemPrompt",
   "daemon.managedBackgroundCommands",
+  "daemon.defaultSystemPrompt",
   "daemon.terminalProfiles",
   "daemon.agentProfiles",
   "app.baseUrl",
@@ -371,12 +377,12 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.git.maxProcessesPerSecond", "git.maxProcessesPerSecond"],
   ["daemon.git.maxProcessConcurrency", "git.maxProcessConcurrency"],
   ["daemon.autoArchiveAfterMerge", "autoArchiveAfterMerge"],
-  ["daemon.enableTerminalAgentHooks", "enableTerminalAgentHooks"],
   ["daemon.notifyOnAgentErrors", "notifyOnAgentErrors"],
   ["daemon.autoResumeOnRateLimit", "autoResumeOnRateLimit"],
   ["daemon.appendSystemPrompt", "appendSystemPrompt"],
   ["daemon.genuiSystemPrompt", "genuiSystemPrompt"],
   ["daemon.managedBackgroundCommands", "managedBackgroundCommands"],
+  ["daemon.defaultSystemPrompt", "defaultSystemPrompt"],
   ["daemon.terminalProfiles", "terminalProfiles"],
   ["daemon.agentProfiles", "agentProfiles"],
   ["app.baseUrl", "app.baseUrl"],
@@ -593,9 +599,6 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
     ...(patch.autoArchiveAfterMerge !== undefined
       ? { autoArchiveAfterMerge: patch.autoArchiveAfterMerge }
       : {}),
-    ...(patch.enableTerminalAgentHooks !== undefined
-      ? { enableTerminalAgentHooks: patch.enableTerminalAgentHooks }
-      : {}),
     ...(patch.notifyOnAgentErrors !== undefined
       ? { notifyOnAgentErrors: patch.notifyOnAgentErrors }
       : {}),
@@ -609,6 +612,9 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
     ...pickSystemPromptPatch(patch),
     ...(patch.managedBackgroundCommands !== undefined
       ? { managedBackgroundCommands: patch.managedBackgroundCommands }
+      : {}),
+    ...(patch.defaultSystemPrompt !== undefined
+      ? { defaultSystemPrompt: patch.defaultSystemPrompt }
       : {}),
     ...(patch.terminalProfiles !== undefined ? { terminalProfiles: patch.terminalProfiles } : {}),
     ...(patch.agentProfiles !== undefined ? { agentProfiles: patch.agentProfiles } : {}),
@@ -1375,15 +1381,13 @@ function mergeMutableDaemonPatch(
   if (patch.autoArchiveAfterMerge !== undefined) {
     next.autoArchiveAfterMerge = patch.autoArchiveAfterMerge;
   }
-  if (patch.enableTerminalAgentHooks !== undefined) {
-    next.enableTerminalAgentHooks = patch.enableTerminalAgentHooks;
-  }
   mergeAgentAttentionPatch(next, patch);
   if (patch.appendSystemPrompt !== undefined) next.appendSystemPrompt = patch.appendSystemPrompt;
   if (patch.genuiSystemPrompt !== undefined) next.genuiSystemPrompt = patch.genuiSystemPrompt;
   if (patch.managedBackgroundCommands !== undefined) {
     next.managedBackgroundCommands = patch.managedBackgroundCommands;
   }
+  if (patch.defaultSystemPrompt !== undefined) next.defaultSystemPrompt = patch.defaultSystemPrompt;
   if (patch.terminalProfiles !== undefined) next.terminalProfiles = patch.terminalProfiles;
   if (patch.agentProfiles !== undefined) next.agentProfiles = patch.agentProfiles;
   return Object.keys(next).length > 0 ? next : undefined;

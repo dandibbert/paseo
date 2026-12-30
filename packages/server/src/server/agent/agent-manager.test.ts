@@ -989,9 +989,35 @@ test("Reload agent keeps the history and its identity, and adds only what the pr
     { type: "user_message", text: "continue", messageId: "provider-1" },
     { type: "assistant_message", text: "done" },
   ];
+  let completed = false;
+  let misplaced = false;
+  let stale = true;
+  const starting = deferred<void>();
+  const release = deferred<void>();
   class HistorySession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      starting.resolve();
+      await release.promise;
+      if (stale) throw new StaleProviderSessionError("stale-bridge");
+      throw new Error("start failed");
+    }
+
     override async *streamHistory(): AsyncGenerator<AgentStreamEvent> {
-      for (const item of providerHistory) yield { type: "timeline", provider: "codex", item };
+      for (const item of providerHistory) {
+        let messageId: string | undefined;
+        if (item.type === "assistant_message") {
+          if (misplaced && item.text === "more") messageId = "answer-3";
+          else if (completed) messageId = item.messageId;
+        }
+        yield {
+          type: "timeline",
+          provider: "codex",
+          item,
+          historyReply: messageId ? { messageId, status: "completed" } : undefined,
+        };
+      }
+      // A terminal event on its own does not identify a replayed reply.
+      yield { type: "turn_completed", provider: "codex", turnId: stale ? "turn-3" : "turn-4" };
     }
   }
   class HistoryClient extends TestAgentClient {
@@ -1049,6 +1075,51 @@ test("Reload agent keeps the history and its identity, and adds only what the pr
     expect(page.rows.map((row) => row.item)).toEqual(providerHistory);
     expect(page.rows.map((row) => row.seqStart)).toEqual([1, 2, 3, 4]);
     expect(page).toMatchObject({ epoch: created.epoch, retirementCount: 0 });
+
+    providerHistory.push({ type: "user_message", text: "last", messageId: "provider-3" });
+    expect(await reloadAgent(manager, agent.id)).toEqual({ kind: "appended" });
+    providerHistory.push({ type: "assistant_message", text: "recovered", messageId: "answer-3" });
+    expect(await reloadAgent(manager, agent.id)).toMatchObject({ kind: "diverged" });
+    misplaced = true;
+    expect(await reloadAgent(manager, agent.id)).toMatchObject({ kind: "diverged" });
+    misplaced = false;
+    completed = true;
+    const pending = manager.streamAgent(agent.id, "new prompt").next();
+    try {
+      await starting.promise;
+      expect(manager.hasInFlightRun(agent.id)).toBe(true);
+      expect(await manager.reconcileProviderHistory(agent.id)).toMatchObject({ kind: "diverged" });
+      expect((await manager.fetchTimeline(agent.id)).rows).toHaveLength(5);
+    } finally {
+      release.resolve();
+      await expect(pending).rejects.toThrow(StaleProviderSessionError);
+    }
+    expect(manager.hasInFlightRun(agent.id)).toBe(false);
+    expect(await reloadAgent(manager, agent.id)).toEqual({ kind: "appended" });
+    expect(await reloadAgent(manager, agent.id)).toEqual({ kind: "unchanged" });
+    await manager.flush();
+    expect(timelineEvents()).toHaveLength(6);
+    expect((await manager.fetchTimeline(agent.id)).rows.map((row) => row.item)).toEqual(
+      providerHistory,
+    );
+
+    // A terminal failure leaves an assistant row that must not be mistaken for a gap.
+    completed = false;
+    stale = false;
+    providerHistory.push({ type: "user_message", text: "another", messageId: "provider-4" });
+    expect(await reloadAgent(manager, agent.id)).toEqual({ kind: "appended" });
+    await expect(manager.streamAgent(agent.id, "failed prompt").next()).rejects.toThrow(
+      "start failed",
+    );
+    const failed = await manager.fetchTimeline(agent.id);
+    expect(failed.rows.at(-1)?.item).toMatchObject({
+      type: "assistant_message",
+      text: expect.stringContaining("start failed"),
+    });
+    providerHistory.push({ type: "assistant_message", text: "later", messageId: "answer-4" });
+    completed = true;
+    expect(await reloadAgent(manager, agent.id)).toEqual({ kind: "unchanged" });
+    expect((await manager.fetchTimeline(agent.id)).rows).toEqual(failed.rows);
   } finally {
     if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
     rmSync(workdir, { recursive: true, force: true });
@@ -3585,8 +3656,9 @@ test("appends the render_ui card policy only when the agent can call render_ui",
     `Daemon instructions.\n\n${RENDER_UI_SYSTEM_PROMPT}`,
   );
 
+  // Internal agents answer the daemon itself and get no daemon prompt at all.
   await create(true);
-  expect(client.createdConfigs[1]?.daemonAppendSystemPrompt).toBe("Daemon instructions.");
+  expect(client.createdConfigs[1]?.daemonAppendSystemPrompt).toBeUndefined();
 
   paseoToolPolicy = { disabledTools: ["render_ui"] };
   await create();
@@ -6196,7 +6268,7 @@ test("createAgent rejects a disabled provider without creating a session", async
     ),
   ).rejects.toThrow("Provider 'codex' is disabled");
   expect(disabledClient.createSessionCalls).toBe(0);
-  expect(await storage.listAll()).toHaveLength(0);
+  expect(await storage.countAll()).toBe(0);
 });
 
 test("updateProviderRegistry re-enables a previously disabled provider", async () => {
@@ -11304,7 +11376,7 @@ test("archiveAgent closes an internal agent without writing a record", async () 
   expect(Number.isNaN(Date.parse(archivedAt))).toBe(false);
   expect(manager.getAgent(internalAgentId)).toBeNull();
   expect(await storage.get(internalAgentId)).toBeNull();
-  expect(await storage.listAll()).toEqual([]);
+  expect(await storage.countAll()).toBe(0);
   expect(manager.getRetiredInternalAgent(internalAgentId)).toEqual({
     record: expect.objectContaining({
       id: internalAgentId,
@@ -13316,15 +13388,14 @@ test("archiveAgent re-reads a child before deciding whether to cascade", async (
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-cascade-fresh-child-"));
 
   class ChildOpensAfterCascadeListStorage extends AgentStorage {
+    parentId: string | null = null;
     childId: string | null = null;
 
     override async listActive(): Promise<StoredAgentRecord[]> {
-      const records = await super.listAll();
-      const parentIsArchived = records.some(
-        (record) => record.id !== this.childId && Boolean(record.archivedAt),
-      );
+      const records = await super.listActive();
+      const parent = this.parentId ? await super.get(this.parentId) : null;
       const staleChild = records.find((record) => record.id === this.childId);
-      if (parentIsArchived && staleChild) {
+      if (parent?.archivedAt && staleChild) {
         await super.upsert({
           ...staleChild,
           labels: { ...staleChild.labels, [MOBILE_OPEN_AGENT_TAB_LABEL]: "true" },
@@ -13356,6 +13427,7 @@ test("archiveAgent re-reads a child before deciding whether to cascade", async (
       },
     },
   );
+  storage.parentId = parent.id;
   storage.childId = child.id;
 
   await manager.archiveAgent(parent.id);
@@ -15650,8 +15722,9 @@ test("tryRunOutOfBand gives providers the command another agent sent, not its en
   class SlashCommandSession extends TestAgentSession {
     override tryHandleOutOfBand(prompt: AgentPromptInput) {
       seenPrompts.push(prompt);
-      return prompt === "/handled"
+      return prompt === "/handled" || prompt === "/start"
         ? {
+            settlesOnReturn: prompt === "/handled",
             run: async () => {
               acceptanceOrder.push("run");
             },
@@ -15669,6 +15742,17 @@ test("tryRunOutOfBand gives providers the command another agent sent, not its en
     workspaceId: undefined,
   });
 
+  const completions: number[] = [];
+  const unsubscribe = manager.subscribe(
+    (event) => {
+      if (
+        event.type === "out_of_band_completed" ||
+        (event.type === "agent_stream" && event.event.type === "turn_completed")
+      )
+        completions.push(acceptanceOrder.length);
+    },
+    { agentId: agent.id, replayState: false },
+  );
   try {
     const fromAgent = prepareAgentMessage("/handled", { kind: "agent-message", agentId: "sender" });
     expect(
@@ -15688,7 +15772,16 @@ test("tryRunOutOfBand gives providers the command another agent sent, not its en
     ).toBe(false);
     expect(acceptanceOrder).toEqual(["accepted", "run"]);
     expect(seenPrompts.at(-1)).toBe(pasted.prompt);
+    await vi.waitFor(() => expect(completions).toHaveLength(1));
+    // The final agent command is a barrier for the human command and the start-only handler.
+    const start = prepareAgentMessage("/start", { kind: "agent-message", agentId: "sender" });
+    for (const prompt of ["/handled", start.prompt, fromAgent.prompt]) {
+      expect(await manager.tryRunOutOfBand(agent.id, prompt)).toBe(true);
+    }
+    await vi.waitFor(() => expect(completions).toEqual([2, 5]));
   } finally {
+    unsubscribe();
+
     await manager.closeAgent(agent.id);
     rmSync(workdir, { recursive: true, force: true });
   }
@@ -18968,6 +19061,10 @@ test("an agent is waiting on its counted background work plus the agents it awai
   const listeners = new Set<(agentId: string) => void>();
   manager.setAwaitedAgents({
     awaitedCount: (agentId) => awaited.get(agentId) ?? 0,
+    listAwaitedAgentIds: () =>
+      Array.from(awaited.entries())
+        .filter(([, count]) => count > 0)
+        .map(([agentId]) => agentId),
     onAwaitedChange: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -18976,6 +19073,7 @@ test("an agent is waiting on its counted background work plus the agents it awai
   const events: AgentManagerEvent[] = [];
   manager.subscribe((event) => events.push(event), { agentId: snapshot.id, replayState: false });
   expect(manager.getAgentWaitingOn(snapshot.id)).toBe(0);
+  expect(manager.listBusyAgentIds()).toEqual([]);
 
   // A heartbeat is listed but not counted.
   manager.setDaemonBackgroundWork({
@@ -18989,6 +19087,7 @@ test("an agent is waiting on its counted background work plus the agents it awai
     stop: async () => undefined,
   });
   expect(manager.getAgentWaitingOn(snapshot.id)).toBe(0);
+  expect(manager.listBusyAgentIds()).toEqual([]);
 
   activeSession?.pushEvent({
     type: "background_work",
@@ -18996,11 +19095,17 @@ test("an agent is waiting on its counted background work plus the agents it awai
     items: [{ id: "bash-1", kind: "shell", description: "sleep 20" }],
   });
   await vi.waitFor(() => expect(manager.getAgentWaitingOn(snapshot.id)).toBe(1));
+  expect(manager.listBusyAgentIds()).toEqual([snapshot.id]);
 
   awaited.set(snapshot.id, 2);
+  awaited.set("stored-waiting-agent", 1);
   for (const listener of listeners) listener(snapshot.id);
   expect(manager.getAgentWaitingOn(snapshot.id)).toBe(3);
+  expect(manager.listBusyAgentIds().sort()).toEqual([snapshot.id, "stored-waiting-agent"].sort());
   expect(events).toContainEqual({ type: "waiting_on", agentId: snapshot.id });
+
+  awaited.delete("stored-waiting-agent");
+  expect(manager.listBusyAgentIds()).toEqual([snapshot.id]);
 });
 
 test("PR watches count toward waitingOn across idle runtime cleanup while heartbeats stay excluded", async () => {
@@ -19061,7 +19166,7 @@ test("PR watches count toward waitingOn across idle runtime cleanup while heartb
     isRunning: () => false,
     subscribe: () => () => {},
     async dispatch() {
-      return "turn_started";
+      return { disposition: "turn_started", started: Promise.resolve() };
     },
     onError(error) {
       throw error;
@@ -19549,14 +19654,12 @@ test.each([
         tick = callback;
         return () => {};
       },
-      dispatch: async (request) =>
-        (
-          await startAgentRun(manager, agent.id, request.prompt, logger, {
-            idleOnly: request.idleOnly,
-            replaceRunning: true,
-            activeTurnBehavior: request.activeTurnBehavior,
-          })
-        ).disposition,
+      dispatch: (request) =>
+        startAgentRun(manager, agent.id, request.prompt, logger, {
+          idleOnly: request.idleOnly,
+          replaceRunning: true,
+          activeTurnBehavior: request.activeTurnBehavior,
+        }),
       onError: (error) => {
         throw error;
       },
@@ -19633,12 +19736,10 @@ test.each(["turn_completed", "turn_failed", "turn_canceled"] as const)(
         tick = callback;
         return () => {};
       },
-      dispatch: async (request) =>
-        (
-          await startAgentRun(manager, agent.id, request.prompt, logger, {
-            idleOnly: request.idleOnly,
-          })
-        ).disposition,
+      dispatch: (request) =>
+        startAgentRun(manager, agent.id, request.prompt, logger, {
+          idleOnly: request.idleOnly,
+        }),
       onError: (error) => {
         throw error;
       },
@@ -21764,10 +21865,7 @@ test("wired AgentManager + AgentMessageDelivery keeps user_message before queue 
         runOptions: { clientMessageId: batch.messageIds[0] },
         logger: testLogger,
       });
-      if (dispatched.disposition === "turn_started") {
-        await dispatched.started;
-      }
-      return dispatched.disposition;
+      return dispatched;
     },
     onError: (err) => {
       throw err;

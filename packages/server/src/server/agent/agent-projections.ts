@@ -1,5 +1,6 @@
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import { isSameOrDescendantPath } from "../path-utils.js";
+import { compareUtf8Binary } from "../pagination/sortable-pager.js";
 import type {
   AgentListItemPayload,
   AgentSnapshotPayload,
@@ -627,7 +628,7 @@ export function compareAgentListItems(
   }
 
   const statusDelta =
-    (AGENT_STATUS_SORT_ORDER[a.status] ?? 999) - (AGENT_STATUS_SORT_ORDER[b.status] ?? 999);
+    (AGENT_STATUS_SORT_ORDER[a.status] ?? 4) - (AGENT_STATUS_SORT_ORDER[b.status] ?? 4);
   if (statusDelta !== 0) {
     return statusDelta;
   }
@@ -637,7 +638,7 @@ export function compareAgentListItems(
     return timeDelta;
   }
 
-  return a.id.localeCompare(b.id);
+  return compareUtf8Binary(a.id, b.id);
 }
 
 // Follows parent labels to the top of an agent's collaboration tree. An agent whose parent

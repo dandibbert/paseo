@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { decodeString } from "micromark-util-decode-string";
 import {
   EnrichedMarkdownText,
+  type ImageContextMenuEvent,
   type LinkPressEvent,
   type MarkdownStyle,
 } from "react-native-enriched-markdown";
@@ -24,6 +25,7 @@ import {
   useAssistantFileLinkEnvironment,
   type AssistantFileLinkSource,
 } from "@/assistant-file-links";
+import type { MarkdownPhase } from "@/hooks/use-revealed-text";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useLeavePluginOverlay } from "@/plugins/overlay-leave";
 import { matchCommandLink, useAgentCommandHints, type CommandHints } from "@/agent-commands";
@@ -34,6 +36,7 @@ import { openExternalUrl } from "@/utils/open-external-url";
 import type { MarkdownMatcherPattern } from "@/markdown-matchers/pattern";
 import { useOptionalToast } from "@/contexts/toast-context";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import { supportsImageContextMenu, useImageContextMenu } from "@/components/image-context-menu";
 import type { Theme } from "@/styles/theme";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
@@ -58,6 +61,7 @@ import {
   createStreamingMarkdownSplitter,
   createStreamingMarkdownStabilizer,
   PENDING_MARKDOWN_LINK,
+  unsplitMarkdown,
 } from "./streaming";
 import {
   finalizeImageFreeMarkdownSource,
@@ -68,7 +72,7 @@ import {
   type ResolvedMarkdownSource,
 } from "./images";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
-import { CodeFenceDocument, useCodeFenceSegments } from "./fence";
+import { CodeFenceDocument, CodeFenceRegistryContext, useCodeFenceSegments } from "./fence";
 import { HostMarkdownMatchersContext } from "./host-matchers";
 import { LinkModeContext, type LinkMode } from "./link-mode";
 
@@ -193,6 +197,7 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
   /** Muted text colour. Compact surfaces only. */
   muted?: boolean;
   selectable?: boolean;
+  /** Whether `text` may still grow, because more arrives or paced text is not all shown. */
   streaming?: boolean;
   agentCommands?: boolean;
   /**
@@ -231,60 +236,76 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
     [imageOccurrence, isEphemeral],
   );
   const Part = props.agentCommands ? CommandMarkdownPart : MarkdownPart;
-  const { head, tail } = props.streaming
-    ? (splitRef.current ??= createStreamingMarkdownSplitter())(props.text)
-    : { head: [], tail: "" };
-  // Without a head, the whole message is the first part.
-  const parts =
-    head.length === 0
-      ? [{ text: props.text, streaming: props.streaming }]
-      : head.map((text) => ({ text, streaming: false }));
-  const stableTail =
-    head.length === 0
-      ? ""
-      : (stabilizeTailRef.current ??= createStreamingMarkdownStabilizer().stabilize)(tail);
-  // The first part stays mounted from the first streamed frame to the completed message, so
-  // completion and every boundary move re-render it instead of replacing it. That needs the same
-  // children shape in every render: the parts, then the tail slot. Sealed head parts keep their
-  // text, so they do not render again. A part is keyed by where it starts in the message, which
-  // never changes while it streams.
-  let partStart = 0;
-  return (
-    <MarkdownBlockStack>
-      {parts.map((part) => {
-        const start = partStart;
-        partStart += part.text.length;
-        return (
-          <Part
-            key={start}
-            {...props}
-            text={part.text}
-            streaming={part.streaming}
-            imageOccurrence={imageOccurrence}
-            ephemeralOccurrence={isEphemeral}
-          />
-        );
-      })}
-      {stableTail.trim().length > 0 ? (
+  const registry = useContext(CodeFenceRegistryContext);
+  // A message that never streamed is one document. One that did keeps its fences where they are.
+  if (props.streaming) splitRef.current ??= createStreamingMarkdownSplitter();
+  const { head, tail } =
+    splitRef.current?.(props.text, {
+      fenceLanguages: registry.languages(),
+      streaming: props.streaming === true,
+    }) ?? unsplitMarkdown(props.text);
+  // Every part has the message's phase, also a closed one whose own text no longer streams.
+  const messagePhase = props.streaming ? "streaming" : "complete";
+  // The first part stays mounted from the first streamed frame to the completed message, and a part
+  // with a rendered fence from the fence's first frame, so completion and every boundary move
+  // re-render them instead of replacing them. That needs one list of children. Sealed head
+  // parts keep their text, so they do not render again.
+  const parts = head.map((part) => (
+    <Part
+      key={part.key}
+      {...props}
+      text={part.text}
+      streaming={false}
+      messagePhase={messagePhase}
+      holdsFence={part.holdsFence}
+      imageOccurrence={imageOccurrence}
+      ephemeralOccurrence={isEphemeral}
+    />
+  ));
+  if (tail && head.length === 0) {
+    // Without a head, the whole message is the first part.
+    parts.push(
+      <Part
+        key={tail.key}
+        {...props}
+        messagePhase={messagePhase}
+        holdsFence={tail.holdsFence}
+        imageOccurrence={imageOccurrence}
+        ephemeralOccurrence={isEphemeral}
+      />,
+    );
+  } else if (tail) {
+    const stableTail = (stabilizeTailRef.current ??= createStreamingMarkdownStabilizer().stabilize)(
+      tail.text,
+    );
+    if (stableTail.trim().length > 0) {
+      parts.push(
         <Part
-          key="tail"
+          key={tail.key}
           {...props}
           text={stableTail}
           revealedText={props.text}
           streaming
+          messagePhase={messagePhase}
           preStabilized
+          holdsFence={tail.holdsFence}
           imageOccurrence={imageOccurrence}
           ephemeralOccurrence={isEphemeral}
-        />
-      ) : null}
-    </MarkdownBlockStack>
-  );
+        />,
+      );
+    }
+  }
+  return <MarkdownBlockStack>{parts}</MarkdownBlockStack>;
 });
 
 interface MarkdownPartProps extends MarkdownRendererProps {
+  /** The phase of the whole message. `streaming` is about this part's own text. */
+  messagePhase: MarkdownPhase;
   preStabilized?: boolean;
   /** The message as it has arrived, for a part whose `text` was stabilized. */
   revealedText?: string;
+  /** Whether a renderer may draw one of its fences. Its first image must not remount the fence. */
+  holdsFence: boolean;
   /** Identity of the message's image acquisitions, shared by its parts. */
   imageOccurrence: string;
   ephemeralOccurrence?: boolean;
@@ -400,6 +421,7 @@ interface MarkdownPartBodyProps {
   muted: boolean;
   selectable: boolean;
   streaming: boolean;
+  messagePhase: MarkdownPhase;
   httpsOnly: boolean;
   softBreaks: MarkdownSoftBreaks;
   revealedText?: string;
@@ -417,6 +439,7 @@ function MarkdownPartBody({
   muted,
   selectable,
   streaming,
+  messagePhase,
   httpsOnly,
   softBreaks,
   revealedText,
@@ -528,15 +551,20 @@ function MarkdownPartBody({
     onImagePress?.(event);
   });
   const isCompactLayout = useIsCompactFormFactor();
+  const imageMenu = useImageContextMenu("markdown-image-menu");
+  const handleImageContextMenu = useStableEvent(({ url, pageX, pageY }: ImageContextMenuEvent) => {
+    if (url === PENDING_MARKDOWN_IMAGE) return;
+    imageMenu.open({ uri: url, pageX, pageY, suggestedFileName: imageSources[url] });
+  });
   const textStyle = useMatcherStyle(
     pickMarkdownStyle({ compact, muted, isCompactLayout }),
     activeMatchers,
     builtInLinkPattern,
   );
-  const segments = useCodeFenceSegments(markdown, streaming);
+  const segments = useCodeFenceSegments({ markdown, streaming, messagePhase });
   return (
     <LinkModeContext.Provider value={linkMode}>
-      <CodeFenceDocument markdown={markdown} streaming={streaming}>
+      <CodeFenceDocument markdown={markdown} streaming={streaming} messagePhase={messagePhase}>
         <LinkMenu describeLink={describeLink}>
           <MarkdownBlockStack imageSources={imageSources}>
             {segments.map((segment) =>
@@ -559,11 +587,13 @@ function MarkdownPartBody({
                   onLinkPress={pressLink}
                   confirmsLink={confirmsLink}
                   onImagePress={pressImage}
+                  onImageContextMenu={supportsImageContextMenu ? handleImageContextMenu : undefined}
                   renderers={isWeb ? WEB_RENDERERS : undefined}
                 />
               ),
             )}
           </MarkdownBlockStack>
+          {imageMenu.menu}
         </LinkMenu>
       </CodeFenceDocument>
     </LinkModeContext.Provider>
@@ -593,7 +623,13 @@ function MarkdownPartWithImages({
   );
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
   const pressImage = useStableEvent(({ url }: { url: string }) => {
-    if (url !== PENDING_MARKDOWN_IMAGE) setImage({ type: "uri", uri: url });
+    if (url !== PENDING_MARKDOWN_IMAGE) {
+      setImage({
+        type: "uri",
+        uri: url,
+        suggestedFileName: source.imageSources[url],
+      });
+    }
   });
   const closeImage = useStableEvent(() => setImage(null));
   return (
@@ -610,6 +646,7 @@ const MarkdownPart = memo(function MarkdownPart({
   muted = false,
   selectable = true,
   streaming = false,
+  messagePhase,
   preStabilized = false,
   agentCommands: _agentCommands,
   destinations = "host",
@@ -619,6 +656,7 @@ const MarkdownPart = memo(function MarkdownPart({
   revealedText,
   commandHints = null,
   occurrenceKey: _occurrenceKey,
+  holdsFence,
   imageOccurrence,
   ephemeralOccurrence,
   ...imageContext
@@ -647,8 +685,11 @@ const MarkdownPart = memo(function MarkdownPart({
     { streaming },
   );
   const imageFreeSource = useMemo(
-    () => (prepared.images.length === 0 ? finalizeImageFreeMarkdownSource(prepared) : null),
-    [prepared],
+    () =>
+      prepared.images.length === 0 && !holdsFence
+        ? finalizeImageFreeMarkdownSource(prepared)
+        : null,
+    [prepared, holdsFence],
   );
   if (imageFreeSource) {
     return (
@@ -659,6 +700,7 @@ const MarkdownPart = memo(function MarkdownPart({
         muted={muted}
         selectable={selectable}
         streaming={streaming}
+        messagePhase={messagePhase}
         httpsOnly={httpsOnly}
         softBreaks={softBreaks}
         revealedText={revealedText}
@@ -681,6 +723,7 @@ const MarkdownPart = memo(function MarkdownPart({
       muted={muted}
       selectable={selectable}
       streaming={streaming}
+      messagePhase={messagePhase}
       httpsOnly={httpsOnly}
       softBreaks={softBreaks}
       revealedText={revealedText}

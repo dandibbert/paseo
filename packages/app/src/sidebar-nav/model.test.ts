@@ -318,8 +318,8 @@ describe("moveSidebarNavItem", () => {
 
 describe("builtinSidebarNavShortcutAction", () => {
   it("maps only the builtins that have a keyboard shortcut", () => {
-    expect(builtinSidebarNavShortcutAction("new-workspace")).toBe("paseo/workspace.new");
-    expect(builtinSidebarNavShortcutAction("search")).toBe("paseo/command-center.toggle");
+    expect(builtinSidebarNavShortcutAction("new-workspace")).toBe("paseo.workspace.new");
+    expect(builtinSidebarNavShortcutAction("search")).toBe("paseo.command-center.toggle");
     expect(builtinSidebarNavShortcutAction("schedules")).toBeNull();
   });
 });

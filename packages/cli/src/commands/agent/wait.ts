@@ -147,6 +147,9 @@ export function buildWaitResult(args: {
   };
 }
 
+const waitBlockingHelp =
+  "\nWaiting holds the calling shell and can delay replies. To receive a notification instead, use subscribe_agent and end your turn.\n";
+
 export function addWaitOptions(cmd: Command): Command {
   return cmd
     .description("Wait for an agent to become idle")
@@ -155,7 +158,8 @@ export function addWaitOptions(cmd: Command): Command {
     .option(
       "--background-work",
       "Keep waiting until background work and subagents the agent started are done too",
-    );
+    )
+    .addHelpText("after", waitBlockingHelp);
 }
 
 export async function runWaitCommand(

@@ -678,6 +678,7 @@ function resolveStaticLoadConfigSettings(
     appendSystemPrompt: resolveAppendSystemPrompt(persisted),
     genuiSystemPrompt: resolveGenuiSystemPrompt(persisted),
     managedBackgroundCommands: resolveManagedBackgroundCommands(persisted),
+    defaultSystemPrompt: persisted.daemon?.defaultSystemPrompt === true,
     ...resolveProfileLists(persisted),
     hostnames: mergeHostnames([
       persisted.daemon?.hostnames,
@@ -708,12 +709,12 @@ export type ResolvedDaemonSettings = Pick<
   | "browserToolsEnabled"
   | "git"
   | "autoArchiveAfterMerge"
-  | "enableTerminalAgentHooks"
   | "notifyOnAgentErrors"
   | "autoResumeOnRateLimit"
   | "appendSystemPrompt"
   | "genuiSystemPrompt"
   | "managedBackgroundCommands"
+  | "defaultSystemPrompt"
   | "terminalProfiles"
   | "agentProfiles"
   | "skillSelection"
@@ -806,7 +807,6 @@ export function resolveReloadableConfig(
     ...resolveStaticLoadConfigSettings(env, cli, persisted),
     corsAllowedOrigins: resolveCorsAllowedOrigins(env, persisted),
     git: resolveGitProcessConfig(env, persisted),
-    enableTerminalAgentHooks: persisted.daemon?.enableTerminalAgentHooks ?? false,
     notifyOnAgentErrors: notifiesOnAgentErrors(persisted),
     autoResumeOnRateLimit: autoResumesOnRateLimit(persisted),
     skillSelection: persisted.agents?.skills?.selection,

@@ -18,9 +18,11 @@ import { sidebarGroupStyles } from "@/components/sidebar/sidebar-group-header";
 import { SidebarGroupLink, SidebarShowMoreLink } from "@/components/sidebar/sidebar-group-link";
 import { useSidebarGroupReveal } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarSectionBody } from "@/components/sidebar/sidebar-section-header";
+import { ViewportWindowCell } from "@/components/viewport-window";
 import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { resolveProjectCreateHost } from "@/utils/sidebar-project-row-model";
+import { estimateGroupHeight, useSidebarItemHeights } from "./item-heights";
 import { useSidebarModelStores } from "./model-provider";
 import { SidebarDragSequence } from "./sidebar-drag-sequence";
 import { SidebarHeader } from "./sidebar-header";
@@ -194,13 +196,10 @@ function TopLevelSectionView({
         />
       ) : (
         <View testID={resolved.listTestID}>
-          {resolved.items.map((row) => (
-            <SidebarWorkspaceRow
-              key={row.key}
-              row={row}
-              onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
-            />
-          ))}
+          <WindowedRows
+            items={resolved.items}
+            onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
+          />
         </View>
       );
   }
@@ -314,13 +313,10 @@ function GroupSectionView({
             onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
           />
         ) : null}
-        {resolved.items.map((row) => (
-          <SidebarWorkspaceRow
-            key={row.key}
-            row={row}
-            onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
-          />
-        ))}
+        <WindowedRows
+          items={resolved.items}
+          onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
+        />
         <SectionMoreLink
           expandKey={section.expandKey}
           more={resolved.more}
@@ -411,19 +407,11 @@ function SectionBlockView({
       if (block.testID) {
         return (
           <View testID={block.testID}>
-            {block.items.map((child) => (
-              <SidebarSectionView key={child.key} section={child} callbacks={callbacks} />
-            ))}
+            <WindowedSections items={block.items} callbacks={callbacks} />
           </View>
         );
       }
-      return (
-        <>
-          {block.items.map((child) => (
-            <SidebarSectionView key={child.key} section={child} callbacks={callbacks} />
-          ))}
-        </>
-      );
+      return <WindowedSections items={block.items} callbacks={callbacks} />;
 
     case "empty":
       if (block.view === "clearFilters") {
@@ -449,6 +437,38 @@ function SectionBlockView({
   }
 }
 
+/** Rows in an order the user cannot change. */
+function WindowedRows({
+  items,
+  onToggleWorkspacePin,
+}: {
+  items: readonly SidebarRowPlacement[];
+  onToggleWorkspacePin: ToggleSidebarWorkspacePin;
+}) {
+  const heights = useSidebarItemHeights();
+  return items.map((row) => (
+    <ViewportWindowCell key={row.key} estimatedHeight={heights.row}>
+      <SidebarWorkspaceRow row={row} onToggleWorkspacePin={onToggleWorkspacePin} />
+    </ViewportWindowCell>
+  ));
+}
+
+/** Groups in an order the user cannot change. */
+function WindowedSections({
+  items,
+  callbacks,
+}: {
+  items: readonly SidebarSection[];
+  callbacks: SidebarSectionCallbacks;
+}) {
+  const heights = useSidebarItemHeights();
+  return items.map((section) => (
+    <ViewportWindowCell key={section.key} estimatedHeight={estimateGroupHeight(section, heights)}>
+      <SidebarSectionView section={section} callbacks={callbacks} />
+    </ViewportWindowCell>
+  ));
+}
+
 function DraggableRowsBlock({
   items,
   order,
@@ -462,6 +482,8 @@ function DraggableRowsBlock({
 }) {
   const { onToggleWorkspacePin, onReorderRows, parentGestureRef } = callbacks;
   const isSelectionMode = useIsSidebarSelectionMode();
+  const heights = useSidebarItemHeights();
+  const estimateRowHeight = useCallback(() => heights.row, [heights]);
 
   const renderRow = useCallback(
     ({ item, isDragging }: SortableListRenderItemInfo<SidebarRowPlacement>) => (
@@ -486,6 +508,7 @@ function DraggableRowsBlock({
     <SidebarDragSequence
       items={items}
       keyExtractor={rowKeyExtractor}
+      estimateItemHeight={estimateRowHeight}
       renderItem={renderRow}
       onReorderKeys={handleReorderKeys}
       disabled={isSelectionMode}
@@ -507,6 +530,11 @@ function DraggableSectionsBlock({
   callbacks: SidebarSectionCallbacks;
 }) {
   const { onReorderSections, parentGestureRef } = callbacks;
+  const heights = useSidebarItemHeights();
+  const estimateSectionHeight = useCallback(
+    (section: SidebarSection) => estimateGroupHeight(section, heights),
+    [heights],
+  );
 
   const renderSection = useCallback(
     ({ item, isDragging }: SortableListRenderItemInfo<SidebarSection>) => (
@@ -526,6 +554,7 @@ function DraggableSectionsBlock({
     <SidebarDragSequence
       items={items}
       keyExtractor={sectionKeyExtractor}
+      estimateItemHeight={estimateSectionHeight}
       renderItem={renderSection}
       onReorderKeys={handleReorderKeys}
       testID={testID}
