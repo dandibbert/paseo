@@ -20,6 +20,7 @@ import {
 } from "react-native-enriched-markdown";
 import type { GestureResponderEvent } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
+import { useFindSurface } from "@/agent-stream/chat-find/surface";
 import {
   useAssistantFileLinkActions,
   useAssistantFileLinkEnvironment,
@@ -49,6 +50,7 @@ import {
   type LinkMenuSubject,
   type LinkMenuWorkspace,
 } from "./link-menu";
+import { LinkHover, useLinkHover, type LinkHoverSubject } from "./link-hover";
 import { useMarkdownScrollGuard } from "./scroll-guard";
 import { WEB_RENDERERS } from "./renderers";
 import { createMarkdownStyles } from "./styles";
@@ -329,8 +331,8 @@ function linkModeOf({ kind }: ReadMarkdownLink): LinkMode {
 }
 
 /**
- * The text view, with the long press its menu needs on native. On native a tap on a link that
- * `confirmsLink` picks opens the same menu, so a stray tap does not leave the app.
+ * The text view, with the link menu's native gestures and GPUI hover tooltips. On native a tap
+ * on a link that `confirmsLink` picks opens the link menu, so a stray tap does not leave the app.
  */
 function MarkdownText({
   confirmsLink,
@@ -341,6 +343,8 @@ function MarkdownText({
   confirmsLink?: (event: LinkPressEvent) => boolean;
 }) {
   const longPress = useLinkMenuLongPress(props.markdown);
+  const linkHoverHandlers = useLinkHover();
+  const findSurface = useFindSurface();
   const openLinkMenu = useOpenLinkMenu();
   const touch = useRef({ x: 0, y: 0 });
   const onTouchStart = useStableEvent((event: GestureResponderEvent) => {
@@ -355,6 +359,8 @@ function MarkdownText({
     <ThemedMarkdown
       {...props}
       {...longPress}
+      {...linkHoverHandlers}
+      {...findSurface}
       onTouchStart={longPress ? onTouchStart : undefined}
       onLinkPress={pressLink}
     />
@@ -546,9 +552,19 @@ function MarkdownPartBody({
       isNative && !scrollGuard?.isSuppressed() && isWebLinkSubject(describeLink(event)),
   );
   // A tap that ends a scroll is not an image press.
-  const pressImage = useStableEvent((event: { url: string }) => {
+  const pressImageInBody = useStableEvent((event: { url: string }) => {
     if (scrollGuard?.isSuppressed()) return;
     onImagePress?.(event);
+  });
+  const describeHover = useStableEvent((hovered: LinkPressEvent): LinkHoverSubject | null => {
+    const link = readLink(hovered);
+    if (link.kind === "web") {
+      const isForgeShorthand =
+        hovered.sourceType === "text" && Boolean(activeForgeShorthand?.resolve(hovered.url));
+      return isForgeShorthand ? { kind: "forge", url: link.url } : { kind: "web", url: link.url };
+    }
+    if (link.kind === "source") return { kind: "source", source: link.source };
+    return null;
   });
   const isCompactLayout = useIsCompactFormFactor();
   const imageMenu = useImageContextMenu("markdown-image-menu");
@@ -566,33 +582,37 @@ function MarkdownPartBody({
     <LinkModeContext.Provider value={linkMode}>
       <CodeFenceDocument markdown={markdown} streaming={streaming} messagePhase={messagePhase}>
         <LinkMenu describeLink={describeLink}>
-          <MarkdownBlockStack imageSources={imageSources}>
-            {segments.map((segment) =>
-              segment.kind === "fence" ? (
-                <Fragment key={segment.key}>{segment.element}</Fragment>
-              ) : (
-                <MarkdownText
-                  key={segment.key}
-                  markdown={segment.source}
-                  uniProps={textStyle}
-                  flavor="github"
-                  selectable={selectable}
-                  md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
-                  linkRecognition={linkRecognition}
-                  enableTaskListItemToggle={false}
-                  enableLinkPreview={false}
-                  enableBlockContextMenu={false}
-                  // JS reveal owns pacing; native fade animation is a separate experiment.
-                  streamingAnimation={false}
-                  onLinkPress={pressLink}
-                  confirmsLink={confirmsLink}
-                  onImagePress={pressImage}
-                  onImageContextMenu={supportsImageContextMenu ? handleImageContextMenu : undefined}
-                  renderers={isWeb ? WEB_RENDERERS : undefined}
-                />
-              ),
-            )}
-          </MarkdownBlockStack>
+          <LinkHover markdown={markdown} describeHover={describeHover}>
+            <MarkdownBlockStack imageSources={imageSources}>
+              {segments.map((segment) =>
+                segment.kind === "fence" ? (
+                  <Fragment key={segment.key}>{segment.element}</Fragment>
+                ) : (
+                  <MarkdownText
+                    key={segment.key}
+                    markdown={segment.source}
+                    uniProps={textStyle}
+                    flavor="github"
+                    selectable={selectable}
+                    md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
+                    linkRecognition={linkRecognition}
+                    enableTaskListItemToggle={false}
+                    enableLinkPreview={false}
+                    enableBlockContextMenu={false}
+                    // JS reveal owns pacing; native fade animation is a separate experiment.
+                    streamingAnimation={false}
+                    onLinkPress={pressLink}
+                    confirmsLink={confirmsLink}
+                    onImagePress={pressImageInBody}
+                    onImageContextMenu={
+                      supportsImageContextMenu ? handleImageContextMenu : undefined
+                    }
+                    renderers={isWeb ? WEB_RENDERERS : undefined}
+                  />
+                ),
+              )}
+            </MarkdownBlockStack>
+          </LinkHover>
           {imageMenu.menu}
         </LinkMenu>
       </CodeFenceDocument>

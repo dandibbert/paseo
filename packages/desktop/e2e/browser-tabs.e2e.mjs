@@ -1932,6 +1932,7 @@ async function main() {
     const checkAuthentication = () =>
       runAuthenticationRegression({
         page,
+        serverId: status.serverId,
         daemonPort,
         url: target.url,
         externalOpenLog: process.platform === "linux" ? externalOpenLog : null,

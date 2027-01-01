@@ -100,6 +100,7 @@ import {
   resolveStartupBlocker,
   resolveStartupNavigationReady,
   bindHostRuntimeAppState,
+  bindHostRuntimeNetworkRecovery,
   type StartupBlocker,
 } from "@/navigation/host-runtime-bootstrap";
 import {
@@ -300,7 +301,12 @@ const STARTUP_SETUP_WAIT_TIMEOUT_MS = 3_000;
 function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const store = getHostRuntimeStore();
-    return bindHostRuntimeAppState(store, AppState);
+    const unbindAppState = bindHostRuntimeAppState(store, AppState);
+    const unbindNetworkRecovery = bindHostRuntimeNetworkRecovery(store);
+    return () => {
+      unbindAppState();
+      unbindNetworkRecovery();
+    };
   }, []);
 
   const isWaitingForHost = useSyncExternalStore(

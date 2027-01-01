@@ -2391,6 +2391,7 @@ export const ar: TranslationResources = {
   devices: {
     title: "الأجهزة",
     waysToConnect: "طرق الاتصال",
+    waysToConnectOff: "متوقف",
     docs: "الوثائق",
     docsAccessibility: "افتح وثائق الاتصال",
     refresh: "تحديث",
@@ -3421,12 +3422,9 @@ export const ar: TranslationResources = {
     loading: "جارٍ تحميل الإعدادات...",
     loadFailed: "تعذّر تحميل الإعدادات",
     groups: {
-      app: "هذا الجهاز",
-      host: "Host",
-    },
-    hostPicker: {
-      switchHost: "تبديل المضيف",
-      local: "محلي",
+      app: "هذا التطبيق",
+      onThisDevice: "على هذا الجهاز",
+      onThisHost: "على هذا المضيف",
     },
     backToWorkspace: "خلف",
     addHost: "أضف مضيفًا",
@@ -3457,9 +3455,6 @@ export const ar: TranslationResources = {
       about: "عن",
     },
     clientHosts: {
-      title: "المضيفون المحفوظون",
-      info: "المضيفون الذين يتصل بهم هذا الجهاز. الأسماء والأيقونات والشارات والمسارات هنا تؤثر على هذا الجهاز فقط.",
-      backToHosts: "العودة إلى المضيفين",
       routesTitle: "كيف يتصل هذا الجهاز",
       routesInfo:
         "المسارات المحفوظة التي يستخدمها هذا الجهاز للوصول إلى هذا المضيف. يختار Paseo أسرع مسار متاح.",
@@ -3549,7 +3544,7 @@ export const ar: TranslationResources = {
     },
     hostSections: {
       projects: "المشاريع",
-      connections: "اتصالات",
+      connection: "الاتصال",
       agents: "Agents",
       tools: "الأدوات والتعليمات",
       agentProfiles: "ملفات الوكيل",
@@ -4077,7 +4072,7 @@ export const ar: TranslationResources = {
         guidance: "أزل هذا المضيف وأضفه مرة أخرى بكلمة مروره.",
       },
       appearance: {
-        title: "المظهر",
+        title: "الاسم والأيقونة",
         name: {
           label: "الاسم",
         },

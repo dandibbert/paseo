@@ -24,7 +24,7 @@ export interface ArchiveFinishedOutcome {
 export type ManagedSubagentSnapshot = Pick<
   Agent,
   "id" | "status" | "turn" | "parentAgentId" | "archivedAt" | "backgroundWork" | "waitingOn"
->;
+> & { hasBusyDescendant: boolean };
 
 export interface ArchiveFinishedManagedBatchItem {
   address: AgentAddress;
@@ -55,13 +55,22 @@ export interface ArchiveFinishedSubagents {
 }
 
 // Anything still listed as background work, and any agent it waits to hear from, keeps it live.
-function hasNothingPending(agent: Pick<ManagedSubagentSnapshot, "backgroundWork" | "waitingOn">) {
-  return (agent.backgroundWork?.count ?? 0) === 0 && (agent.waitingOn ?? 0) === 0;
+function hasNothingPending(
+  agent: Pick<ManagedSubagentSnapshot, "backgroundWork" | "waitingOn" | "hasBusyDescendant">,
+) {
+  return (
+    !agent.hasBusyDescendant &&
+    (agent.backgroundWork?.count ?? 0) === 0 &&
+    (agent.waitingOn ?? 0) === 0
+  );
 }
 
 /** Done with its turn and its background work, whether it ended well or not. */
 function isSettled(
-  agent: Pick<ManagedSubagentSnapshot, "status" | "turn" | "backgroundWork" | "waitingOn">,
+  agent: Pick<
+    ManagedSubagentSnapshot,
+    "status" | "turn" | "backgroundWork" | "waitingOn" | "hasBusyDescendant"
+  >,
 ): boolean {
   if (agent.turn.phase !== "idle" || isAgentWorking(agent) || !hasNothingPending(agent)) {
     return false;

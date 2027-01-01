@@ -11,7 +11,6 @@ import { useHostQuery } from "@/data/host-query";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
 
 type Account = AntigravityAccountsStatus["accounts"][number];
 type AccountItem = Account["items"][number];
@@ -85,7 +84,7 @@ export function AntigravityAccountSharing({
   if (!supported || !isAccount) return null;
   if (status.error)
     return (
-      <View style={settingsStyles.section}>
+      <View style={styles.section}>
         <Alert variant="error" description={t("settings.providers.antigravity.accounts.failed")} />
       </View>
     );
@@ -263,6 +262,9 @@ export function AntigravityAccountsOverview({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  section: {
+    marginBottom: theme.spacing[6],
+  },
   actions: {
     flexDirection: "row",
     justifyContent: "flex-end",

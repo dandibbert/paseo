@@ -2391,6 +2391,7 @@ export const en = {
   devices: {
     title: "Devices",
     waysToConnect: "Ways to connect",
+    waysToConnectOff: "Off",
     docs: "Docs",
     docsAccessibility: "Open connectivity documentation",
     refresh: "Refresh",
@@ -3378,12 +3379,9 @@ export const en = {
     loading: "Loading settings...",
     loadFailed: "Unable to load settings",
     groups: {
-      app: "This device",
-      host: "Host",
-    },
-    hostPicker: {
-      switchHost: "Switch host",
-      local: "Local",
+      app: "This app",
+      onThisDevice: "On this device",
+      onThisHost: "On this host",
     },
     backToWorkspace: "Back",
     addHost: "Add host",
@@ -3414,9 +3412,6 @@ export const en = {
       about: "About",
     },
     clientHosts: {
-      title: "Saved hosts",
-      info: "Hosts this device connects to. Names, icons, badges, and routes here only affect this device.",
-      backToHosts: "Back to hosts",
       routesTitle: "How this device connects",
       routesInfo:
         "Saved routes this device uses to reach this host. Paseo picks the fastest available route.",
@@ -3545,7 +3540,7 @@ export const en = {
     },
     hostSections: {
       projects: "Projects",
-      connections: "Connections",
+      connection: "Connection",
       agents: "Agents",
       tools: "Tools & prompts",
       agentProfiles: "Agent profiles",
@@ -4173,7 +4168,7 @@ export const en = {
         guidance: "Remove this host and add it again with its password.",
       },
       appearance: {
-        title: "Appearance",
+        title: "Name & icon",
         name: {
           label: "Name",
         },

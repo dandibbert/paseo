@@ -16,6 +16,7 @@ import { TaskListRow } from "@/components/task-list-row";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { FindableText } from "@/agent-stream/chat-find/surface";
 import { MESSAGE_TEXT_DATASET } from "@/constants/message-text";
 import { isNative, isWeb } from "@/constants/platform";
 import {
@@ -127,6 +128,8 @@ interface UserMessageProps {
   isLastInGroup?: boolean;
   isPending?: boolean;
   disableOuterSpacing?: boolean;
+  /** Draws the whole prompt, past its preview height, without changing what the reader chose. */
+  renderFullContent?: boolean;
 }
 
 const MessageOuterSpacingContext = createContext(false);
@@ -464,6 +467,7 @@ function UserMessageBody({
   isLastInGroup,
   isPending,
   disableOuterSpacing,
+  renderFullContent,
   attachmentRoom,
   attachmentRulerRef,
 }: Omit<
@@ -521,7 +525,12 @@ function UserMessageBody({
         {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
         <MessageAuthor serverId={serverId} author={author} />
         <View style={userMessageStylesheet.bubble}>
-          <MessagePreview itemId={itemId} text={message} hasAttachments={hasAttachments}>
+          <MessagePreview
+            itemId={itemId}
+            text={message}
+            hasAttachments={hasAttachments}
+            showAll={renderFullContent}
+          >
             {attachmentRoom ? (
               <UserMessageAttachments
                 images={images}
@@ -532,7 +541,11 @@ function UserMessageBody({
                 room={attachmentRoom}
               />
             ) : null}
-            {hasText ? <UserMessageText text={message} isFromAgent={Boolean(sender)} /> : null}
+            {hasText ? (
+              <FindableText text={message} style={userMessageStylesheet.text}>
+                <UserMessageText text={message} isFromAgent={Boolean(sender)} />
+              </FindableText>
+            ) : null}
           </MessagePreview>
         </View>
         <View
