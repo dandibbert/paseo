@@ -545,12 +545,35 @@ function MenuSheetSurface({
     [keyboardFocusScope],
   );
 
+  const pathRef = useRef(menu.path);
+  pathRef.current = menu.path;
+  const closeSubRef = useRef(menu.closeSub);
+  closeSubRef.current = menu.closeSub;
+  // A hardware keyboard moves through the sheet's items as it does through a popover's.
+  const keyboardController = useMemo<MenuKeyboardController>(
+    () =>
+      createMenuKeyboardController({
+        hasFocusedTextInput,
+        getOpenPath: () => pathRef.current,
+        closeSub: (depth) => closeSubRef.current(depth),
+        cancelHoverTimers: () => {},
+      }),
+    [],
+  );
+  const keyboardSnapshot = useSyncExternalStore(
+    keyboardController.subscribe,
+    keyboardController.getSnapshot,
+    keyboardController.getSnapshot,
+  );
+
   const handleClose = useCallback(() => menu.setOpen(false), [menu]);
   const webOverlayHandle = useMenuOverlayRegistration({
     visible: menu.open,
     layer: sheetLayer,
     onClose: handleClose,
     restoreFocusRef: menu.triggerRef,
+    keys: keyboardSnapshot.itemFocusOwned ? MENU_OVERLAY_ITEM_KEYS : MENU_OVERLAY_NON_ITEM_KEYS,
+    onKeyDown: keyboardController.handleKeyDown,
   });
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
     visible: menu.open,
@@ -595,12 +618,14 @@ function MenuSheetSurface({
       <OverlayLayerProvider layer={sheetLayer}>
         <MenuContextProvider value={menu}>
           <MenuSurfaceContext.Provider value={surfaceValue}>
-            <ActionCover name="paseo.menu">{content}</ActionCover>
+            <MenuKeyboardProvider value={isWeb ? keyboardController : null}>
+              <ActionCover name="paseo.menu">{content}</ActionCover>
+            </MenuKeyboardProvider>
           </MenuSurfaceContext.Provider>
         </MenuContextProvider>
       </OverlayLayerProvider>
     ),
-    [menu, surfaceValue, sheetLayer],
+    [menu, surfaceValue, sheetLayer, keyboardController],
   );
 
   const renderSheetBody = () => {

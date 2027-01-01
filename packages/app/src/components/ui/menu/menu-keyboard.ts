@@ -580,31 +580,38 @@ function getNullSnapshot(): MenuKeyboardSnapshot | null {
   return null;
 }
 
-/** The compact menu sheet's overlay registration: Escape closes it and focus returns to the trigger. */
+/**
+ * The compact menu sheet's overlay registration: Escape closes it, the menu keyboard controller
+ * takes the other keys, and focus returns to the trigger.
+ */
 export function useMenuOverlayRegistration({
   visible,
   layer,
   onClose,
   restoreFocusRef,
+  keys = MENU_OVERLAY_NON_ITEM_KEYS,
+  onKeyDown,
 }: {
   visible: boolean;
   layer: number;
   onClose: () => void;
   restoreFocusRef?: RefObject<View | null>;
+  keys?: readonly string[];
+  onKeyDown?: (event: KeyboardInputEvent) => boolean;
 }) {
   const handleOverlayKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
-      if (event.key !== "Escape") return false;
+      if (event.key !== "Escape") return onKeyDown?.(event) ?? false;
       event.preventDefault();
       event.stopPropagation();
       onClose();
       return true;
     },
-    [onClose],
+    [onClose, onKeyDown],
   );
   return useOverlayRegistration({
     name: "paseo.menu",
-    keys: ["Escape"],
+    keys,
     active: visible,
     layer,
     onKeyDown: handleOverlayKeyDown,

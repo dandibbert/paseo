@@ -509,6 +509,9 @@ jobs:
       - name: Install the test harness, not a new app build
         run: node scripts/npm-retry.mjs ci
       - name: Build the SDK and built-in plugin test harness
+        env:
+          # The server's tsc outgrew Node's default heap on the macOS runner.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build:server
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

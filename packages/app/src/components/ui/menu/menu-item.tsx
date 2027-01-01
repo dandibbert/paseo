@@ -448,11 +448,9 @@ export function useMenuItemBinding({
   const openSubRef = useRef(subMenu?.open);
   openSubRef.current = subMenu?.open;
 
-  const { isActive: isKeyboardActive, suppressHover } = useMenuItemKeyboardState(
-    isSheet ? null : keyboard,
-    itemId,
-  );
-  const sheetKeyProps = useSheetSpaceKeyProps(isSheet, onPress);
+  // A sheet offers the keyboard controller only on web; there its items move like a popover's.
+  const { isActive: isKeyboardActive, suppressHover } = useMenuItemKeyboardState(keyboard, itemId);
+  const sheetKeyProps = useSheetSpaceKeyProps(isSheet && !keyboard, onPress);
 
   const setItemRef = useCallback(
     (node: View | null) => {
@@ -464,7 +462,7 @@ export function useMenuItemBinding({
 
   const subPageId = subMenu?.id ?? null;
   useLayoutEffect(() => {
-    if (!keyboard || isSheet) return undefined;
+    if (!keyboard) return undefined;
     return keyboard.registerItem({
       id: itemId,
       optionId,
@@ -476,11 +474,11 @@ export function useMenuItemBinding({
       focus: () => focusElementNode(pressableRef.current, { preventScroll: true }),
       getNode: () => pressableRef.current,
     });
-  }, [depth, disabled, isSheet, itemId, keyboard, optionId, subPageId]);
+  }, [depth, disabled, itemId, keyboard, optionId, subPageId]);
 
   const handleFocus = useCallback(
     (event?: FocusLikeEvent) => {
-      if (!keyboard || isSheet) return;
+      if (!keyboard) return;
       if (
         event?.target !== undefined &&
         event?.currentTarget !== undefined &&
@@ -490,12 +488,12 @@ export function useMenuItemBinding({
       }
       keyboard.onItemFocus(depth, itemId);
     },
-    [depth, isSheet, itemId, keyboard],
+    [depth, itemId, keyboard],
   );
 
   const handleBlur = useCallback(
     (event?: FocusLikeEvent) => {
-      if (!keyboard || isSheet) return;
+      if (!keyboard) return;
       if (
         event?.target !== undefined &&
         event?.currentTarget !== undefined &&
@@ -505,7 +503,7 @@ export function useMenuItemBinding({
       }
       keyboard.onItemBlur(depth, itemId);
     },
-    [depth, isSheet, itemId, keyboard],
+    [depth, itemId, keyboard],
   );
 
   const handlePointerMove = useCallback(
